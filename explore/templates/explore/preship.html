@@ -48,6 +48,18 @@
   .ps-kv { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   .ps-kv td { padding: 4px 8px; border-top: 1px solid var(--rule); vertical-align: top; }
   .ps-kv .k { color: var(--faint); width: 40%; }
+  .ps-wide { grid-column: 1 / -1; }
+  .ps-docs { font-size: 13px; color: var(--dim); margin: 0 0 14px; }
+  .ps-docs a { color: var(--accent-ink); }
+  .ps-pl-wrap { overflow-x: auto; }
+  .ps-pl { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+  .ps-pl th { font-size: 11px; color: var(--faint); font-weight: 600; text-align: left; padding: 3px 4px; vertical-align: bottom; }
+  .ps-pl td { padding: 2px 3px; }
+  .ps-pl input[type=text] { width: 100%; min-width: 3.2em; box-sizing: border-box; padding: 4px 6px; }
+  .ps-pl .n { width: 3.6em; } .ps-pl .d { width: 30%; min-width: 13em; } .ps-pl .p { min-width: 13.5em; }
+  .ps-pl .p input { font-family: var(--font-mono); font-size: 12px; }
+  .ps-pl .c { min-width: 6.5em; } .ps-pl .w { width: 5.5em; } .ps-pl .x { width: 8.5em; }
+  .ps-pl tfoot td { border-top: 1px solid var(--rule); padding-top: 6px; font-weight: 600; color: var(--ink); }
 </style>
 
 <div class="ps-page">
@@ -70,7 +82,7 @@
     {% for value, label in routes %}
     <label class="inline"><input type="radio" name="route" value="{{ value }}" {% if value == 'confirm_surf' %}checked{% endif %}> {{ label }}</label>
     {% endfor %}
-    <div class="ps-actions"><button class="ps-btn">Start checklist</button></div>
+    <div class="ps-actions"><button class="ps-btn">Start checklist</button><a style="font-size:13px; color:var(--accent-ink);" href="https://edms.cern.ch/document/2390576" target="_blank" rel="noopener">Shipping manual (EDMS 2390576) ↗</a></div>
   </form>
 
   {% elif cl.completed_at %}
@@ -81,10 +93,11 @@
     <p style="font-size:13.5px; color:var(--ink);">Next: run the <em>Shipping</em> checklist when the box
       leaves (marks it In-Transit), from the box page. The written checklist is visible in the box’s
       <a href="{% url 'explore:part' part_id=part_id %}">Pre-shipping section</a>.</p>
+    {% if documents %}<p class="ps-docs">Documents: {% for d in documents %}<a href="?doc={{ d.key }}" title="{{ d.name }}">{{ d.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
     <form method="post" onsubmit="return confirm('Discard this completed run and start over?');">
       {% csrf_token %}<input type="hidden" name="action" value="start">
       <input type="hidden" name="route" value="{{ cl.route }}">
-      <div class="ps-actions">{% if sheet_url %}<a class="ps-btn" href="{{ sheet_url }}">Download shipping sheet</a>{% endif %}{% if not cl.is_surf %}<a class="ps-btn quiet" href="?csv=1">Download logistics CSV</a>{% endif %}<button class="ps-btn quiet">Start a fresh run</button></div>
+      <div class="ps-actions"><a class="ps-btn" href="{% url 'explore:shipping' part_id=part_id %}">Continue to the Shipping checklist ›</a>{% if sheet_url %}<a class="ps-btn" href="{{ sheet_url }}">Download shipping sheet</a>{% endif %}{% if not cl.is_surf %}<a class="ps-btn quiet" href="?csv=1">Download logistics CSV</a>{% endif %}<button class="ps-btn quiet">Start a fresh run</button></div>
     </form>
   </div>
 
@@ -97,17 +110,18 @@
     {% for value, label in routes %}
     <label class="inline"><input type="radio" name="route" value="{{ value }}" {% if value == cl.route %}checked{% endif %}> {{ label }}</label>
     {% endfor %}
-    <div class="ps-actions"><button class="ps-btn">Continue ›</button></div>
+    <div class="ps-actions"><button class="ps-btn">Continue ›</button><a style="font-size:13px; color:var(--accent-ink);" href="https://edms.cern.ch/document/2390576" target="_blank" rel="noopener">Shipping manual (EDMS 2390576) ↗</a></div>
   </form>
 
   {% else %}
   <p class="ps-sub">{{ cl.route_label }} · started by {{ cl.created_by|default:"—" }} · progress saved
-    automatically, resume anytime.</p>
+    automatically, resume anytime · <a style="color:var(--accent-ink);" href="https://edms.cern.ch/document/2390576" target="_blank" rel="noopener">Shipping manual ↗</a></p>
   <div class="ps-steps">
-    {% for n in "12345678" %}{% if forloop.counter == scene %}<span class="cur">Step {{ forloop.counter }}</span>{% elif forloop.counter in skipped %}<span class="skip" title="not on this route">Step {{ forloop.counter }}</span>{% else %}Step {{ forloop.counter }}{% endif %}{% if not forloop.last %} › {% endif %}{% endfor %}
+    {% for n in "123456789" %}{% if forloop.counter == scene %}<span class="cur">Step {{ forloop.counter }}</span>{% elif forloop.counter in skipped %}<span class="skip" title="not on this route">Step {{ forloop.counter }}</span>{% else %}Step {{ forloop.counter }}{% endif %}{% if not forloop.last %} › {% endif %}{% endfor %}
   </div>
+  {% if documents and scene != 6 %}<p class="ps-docs">Documents: {% for d in documents %}<a href="?doc={{ d.key }}" title="{{ d.name }}">{{ d.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
 
-  <form method="post" class="ps-card" {% if scene == 6 %}id="ps-email-scene"{% endif %}>
+  <form method="post" class="ps-card" {% if scene == 7 %}id="ps-email-scene"{% endif %}>
     {% csrf_token %}
     <h2>Step {{ scene }} of {{ n_scenes }} — {{ scene_title }}</h2>
 
@@ -134,6 +148,7 @@
         <label>QA representative name <input type="text" name="qa_rep_name" value="{{ saved.qa_rep_name|default:qa_rep_default }}"></label>
         <label>QA representative email(s) <input type="text" name="qa_rep_email" value="{{ saved.qa_rep_email|default:'' }}" placeholder="comma-separated"></label>
       </div>
+      <p class="ps-hint" style="margin-top:8px;">An expert on the components being shipped (i.e., one of the signees of the Executive Summary).</p>
 
     {% elif scene == 3 %}
       <div class="ps-grid">
@@ -155,18 +170,29 @@
           <span class="ps-hint">Use the HTS code your institution or lab used successfully in the past —
             else, for Equipment and Materials for the LBNF &amp; DUNE Scientific Projects, use
             8543.90.8845 (parts of particle accelerators).</span></label>
-        <label>Origin <input type="text" name="shipment_origin" value="{{ saved.shipment_origin|default:'' }}"></label>
+        <label>Origin: city <input type="text" name="shipment_city" value="{{ saved.shipment_city|default:'' }}"></label>
+        <label>Origin: country <input type="text" name="shipment_country" value="{{ saved.shipment_country|default:'' }}"></label>
+        {% if cl.is_surf %}<label class="ps-intl" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>Port/Airport (International) <input type="text" name="shipment_port" value="{{ saved.shipment_port|default:'' }}"></label>{% endif %}
         <label>Destination <input type="text" name="shipment_destination" value="{{ saved.shipment_destination|default:dest_default }}"></label>
-        <label>Dimension{% if cl.is_surf %} (required){% endif %} <input type="text" name="dimension" value="{{ saved.dimension|default:'' }}" placeholder="L × W × H"></label>
-        <label>Weight{% if cl.is_surf %} (required){% endif %} <input type="text" name="weight" value="{{ saved.weight|default:'' }}"></label>
+        <label>Dimensions L×W×H (cm) <input type="text" name="dimension" value="{{ saved.dimension|default:'' }}" placeholder="L × W × H"></label>
+        <label>Weight (kg) <input type="text" name="weight" value="{{ saved.weight|default:'' }}"></label>
+        {% if cl.is_surf %}{# what the FD Logistics documents ask for (#239) #}
+        <label class="ps-wide ps-intl" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>Delivery address (International) <textarea name="delivery_address" rows="4">{{ saved.delivery_address|default:delivery_default }}</textarea></label>
+        <label>Consortia/Organization <input type="text" name="consortium" value="{{ saved.consortium|default:'' }}"></label>
+        <div><span class="ps-hint" style="font-size:12px;">Materials for</span>
+          <div style="display:flex; gap:14px; margin-top:6px;">{% for m in materials %}<label class="inline"><input type="radio" name="materials_for" value="{{ m }}" {% if saved.materials_for == m %}checked{% endif %}> {{ m }}</label>{% endfor %}</div></div>
+        <label class="ps-wide">Description of items in shipment <textarea name="description" rows="3">{{ saved.description|default:'' }}</textarea></label>
+        <label>Technical Coordinator name (optional) <input type="text" name="tc_name" value="{{ saved.tc_name|default:'' }}"></label>
+        <label>Technical Coordinator email (optional) <input type="text" name="tc_email" value="{{ saved.tc_email|default:'' }}"></label>
+        {% endif %}
       </div>
       <script>
       (function () {
         var sel = document.querySelector("select[name=shipping_service_type]");
-        var hts = document.getElementById("ps-hts-field");
-        if (!sel || !hts) return;
+        var intl = document.querySelectorAll("#ps-hts-field, .ps-intl");
+        if (!sel) return;
         sel.addEventListener("change", function () {
-          hts.hidden = sel.value !== "International";
+          intl.forEach(function (el) { el.hidden = sel.value !== "International"; });
         });
       })();
       </script>
@@ -180,19 +206,72 @@
       </div>
 
     {% elif scene == 6 %}
-      <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Download the logistics CSV, then open the
-        email draft in your mail client and attach the CSV before sending.</p>
-      <div class="ps-actions" style="margin: 0 0 12px;">
+      {# #239: the FD Logistics packing list — one row per linked sub-component, the box's weight and dimensions on the TOTAL line #}
+      <div class="ps-pl-wrap"><table class="ps-pl" id="ps-pl">
+        <thead><tr><th>Pkg No.</th><th>Qty</th><th>Unit</th><th>Description</th><th>PID</th><th>Country of Origin</th><th class="w">Weight (kg)</th><th class="x">Dimensions L×W×H (cm)</th></tr></thead>
+        <tbody>
+        {% for r in pl.rows %}
+        <tr><td class="n"><input type="text" name="pkg" value="{{ r.pkg }}" aria-label="Pkg No."></td>
+          <td class="n"><input type="text" name="qty" value="{{ r.qty }}" aria-label="Qty"></td>
+          <td class="n"><input type="text" name="unit" value="{{ r.unit }}" aria-label="Unit"></td>
+          <td class="d"><input type="text" name="description" value="{{ r.description }}" aria-label="Description"></td>
+          <td class="p"><input type="text" name="pid" value="{{ r.pid }}" aria-label="PID"></td>
+          <td class="c"><input type="text" name="country" value="{{ r.country }}" aria-label="Country of Origin"></td>
+          <td></td><td></td></tr>
+        {% empty %}
+        <tr><td colspan="8" class="ps-hint">No sub-components linked to this box.</td></tr>
+        {% endfor %}
+        </tbody>
+        <tfoot><tr><td>TOTAL</td><td id="ps-pl-qty">{{ pl_qty }}</td><td id="ps-pl-unit">{{ pl_unit }}</td><td colspan="3"></td>
+          <td class="n"><input type="text" name="weight" value="{{ pl.weight }}" aria-label="Weight (kg)"></td>
+          <td><input type="text" name="dimension" value="{{ pl.dimension }}" aria-label="Dimensions"></td></tr></tfoot>
+      </table></div>
+      <label style="margin-top:10px;">Notes <input type="text" name="notes" value="{{ pl.notes }}"></label>
+      <div class="ps-actions" style="margin-top:12px;">
+        <button class="ps-btn quiet" name="action" value="generate">Generate your packing list</button>
+        <button class="ps-btn quiet" name="action" value="reset_rows" formnovalidate title="Fill the rows again from the box’s contents and Step 4">Resync rows</button>
+      </div>
+      {% if cl.state.PreShipping4a.shipping_service_type != 'International' %}<p class="ps-hint" style="margin-top:8px;">Domestic shipment (Step 4): no International Shipment Questionnaire.</p>{% endif %}
+      {% if documents %}
+      <div class="ps-actions" style="margin-top:10px; flex-wrap:wrap;">
+        {% for d in documents %}<a class="ps-btn quiet" href="?doc={{ d.key }}" title="{{ d.name }}">Download {{ d.label }}</a>{% endfor %}
+      </div>
+      <p class="ps-hint" style="margin-top:6px; overflow-wrap:anywhere;">{% for d in documents %}{{ d.name }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+      {% endif %}
+      <script>
+      (function () {
+        var t = document.getElementById("ps-pl");
+        function num(el) { var v = parseFloat(el.value); return isNaN(v) ? null : v; }
+        t.addEventListener("input", function () {
+          var qty = 0, unit = 0;
+          t.querySelectorAll("tbody tr").forEach(function (tr) {
+            var q = tr.querySelector("[name=qty]"), u = tr.querySelector("[name=unit]");
+            if (!q || num(q) === null) return;
+            qty += num(q);
+            if (num(u) !== null) unit += num(q) * num(u);
+          });
+          document.getElementById("ps-pl-qty").textContent = qty;
+          document.getElementById("ps-pl-unit").textContent = unit;
+        });
+      })();
+      </script>
+
+    {% elif scene == 7 %}
+      <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Download the logistics CSV{% if documents %} and the
+        Logistics documents{% endif %}, then open the email draft in your mail client and attach
+        {% if documents %}them{% else %}the CSV{% endif %} before sending.</p>
+      <div class="ps-actions" style="margin: 0 0 12px; flex-wrap:wrap;">
         <a class="ps-btn quiet" href="?csv=1">Download {{ csv_filename }}</a>
+        {% for d in attach %}<a class="ps-btn quiet" href="?doc={{ d.key }}" title="{{ d.name }}">Download {{ d.label }}</a>{% endfor %}
         <a class="ps-btn quiet" href="{{ mailto }}">Open email client</a>
       </div>
       <div class="ps-email">{{ email_html|safe }}</div>
       {% if cl.is_surf %}
       <label class="inline" style="margin-top:12px;"><input type="checkbox" name="confirm_email_contents" required>
-        I have sent this email (with the CSV attached) to sdshipments@fnal.gov.</label>
+        I have sent this email (with the {% if documents %}files{% else %}CSV{% endif %} attached) to sdshipments@fnal.gov.</label>
       {% endif %}
 
-    {% elif scene == 7 %}
+    {% elif scene == 8 %}
       <label class="inline"><input type="checkbox" name="received_acknowledgement" {% if saved.received_acknowledgement %}checked{% endif %}>
         FD Logistics acknowledged the shipment{% if cl.is_surf %} (required for SURF){% endif %}</label>
       <div class="ps-grid" style="margin-top:10px;">
@@ -205,9 +284,10 @@
         <label style="margin-top:8px;">Damage description <input type="text" name="damage_description" value="{{ saved.damage_description|default:'' }}"></label>
       </div>
 
-    {% elif scene == 8 %}
+    {% elif scene == 9 %}
       <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Review, then write to HWDB: the shipping
-        sheet (label PDF) is uploaded onto the box and the <b>Pre-Shipping Checklist</b> + <b>SubPIDs</b>
+        sheet (label PDF){% if documents %}, the packing list (csv){% for d in documents %}{% if d.key == 'questionnaire' %} and the shipment questionnaire{% endif %}{% endfor %} are{% else %} is{% endif %}
+        uploaded onto the box and the <b>Pre-Shipping Checklist</b> + <b>SubPIDs</b>
         are patched into its specifications — Dashboard-compatible.</p>
       {% for title, data in review %}
       {% if data %}
@@ -221,7 +301,7 @@
         <span class="ps-hint">Preview of the PDF that will be uploaded.</span>
         {% if not cl.is_surf %}<a class="ps-btn quiet" href="?csv=1">Download logistics CSV</a>{% endif %}</div>
       <label class="inline" style="margin-top:8px;"><input type="checkbox" name="confirm_patch_hwdb" required>
-        Upload the shipping sheet and patch the checklist into the {{ hwdb_instance }} HWDB.</label>
+        {% if documents %}The sheet and the documents above are right — upload them{% else %}Upload the shipping sheet{% endif %} and patch the checklist into the {{ hwdb_instance }} HWDB.</label>
     {% endif %}
 
     <div class="ps-actions">

@@ -39,6 +39,8 @@
   .ps-email { border: 1px solid var(--rule); border-radius: var(--r-sm); padding: 12px;
     background: var(--surface); font-size: 13px; overflow-x: auto; }
   .ps-doc { font-size: 12.5px; color: var(--good); font-weight: 600; }
+  .ps-docs { font-size: 13px; color: var(--dim); margin: 0 0 14px; }
+  .ps-docs a { color: var(--accent-ink); }
 </style>
 
 <div class="ps-page">
@@ -64,7 +66,7 @@
     <label class="inline"><input type="radio" name="route" value="{{ value }}"
       {% if preship and preship.route == value or not preship and value == 'confirm_surf' %}checked{% endif %}> {{ label }}</label>
     {% endfor %}
-    <div class="ps-actions"><button class="ps-btn">Start checklist</button></div>
+    <div class="ps-actions"><button class="ps-btn">Start checklist</button><a style="font-size:13px; color:var(--accent-ink);" href="https://edms.cern.ch/document/2390576" target="_blank" rel="noopener">Shipping manual (EDMS 2390576) ↗</a></div>
   </form>
 
   {% elif cl.completed_at %}
@@ -74,6 +76,7 @@
     <h2>Done</h2>
     <p style="font-size:13.5px; color:var(--ink);">The receiving site runs the <em>Receiving</em> checklist
       on arrival. Wrap-up CSV: <a href="?csv=1">download</a>.</p>
+    {% if documents %}<p class="ps-docs">Documents: {% for d in documents %}<a href="{{ d.url }}" title="{{ d.name }}">{{ d.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
     <form method="post" onsubmit="return confirm('Discard this completed run and start over?');">
       {% csrf_token %}<input type="hidden" name="action" value="start">
       <input type="hidden" name="route" value="{{ cl.route }}">
@@ -90,15 +93,16 @@
     {% for value, label in routes %}
     <label class="inline"><input type="radio" name="route" value="{{ value }}" {% if value == cl.route %}checked{% endif %}> {{ label }}</label>
     {% endfor %}
-    <div class="ps-actions"><button class="ps-btn">Continue ›</button></div>
+    <div class="ps-actions"><button class="ps-btn">Continue ›</button><a style="font-size:13px; color:var(--accent-ink);" href="https://edms.cern.ch/document/2390576" target="_blank" rel="noopener">Shipping manual (EDMS 2390576) ↗</a></div>
   </form>
 
   {% else %}
   <p class="ps-sub">{{ cl.route_label }} · started by {{ cl.created_by|default:"—" }} · progress saved
-    automatically.</p>
+    automatically · <a style="color:var(--accent-ink);" href="https://edms.cern.ch/document/2390576" target="_blank" rel="noopener">Shipping manual ↗</a></p>
   <div class="ps-steps">
-    {% for n in "123456" %}{% if forloop.counter == scene %}<span class="cur">Step {{ forloop.counter }}</span>{% elif forloop.counter in skipped %}<span class="skip" title="not on this route">Step {{ forloop.counter }}</span>{% else %}Step {{ forloop.counter }}{% endif %}{% if not forloop.last %} › {% endif %}{% endfor %}
+    {% for n in "1234567" %}{% if forloop.counter == scene %}<span class="cur">Step {{ forloop.counter }}</span>{% elif forloop.counter in skipped %}<span class="skip" title="not on this route">Step {{ forloop.counter }}</span>{% else %}Step {{ forloop.counter }}{% endif %}{% if not forloop.last %} › {% endif %}{% endfor %}
   </div>
+  {% if documents %}<p class="ps-docs">Documents: {% for d in documents %}<a href="{{ d.url }}" title="{{ d.name }}">{{ d.label }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
 
   <form method="post" enctype="multipart/form-data" class="ps-card">
     {% csrf_token %}
@@ -111,9 +115,14 @@
         The contents are correct and the box is ready to leave.</label>
 
     {% elif scene == 2 %}
+      <p style="font-size:13.5px; color:var(--ink); margin:0 0 10px;">Service type: <b>{{ ship_type }}</b>
+        {% if ship_type_known %}<span class="ps-hint">from Step 4 of the pre-shipping checklist</span>
+        {% else %}<span class="ps-hint">— the pre-shipping checklist of this box records none; an International shipment is asked for its invoice here</span>{% endif %}</p>
       <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Attach the shipping documents
         ({{ ship_type }} shipment{% if ship_type == 'International' %} — Proforma Invoice required{% endif %}).
-        They are posted onto the box in HWDB immediately.</p>
+        They are posted onto the box in HWDB immediately.
+        If you already have the final version Bill of Lading from your FF, please provide.
+        If not, no need to provide a Bill of Lading at this point.</p>
       {# The procedure's carrier instructions (pp.14-16, #81). #}
       <ul class="ps-hint" style="margin:0 0 10px; padding-left:18px;">
         <li>Request your carrier to employ a BoL type, either “Through Seaway BoL” or
@@ -122,18 +131,27 @@
           Component Type Name on the BoL{% if ship_type == 'International' %} and the Proforma Invoice{% endif %}.</li>
         <li>Request the finalized document(s) electronically (or take a photo).</li>
       </ul>
+      {% if ship_type == 'International' %}{# #239: the Logistics invoice template, filled from the packing list #}
+      <div class="ps-actions" style="margin:0 0 6px;">
+        <a class="ps-btn quiet" href="?invoice=1">Generate your Proforma/Commercial Invoice template</a>
+      </div>
+      <p class="ps-hint" style="margin:0 0 12px;">Give the generated template to your Freight Forwarder (FF), obtain the
+        final Proforma/Commercial Invoice from the FF, and upload that final version here before continuing.</p>
+      {% endif %}
       <div class="ps-grid">
-        <label>Bill of Lading (image/PDF){% if cl.is_surf %} — required{% endif %}
+        <label>Bill of Lading or Air Way Bill (image/PDF)
           <input type="file" name="bol_file" accept=".pdf,image/*">
           {% if saved.bol_info %}<span class="ps-doc">✓ {{ saved.bol_info.filename }}</span>{% endif %}</label>
-        <label>Proforma Invoice (International)
+        {% if ship_type == 'International' %}
+        <label>Proforma Invoice, final version from the FF{% if cl.is_surf %} — required{% endif %}
           <input type="file" name="proforma_file" accept=".pdf,image/*">
           {% if saved.proforma_info %}<span class="ps-doc">✓ {{ saved.proforma_info.filename }}</span>{% endif %}</label>
+        {% endif %}
       </div>
 
     {% elif scene == 3 %}
       <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Send the final-approval request to the
-        FD Logistics team (attach the BoL, plus the Proforma Invoice for international shipments):</p>
+        FD Logistics team (attach the documents uploaded in Step 2):</p>
       <div class="ps-actions" style="margin: 0 0 12px;">
         <a class="ps-btn quiet" href="{{ mailto }}">Open email client</a>
       </div>
@@ -175,6 +193,16 @@
         and records the Shipping Checklist on it{% endif %}.</p>
 
     {% elif scene == 6 %}
+      {# #239: the Bill of Lading is often not there until the box has shipped #}
+      <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Post the final version of the Bill of Lading
+        or Air Way Bill. It is posted onto the box in HWDB immediately.</p>
+      <div class="ps-grid">
+        <label>Bill of Lading or Air Way Bill (image/PDF)
+          <input type="file" name="bol_file" accept=".pdf,image/*">
+          {% if bol.filename %}<span class="ps-doc">✓ {{ bol.filename }}</span>{% endif %}</label>
+      </div>
+
+    {% elif scene == 7 %}
       <p style="font-size:13px; color:var(--ink);">All writes are done. Keep the wrap-up CSV for your
         records: <a href="?csv=1">download</a>.</p>
     {% endif %}

@@ -232,14 +232,134 @@ class ShippingFlowTest(TestCase):
         self.assertIn("Dakota Warehouse", html)
         self.assertIn("1313 E. Saint Patrick St.", html)
 
-    def test_missing_bol_blocks_surf_scene2(self):
+    def test_scene2_needs_the_invoice_not_the_bol(self):
+        # #239: the Bill of Lading may wait for step 6; an International
+        # shipment's final invoice from the forwarder may not.
         api = _api()
         m1, m2 = _mocked(api)
         with m1, m2:
             self._run_to_scene(api, 2)
+            html = self.client.get(PAGE).content.decode()
+            self.assertIn("Service type: <b>International</b>", html)
+            self.assertIn("from Step 4 of the pre-shipping checklist", html)
+            self.assertIn("Bill of Lading or Air Way Bill (image/PDF)", html)
+            self.assertIn("no need to provide a Bill of Lading at this point", html)
+            self.assertIn('href="?invoice=1">Generate your Proforma/Commercial Invoice template</a>', html)
             resp = self.client.post(PAGE, {"action": "advance"}, follow=True)
-        self.assertIn("Bill of Lading", resp.content.decode())
-        self.assertEqual(BoxChecklist.for_instance("dev").get(part_id=BOX).current_scene, 2)
+            self.assertIn("Proforma Invoice", resp.content.decode())
+            cl = BoxChecklist.for_instance("dev").get(part_id=BOX)
+            self.assertEqual(cl.current_scene, 2)
+            self.client.post(PAGE, {"action": "advance", "proforma_file": _pdf("pi.pdf")})
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 3)
+            html = self.client.get(PAGE).content.decode()
+        self.assertIn("Please find the attached file;", html)
+        self.assertNotIn("Bill of Lading", html)                     # none uploaded, none listed
+
+    def test_domestic_scene2_asks_for_no_invoice(self):
+        api = _api(spec={"Pre-Shipping Checklist": [{"HTS code": None}]})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self._run_to_scene(api, 2)
+            html = self.client.get(PAGE).content.decode()
+            self.assertIn("Service type: <b>Domestic</b>", html)
+            self.assertNotIn("Proforma", html)
+            self.assertNotIn("?invoice=1", html)
+            self.client.post(PAGE, {"action": "advance"})               # nothing to upload
+            cl = BoxChecklist.for_instance("dev").get(part_id=BOX)
+            self.assertEqual(cl.current_scene, 3)
+            html = self.client.get(PAGE).content.decode()
+        self.assertNotIn("Please find the attached", html)              # an email with no document
+
+    def test_service_type_is_the_preshipping_runs_before_it_reaches_hwdb(self):
+        # Chao 2026-11-30: a pre-shipping run in Explorer that has not written
+        # to HWDB yet (or a box whose spec says nothing) still decides whether
+        # the invoice is asked — and the page says which it is.
+        pre = BoxChecklist.objects.create(
+            instance="dev", part_id=BOX, workflow="preshipping", route="confirm_surf", current_scene=5,
+            state={"PreShipping4a": {"shipping_service_type": "International", "hts_code": "8543.70"}})
+        api = _api(spec={})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self._run_to_scene(api, 2)
+            html = self.client.get(PAGE).content.decode()
+            self.assertIn("Service type: <b>International</b>", html)
+            self.assertIn("Proforma Invoice, final version from the FF", html)
+            self.client.post(PAGE, {"action": "advance"})
+            cl = BoxChecklist.for_instance("dev").get(part_id=BOX, workflow="shipping")
+            self.assertEqual(cl.current_scene, 2)                       # the invoice is required
+            pre.state["PreShipping4a"]["shipping_service_type"] = "Domestic"
+            pre.save()
+            self.assertIn("Service type: <b>Domestic</b>", self.client.get(PAGE).content.decode())
+            pre.delete()                                                # no run, nothing in HWDB
+            html = self.client.get(PAGE).content.decode()
+        self.assertIn("Service type: <b>Domestic</b>", html)
+        self.assertIn("records none", html)
+        self.assertEqual(checklists.service_type_of(None, PRESHIP_SPEC), ("International", True))
+        self.assertEqual(checklists.service_type_of(None, {}), ("Domestic", False))
+
+    def test_invoice_template_is_filled_from_the_preshipping_run(self):
+        from io import BytesIO
+
+        from pypdf import PdfReader
+        BoxChecklist.objects.create(
+            instance="dev", part_id=BOX, workflow="preshipping", route="confirm_surf",
+            current_scene=9, completed_at=timezone.now(), state={
+                "PreShipping4a": {"hts_code": "8543.70", "shipment_country": "Switzerland",
+                                  "delivery_address": "Somewhere else"},
+                "PackingList": {"rows": [{"pkg": "1", "qty": "3", "unit": "", "description": "FEB batch",
+                                          "pid": "D05700300001-00012", "country": "Switzerland"}]}})
+        api = _api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            resp = self.client.get(PAGE + "?invoice=1")
+        # Chao 2026-11-30: the documents stay within reach on the later steps
+        # and the Done card — the pre-shipping run's, and the invoice template.
+        cl = BoxChecklist.objects.create(instance="dev", part_id=BOX, workflow="shipping",
+                                         route="confirm_surf", current_scene=2)
+        with m1, m2:
+            html = self.client.get(PAGE).content.decode()
+            pre = f"/hw/dev/part/{BOX}/preship/?doc="
+            for key in ("xlsx", "csv"):
+                self.assertIn(f'<a href="{pre}{key}"', html)
+            self.assertNotIn(f"{pre}questionnaire", html)               # this run's Step 4 named no service type
+            self.assertNotIn('<a href="?invoice=1" title', html)         # step 2 has its own button
+            for scene, done in ((3, None), (6, None), (7, timezone.now())):
+                cl.current_scene, cl.completed_at = scene, done
+                cl.save()
+                html = self.client.get(PAGE).content.decode()
+                self.assertIn('<a href="?invoice=1" title="">Proforma/Commercial Invoice template (PDF)</a>', html)
+                self.assertIn(f'<a href="{pre}xlsx"', html)
+        self.assertEqual(resp["Content-Type"], "application/pdf")
+        self.assertRegex(resp["Content-Disposition"],
+                         rf'filename="LBNF_DUNE_Proforma_Invoice_{BOX}_\d{{8}}_\d{{6}}\.pdf"')
+        reader = PdfReader(BytesIO(resp.content))
+        fields = {k: v.get("/V") for k, v in reader.get_fields().items()}
+        self.assertEqual(fields["Row1_Qty"], "3")
+        self.assertEqual(fields["Row1_Description"], "FEB batch\nPID: D05700300001-00012")
+        self.assertEqual(fields["Row1_HTS"], "8543.70")
+        self.assertEqual(fields["Row1_Country"], "Switzerland")
+        self.assertEqual(fields["Ship_To"], "Somewhere else")
+        self.assertFalse(fields["Row1_Value"] or fields["Total"] or fields["Shipper"])
+        self.assertFalse(any((f.get("/Ff") or 0) & 1 for f in reader.get_fields().values()))   # none read-only
+        text = reader.pages[0].extract_text()
+        self.assertIn("Batavia, IL 60510-5011 USA", text)               # the template's own top half
+        self.assertIn("Incoterms:", text)
+        self.assertNotIn("[Country]", text)                             # no placeholder left
+        self.assertNotIn("shipping to", text)                           # the PID column is gone
+
+    def test_invoice_without_a_preshipping_run_lists_the_box(self):
+        from io import BytesIO
+
+        from pypdf import PdfReader
+        api = _api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            resp = self.client.get(PAGE + "?invoice=1")
+        fields = {k: v.get("/V") for k, v in PdfReader(BytesIO(resp.content)).get_fields().items()}
+        self.assertEqual(fields["Row1_Description"], "FEB\nPID: D05700300001-00012")
+        self.assertEqual(fields["Row1_HTS"], "8543.70")                 # off the box's spec
+        self.assertIn("Dakota Warehouse", fields["Ship_To"])
 
     def test_scene4_patches_shipping_checklist(self):
         api = _api()
@@ -279,11 +399,53 @@ class ShippingFlowTest(TestCase):
         api.post_location.assert_called_once_with(BOX, {
             "location": {"id": 0}, "arrived": "2026-07-13 08:00",
             "comments": "off it goes"})
-        # scene 6 wraps up
+        # scene 6 is content with step 2's Bill of Lading; scene 7 wraps up
         with m1, m2:
+            html = self.client.get(PAGE).content.decode()
+            self.assertIn("Step 6 of 7", html)
+            self.assertRegex(html, r"✓ BoL_w_\d{8}_\d{6}\.pdf")
+            patches = api.patch_component.call_count
+            self.client.post(PAGE, {"action": "advance"})
+            self.assertEqual(api.patch_component.call_count, patches)   # nothing new to record
             self.client.post(PAGE, {"action": "advance"})
         cl = BoxChecklist.for_instance("dev").get(part_id=BOX)
         self.assertIsNotNone(cl.completed_at)
+
+    def test_final_bol_is_posted_after_the_shipment(self):
+        # #239: no Bill of Lading in step 2 — step 6 asks for it, posts it
+        # and writes the Shipping Checklist again with its image id.
+        api = _api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self.client.post(PAGE, {"action": "start", "route": "confirm_surf"})
+            self.client.post(PAGE, {"action": "advance", "confirm_list": "on"})
+            self.client.post(PAGE, {"action": "advance", "proforma_file": _pdf("pi.pdf")})
+            self.client.post(PAGE, {"action": "advance", "confirm_email_contents": "on"})
+            self.client.post(PAGE, {
+                "action": "advance", "received_approval": "on",
+                "approved_by": "FD Log", "approved_time": "2026-07-12T09:00",
+                "confirm_attached_sheet": "on", "confirm_insured": "on",
+                "approval_file": _pdf("appr.pdf")})
+            first = {k: v for e in api.patch_component.call_args.args[1]["specifications"]["DATA"]["Shipping Checklist"]
+                     for k, v in e.items()}
+            self.assertIsNone(first["Image ID for BoL"])
+            self.client.post(PAGE, {
+                "action": "advance", "shipment_time": "2026-07-13T08:00", "affirm_shipment": "on"})
+            cl = BoxChecklist.for_instance("dev").get(part_id=BOX)
+            self.assertEqual(cl.current_scene, 6)
+            resp = self.client.post(PAGE, {"action": "advance"}, follow=True)
+            self.assertIn("final Bill of Lading", resp.content.decode())
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 6)
+            api.post_component_image.return_value = {"status": "OK", "image_id": "awb7"}
+            self.client.post(PAGE, {"action": "advance", "bol_file": _pdf("awb.pdf")})
+        self.assertEqual(api.post_component_image.call_args.kwargs["comments"], "shipping_bol")
+        again = {k: v for e in api.patch_component.call_args.args[1]["specifications"]["DATA"]["Shipping Checklist"]
+                 for k, v in e.items()}
+        self.assertEqual(again["Image ID for BoL"], "awb7")
+        self.assertEqual(again["Image ID for the final approval message"], "doc1")
+        cl.refresh_from_db()
+        self.assertEqual(cl.current_scene, 7)
 
     def test_route_defaults_from_preshipping_run(self):
         BoxChecklist.objects.create(instance="dev", part_id=BOX,
@@ -323,7 +485,7 @@ class ShippingFlowTest(TestCase):
                          ["patch_component", "post_location"])
         api.post_location.assert_called_once()
         cl.refresh_from_db()
-        self.assertEqual(cl.current_scene, 6)
+        self.assertEqual(cl.current_scene, 7)                              # #239: the final-BoL step is the SURF route's
 
     @override_settings(HWDB_WRITE_INSTANCES=["dev"])
     def test_prod_is_forbidden(self):

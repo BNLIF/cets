@@ -95,12 +95,20 @@ SCENE_DATA = {
     2: {"qa_rep_name": "QA Rep", "qa_rep_email": "qa@x.org, qa2@x.org"},
     3: {"approver_name": "POC", "approver_email": "poc@x.org"},
     4: {"shipping_service_type": "International", "hts_code": "8543.70",
-        "shipment_origin": "BNL", "shipment_destination": "SURF",
-        "dimension": "1x1x1 m", "weight": "40 kg"},
+        "shipment_city": "Upton", "shipment_country": "USA",
+        "shipment_origin": "Upton, USA", "shipment_destination": "SURF",
+        "dimension": "1x1x1 m", "weight": "40 kg",
+        # #239: what the FD Logistics documents ask for
+        "consortium": "TPC Electronics", "description": "Two crates of boards",
+        "materials_for": "VD", "tc_name": "", "tc_email": "",
+        "shipment_port": "JFK", "delivery_address": "Dakota Warehouse\nRapid City"},
     5: {"freight_forwarder": "FF Inc", "mode_of_transportation": "ground",
         "expected_arrival_time": "2026-08-01T15:00"},
-    6: {"confirm_email_contents": "on"},
-    7: {"received_acknowledgement": "on", "acknowledged_by": "FD Log",
+    6: {"pkg": ["1"], "qty": ["2"], "unit": ["10"], "description": ["Analog Front End Board"],
+        "pid": ["D05700300001-00012"], "country": ["USA"],
+        "weight": "40", "dimension": "1x1x1", "notes": "fragile"},
+    7: {"confirm_email_contents": "on"},
+    8: {"received_acknowledgement": "on", "acknowledged_by": "FD Log",
         "acknowledged_time": "2026-07-12 09:00", "damage_status": "no damage",
         "damage_description": ""},
 }
@@ -126,8 +134,8 @@ class SceneValidationTest(TestCase):
         self.assertIn("HTS", err)
 
     def test_damage_requires_description(self):
-        post = _Post({**SCENE_DATA[7], "damage_status": "damage"})
-        _d, err = checklists.clean_scene(7, True, post)
+        post = _Post({**SCENE_DATA[8], "damage_status": "damage"})
+        _d, err = checklists.clean_scene(8, True, post)
         self.assertIn("damage", err)
 
     def test_transport_optional_for_non_surf(self):
@@ -139,7 +147,8 @@ class SceneValidationTest(TestCase):
 
 class RouteSkipsTest(TestCase):
     """Hajime 2026-09-22: the non-SURF and transshipping routes leave out the
-    QA representative and the FD Logistics correspondence (steps 2, 6, 7);
+    QA representative and the FD Logistics correspondence (steps 2, 7, 8;
+    and, for now, the packing list of #239, step 6);
     the logistics CSV stays downloadable. Step 1 stays on every route
     (Hajime 2026-09-25) but off SURF it is only the shipping-checklist
     confirmations — no status / QC-flag / executive-summary gate."""
@@ -151,19 +160,19 @@ class RouteSkipsTest(TestCase):
 
     def test_skip_table_and_stepping(self):
         self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_surf"), set())
-        self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_non_surf"), {2, 6, 7})
-        self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_transshipping"), {2, 6, 7})
-        self.assertEqual(checklists.skipped_scenes("shipping", "confirm_non_surf"), {3, 4})
-        self.assertEqual(checklists.skipped_scenes("shipping", "confirm_transshipping"), {3, 4})
+        self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_non_surf"), {2, 6, 7, 8})
+        self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_transshipping"), {2, 6, 7, 8})
+        self.assertEqual(checklists.skipped_scenes("shipping", "confirm_non_surf"), {3, 4, 6})
+        self.assertEqual(checklists.skipped_scenes("shipping", "confirm_transshipping"), {3, 4, 6})
         self.assertEqual(checklists.skipped_scenes("receiving", "confirm_non_surf"), set())
         self.assertEqual(checklists.skipped_scenes("receiving", "confirm_transshipping"), {1})
         self.assertEqual(checklists.first_scene("preshipping", "confirm_non_surf"), 1)
         self.assertEqual(checklists.first_scene("preshipping", "confirm_surf"), 1)
-        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 5), 8)
+        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 5), 9)
         self.assertEqual(checklists.step_from("preshipping", "confirm_surf", 5), 6)
         self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 3, back=True), 1)
         self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 1, back=True), 0)
-        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 8, back=True), 5)
+        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 9, back=True), 5)
 
     def test_non_surf_run_skips_gate_qa_rep_and_logistics(self):
         api = _api()
@@ -188,7 +197,7 @@ class RouteSkipsTest(TestCase):
             for n in (3, 4, 5):
                 self.client.post(PAGE, {"action": "advance", **SCENE_DATA[n]})
             cl.refresh_from_db()
-            self.assertEqual(cl.current_scene, 8)                       # 6 and 7 passed over
+            self.assertEqual(cl.current_scene, 9)                       # 6, 7 and 8 passed over
             html = self.client.get(PAGE).content.decode()
             self.assertIn('href="?csv=1">Download logistics CSV</a>', html)
             resp = self.client.get(PAGE + "?csv=1")
@@ -205,7 +214,7 @@ class RouteSkipsTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(PAGE).content.decode()
-        self.assertIn("Step 3 of 8", html)
+        self.assertIn("Step 3 of 9", html)
         self.assertEqual(BoxChecklist.for_instance("dev").get(part_id=BOX).current_scene, 3)
 
     def test_skipped_inspection_is_neither_yes_nor_no(self):
@@ -222,7 +231,7 @@ class RouteSkipsTest(TestCase):
         self.assertEqual(d["Mode of Transportation"], "ground")
         self.assertEqual(d["Expected Arrival Date (CT)"], "2026-08-01T15:00")
         self.assertNotIn("HTS code", d)
-        cl.state[checklists.scene_key(7)] = {"damage_status": "no damage"}
+        cl.state[checklists.scene_key(8)] = {"damage_status": "no damage"}
         self.assertEqual(checklists.build_checklist_dict(cl, {"subcomponents": {}}, "img1")["Visual Inspection (YES = no damage)"], "YES")
 
 
@@ -251,8 +260,8 @@ class FormUxTest(TestCase):
         self.assertEqual(d["expected_arrival_time"], "2026-08-01 15:00")
 
     def test_acknowledged_time_stored_in_dashboard_format(self):
-        post = _Post({**SCENE_DATA[7], "acknowledged_time": "2026-07-12T09:00"})
-        d, err = checklists.clean_scene(7, True, post)
+        post = _Post({**SCENE_DATA[8], "acknowledged_time": "2026-07-12T09:00"})
+        d, err = checklists.clean_scene(8, True, post)
         self.assertIsNone(err)
         self.assertEqual(d["acknowledged_time"], "2026-07-12 09:00")
 
@@ -319,7 +328,7 @@ class FormUxTest(TestCase):
     def test_date_fields_render_native_pickers(self):
         cl = _cl(scene=5, state={
             checklists.scene_key(5): {"expected_arrival_time": "2026-08-01 15:00"},
-            checklists.scene_key(7): {"acknowledged_time": "2026-07-12 09:00"}})
+            checklists.scene_key(8): {"acknowledged_time": "2026-07-12 09:00"}})
         api = _api()
         m1, m2 = _mocked(api)
         with m1, m2:
@@ -327,7 +336,7 @@ class FormUxTest(TestCase):
             self.assertIn('type="datetime-local" name="expected_arrival_time"', html)
             # #80: saved Dashboard-form value round-trips into the T-form.
             self.assertIn('value="2026-08-01T15:00"', html)
-            cl.current_scene = 7
+            cl.current_scene = 8
             cl.save()
             html = self.client.get(PAGE).content.decode()
         self.assertIn('type="datetime-local" name="acknowledged_time"', html)
@@ -340,7 +349,7 @@ class PatchBuildTest(TestCase):
         state = {f"PreShipping{k}": v for k, v in
                  [("2", SCENE_DATA[2]), ("3", SCENE_DATA[3]),
                   ("4a", SCENE_DATA[4]), ("4b", SCENE_DATA[5]),
-                  ("6", {**SCENE_DATA[7], "received_acknowledgement": True})]}
+                  ("6", {**SCENE_DATA[8], "received_acknowledgement": True})]}
         return BoxChecklist(instance="dev", part_id=BOX, workflow="preshipping",
                             route="confirm_surf", state=state)
 
@@ -393,7 +402,7 @@ class PatchBuildTest(TestCase):
         _f, text = checklists.build_csv(cl, info, "hajime")
         for row in ("Dimension,1x1x1 m", "Weight,40 kg", "Freight Forwarder name,FF Inc",
                     "Mode of Transportation,ground", "Expected Arrival Date (CT),2026-08-01T15:00",
-                    "Shipment's origin,BNL", "Shipment's destination,SURF"):
+                    "Shipment's origin,\"Upton, USA\"", "Shipment's destination,SURF"):
             self.assertIn(row, text)
         self.assertNotIn("HTS code", text)
         pdf = checklists.build_label_pdf(BOX, info, "Development HWDB", None,
@@ -497,9 +506,9 @@ class ChecklistFlowTest(TestCase):
         with m1, m2:
             self.client.post(PAGE, {"action": "start", "route": "confirm_surf"})
             self._advance({"confirm_list": "on"})                       # 1 gate
-            for scene in (2, 3, 4, 5, 6, 7):
+            for scene in (2, 3, 4, 5, 6, 7, 8):
                 self._advance(SCENE_DATA[scene])
-            # Step 8 previews the very sheet the write will upload.
+            # Step 9 previews the very sheet the write will upload.
             html = self.client.get(PAGE).content.decode()
             self.assertIn('href="?sheet=1"', html)
             preview = self.client.get(PAGE + "?sheet=1")
@@ -508,11 +517,11 @@ class ChecklistFlowTest(TestCase):
                              r'filename="ShippingSheet_w_\d{8}_\d{6}\.pdf"')
             self.assertIn("DUNE Shipping Sheet", _pdf_text(preview.content))
             self.assertIn("D05700300001-00012", _pdf_text(preview.content))
-            resp = self._advance({"confirm_patch_hwdb": "on"})          # 8 write
+            resp = self._advance({"confirm_patch_hwdb": "on"})          # 9 write
 
         # Shipping sheet uploaded with the Dashboard's comment string, named
         # per the spec: ShippingSheet_<username>_<time stamp>.pdf (#77).
-        (pid, fileobj, name), kwargs = api.post_component_image.call_args
+        (pid, fileobj, name), kwargs = api.post_component_image.call_args_list[0]
         self.assertRegex(name, r"^ShippingSheet_w_\d{8}_\d{6}\.pdf$")
         self.assertEqual(kwargs["comments"], "shipping sheet")
         self.assertTrue(fileobj.read().startswith(b"%PDF"))
@@ -528,6 +537,22 @@ class ChecklistFlowTest(TestCase):
         self.assertEqual(cl_map["QA Rep name"], "QA Rep")
         self.assertEqual(cl_map["Image ID for this Shipping Sheet"], "sheet9")
         self.assertIn("FD Logistics team acknoledgement (name)", cl_map)
+        # #239: the packing list (csv) and the questionnaire go up after the
+        # sheet, and the checklist records them and the new Step 4 answers.
+        docs = api.post_component_image.call_args_list[1:]
+        self.assertEqual([c.kwargs["comments"] for c in docs],
+                         ["packing list", "international shipment questionnaire"])
+        self.assertRegex(docs[0].args[2], rf"^LBNF_DUNE_Packing_List_{BOX}_\d{{8}}_\d{{6}}\.csv$")
+        self.assertEqual(docs[0].kwargs["content_type"], "text/csv")
+        self.assertIn("1,2,10,Analog Front End Board,D05700300001-00012,USA", docs[0].args[1].read().decode())
+        self.assertRegex(docs[1].args[2],
+                         rf"^LBNF_DUNE_International_Shipment_Questionnaire_{BOX}_\d{{8}}_\d{{6}}\.pdf$")
+        self.assertEqual(cl_map["Image ID for the Packing List"], "sheet9")
+        self.assertEqual(cl_map["Image ID for the International Shipment Questionnaire"], "sheet9")
+        self.assertEqual(cl_map["Origin of this shipment"], "Upton, USA")
+        self.assertEqual(cl_map["Consortia/Organization"], "TPC Electronics")
+        self.assertEqual(cl_map["Materials for"], "VD")
+        self.assertEqual(cl_map["Port/Airport of this shipment"], "JFK")
         self.assertEqual(data["SubPIDs"],
                          [{"Analog Front End Board (FEB1)": "D05700300001-00012"}])
         self.assertEqual(payload["specifications"]["_meta"], {"v": 1})  # block kept
@@ -573,7 +598,7 @@ class ChecklistFlowTest(TestCase):
     def test_csv_download(self):
         api = _api()
         _cl(state={"PreShipping4a": SCENE_DATA[4], "PreShipping4b": SCENE_DATA[5]},
-            scene=6)
+            scene=7)
         m1, m2 = _mocked(api)
         with m1, m2:
             resp = self.client.get(PAGE, {"csv": "1"})

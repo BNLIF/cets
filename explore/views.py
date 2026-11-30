@@ -40,7 +40,7 @@ from hwdb.fnal.bearer import FnalLinkRequired, FnalUnavailable, mint_for, verify
 
 from . import (activity, cabling, charts, checklistforms, checklists, curation, events, p6,
                execsummary, installation, itemsedit, labels, navigation, ops, parts, plotting, production,
-               scanning, sheetupload, watches)
+               scanning, sheetupload, shipdocs, watches)
 from .auth import fnal_login_required, provision_and_login
 from .events import physics_date_field, refresh_component_row, sync_test_events
 from .hierarchy import sync_hierarchy, sync_system
@@ -8367,6 +8367,44 @@ def _preship_sheet(api, inst, ptid, part_id, cl) -> tuple[dict, bytes]:
     return info, pdf
 
 
+def _box_info(api, inst, ptid, part_id) -> dict:
+    """The box's ``part_info`` — hierarchy names and the linked
+    sub-components, read live."""
+    leaf = HierarchyNode.for_instance(inst).filter(
+        level=HierarchyNode.LEVEL_TYPE, part_type_id=ptid).first()
+    manifest = current_manifest(_safe_get_data(api.get_subcomponents, part_id))
+    return checklists.part_info(leaf, part_id, manifest)
+
+
+def _preship_documents(cl) -> list[dict]:
+    """The FD Logistics documents of a SURF pre-shipping run (#239), each
+    {key, label, name, type}: the packing list as xlsx and csv, and for an
+    International shipment the questionnaire. Named with the time the
+    packing list was generated; _preship_document builds one."""
+    if not cl.is_surf:
+        return []
+    stamp = (cl.state.get(shipdocs.PACKING_KEY) or {}).get("stamp") or shipdocs.stamp()
+    docs = [
+        {"key": "xlsx", "label": "Packing list (xlsx)",
+         "name": shipdocs.filename("Packing_List", cl.part_id, stamp, "xlsx"),
+         "type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+        {"key": "csv", "label": "Packing list (csv)",
+         "name": shipdocs.filename("Packing_List", cl.part_id, stamp, "csv"), "type": "text/csv"},
+    ]
+    if (cl.state.get("PreShipping4a") or {}).get("shipping_service_type") == "International":
+        docs.append({"key": "questionnaire", "label": "Shipment questionnaire (PDF)",
+                     "name": shipdocs.filename("International_Shipment_Questionnaire", cl.part_id, stamp, "pdf"),
+                     "type": "application/pdf"})
+    return docs
+
+
+def _preship_document(cl, info, key) -> bytes:
+    if key == "questionnaire":
+        return shipdocs.questionnaire_pdf(cl.state, cl.is_surf)
+    pl = shipdocs.packing_list(cl.state, info)
+    return shipdocs.packing_xlsx(pl) if key == "xlsx" else shipdocs.packing_csv(pl).encode()
+
+
 def _preship_sheet_url(request, cl) -> str:
     """Download link for the shipping sheet a completed pre-shipping run
     uploaded (its HWDB image, named as it was uploaded), or "" when the run
@@ -8384,10 +8422,12 @@ def _preship_sheet_url(request, cl) -> str:
 def explore_preship_view(request, part_id):
     """The Pre-Shipping checklist (issue #65) — the Dashboard's workflow,
     scene for scene, with state in the shared DB (``BoxChecklist``) so any
-    teammate can resume. Scenes 1–7 collect and validate; scene 8 uploads
+    teammate can resume. Scenes 1–8 collect and validate; scene 9 uploads
     the shipping-label PDF and PATCHes the ``Pre-Shipping Checklist`` +
     ``SubPIDs`` spec keys byte-for-byte like the Dashboard. ``?csv=1``
-    downloads the logistics CSV.
+    downloads the logistics CSV. Step 6 is the FD Logistics packing list
+    (#239): ``?doc=xlsx|csv|questionnaire`` downloads a generated document,
+    and the last step uploads the csv and the questionnaire with the sheet.
     """
     inst = instance_of(request)
     part_url = _rev(request, "explore:part", args=[part_id])
@@ -8443,7 +8483,22 @@ def explore_preship_view(request, part_id):
             return redirect(page_url)
 
         scene = cl.current_scene
+        if scene == checklists.PACKING_SCENE and action == "reset_rows":
+            # The rows again from the box's contents and Step 4 (#239).
+            cl.state.pop(shipdocs.PACKING_KEY, None)
+            cl.save(update_fields=["state", "updated_at"])
+            return redirect(page_url)
         cleaned, err = checklists.clean_scene(scene, cl.is_surf, request.POST)
+        if scene == checklists.PACKING_SCENE:
+            # "Generate your packing list" saves the rows and names the files
+            # by the moment; Continue saves them too and keeps the names.
+            old = cl.state.get(shipdocs.PACKING_KEY) or {}
+            cleaned["stamp"] = (shipdocs.stamp() if action == "generate" or not old.get("stamp")
+                                else old["stamp"])
+            if action == "generate":
+                cl.state[shipdocs.PACKING_KEY] = cleaned
+                cl.save(update_fields=["state", "updated_at"])
+                return redirect(page_url)
         if err:
             # Keep the submitted fields (like the shipping flow does) so the
             # re-render doesn't revert the form to its last-saved values —
@@ -8484,9 +8539,15 @@ def explore_preship_view(request, part_id):
                 who = {}
             username = who.get("username") or request.user.get_username()
             filename = checklists.sheet_filename(username)
+            # #239: the packing list's csv and the questionnaire, as generated.
+            documents = [
+                (f"Image ID for the {'Packing List' if d['key'] == 'csv' else 'International Shipment Questionnaire'}",
+                 d["name"], _preship_document(cl, info, d["key"]), d["type"],
+                 "packing list" if d["key"] == "csv" else "international shipment questionnaire")
+                for d in _preship_documents(cl) if d["key"] != "xlsx"]
             try:
                 image_id, err = checklists.execute_final_patch(
-                    api, cl, info, label, filename)
+                    api, cl, info, label, filename, documents)
             except requests.RequestException as e:
                 messages.error(request, f"HWDB rejected the update — {_hwdb_error_detail(e)}")
                 return redirect(page_url)
@@ -8500,7 +8561,8 @@ def explore_preship_view(request, part_id):
             _refresh_box_quietly(api, inst, ptid, part_id)
             messages.success(request,
                              "Pre-shipping checklist written to HWDB (shipping sheet "
-                             "uploaded, checklist patched).")
+                             + ("and Logistics documents " if documents else "")
+                             + "uploaded, checklist patched).")
             activity.log(inst, ActivityEvent.KIND_CHECKLIST,
                          f"{part_id}: pre-shipping checklist written to HWDB",
                          part_id=part_id, part_type_id=ptid,
@@ -8529,6 +8591,14 @@ def explore_preship_view(request, part_id):
         resp = HttpResponse(text, content_type="text/csv")
         resp["Content-Disposition"] = f'attachment; filename="{filename}"'
         return resp
+    if cl and request.GET.get("doc"):
+        doc = next((d for d in _preship_documents(cl) if d["key"] == request.GET["doc"]), None)
+        if doc is None:
+            raise Http404("No such document.")
+        resp = HttpResponse(_preship_document(cl, _box_info(api, inst, ptid, part_id), doc["key"]),
+                            content_type=doc["type"])
+        resp["Content-Disposition"] = f'attachment; filename="{doc["name"]}"'
+        return resp
 
     ctx = {
         "active_nav": "shipments",
@@ -8540,6 +8610,7 @@ def explore_preship_view(request, part_id):
     }
     if cl and cl.completed_at:
         ctx["sheet_url"] = _preship_sheet_url(request, cl)
+        ctx["documents"] = _preship_documents(cl)
     if cl and not cl.completed_at:
         scene = cl.current_scene
         if scene == 0:                      # the route re-pick screen (#76)
@@ -8564,7 +8635,20 @@ def explore_preship_view(request, part_id):
             # Prefill the QA rep from the summary's uploader, like the Dashboard.
             ctx["qa_rep_default"] = (ctx.get("saved", {}).get("qa_rep_name")
                                      or cl.state.get("PreShipping1", {}).get("summary_uploader", ""))
-        if scene == 6:
+        if scene > checklists.PACKING_SCENE:
+            # Chao 2026-11-30: the Logistics documents stay within reach on
+            # every step after the one that makes them, and on the Done card.
+            ctx["documents"] = _preship_documents(cl)
+        if scene == 4:
+            ctx["delivery_default"] = shipdocs.SD_WAREHOUSE if cl.is_surf else ""
+            ctx["materials"] = ("HD", "VD", "Both", "Neither")
+        if scene == checklists.PACKING_SCENE:
+            pl = shipdocs.packing_list(cl.state, _box_info(api, inst, ptid, part_id))
+            ctx["pl"] = pl
+            ctx["pl_qty"], ctx["pl_unit"] = shipdocs.packing_totals(pl["rows"])
+            if (cl.state.get(shipdocs.PACKING_KEY) or {}).get("stamp"):
+                ctx["documents"] = _preship_documents(cl)
+        if scene == 7:
             leaf = HierarchyNode.for_instance(inst).filter(
                 level=HierarchyNode.LEVEL_TYPE, part_type_id=ptid).first()
             manifest = current_manifest(_safe_get_data(api.get_subcomponents, part_id))
@@ -8575,17 +8659,21 @@ def explore_preship_view(request, part_id):
                 who = api.whoami().get("data") or {}
             except Exception:
                 who = {}
+            # #239: the packing list and the questionnaire go with the csv.
+            ctx["attach"] = [d for d in ctx["documents"] if d["key"] != "csv"]
+            names = [d["name"] for d in ctx["attach"]]
             ctx["csv_filename"] = filename
             ctx["email_html"] = checklists.email_html(
                 cl, filename, who.get("full_name") or who.get("username") or "",
-                who.get("email") or "")
+                who.get("email") or "", names)
             ctx["mailto"] = checklists.logistics_mailto(
                 cl, filename, who.get("full_name") or who.get("username") or "",
-                who.get("email") or "")
+                who.get("email") or "", names)
         if scene == checklists.N_SCENES:
             ctx["review"] = [(checklists.scene_title(i),
                               cl.state.get(checklists.scene_key(i), {}))
-                             for i in range(2, checklists.N_SCENES)]
+                             for i in range(2, checklists.N_SCENES)
+                             if i != checklists.PACKING_SCENE]
     return render(request, "explore/preship.html", ctx)
 
 
@@ -8597,7 +8685,9 @@ def explore_shipping_view(request, part_id):
     approval posted straight onto the box with the Dashboard's comment
     strings), the final-approval email, the ``Shipping Checklist`` spec
     patch (SURF route), and the In-Transit location post. ``?csv=1``
-    downloads the wrap-up CSV.
+    downloads the wrap-up CSV. #239: ``?invoice=1`` is the Proforma /
+    Commercial Invoice template filled from the pre-shipping run, and step 6
+    takes the final Bill of Lading once the box has shipped.
     """
     inst = instance_of(request)
     part_url = _rev(request, "explore:part", args=[part_id])
@@ -8674,7 +8764,9 @@ def explore_shipping_view(request, part_id):
         uploads = {2: [("bol_file", "BoL", "shipping_bol", "bol_info"),
                        ("proforma_file", "ProformaInvoice", "shipping_proforma", "proforma_info")],
                    4: [("approval_file", "LogisticsFinalApprovalEmail",
-                        "shipping_final_approval", "approval_info")]}
+                        "shipping_final_approval", "approval_info")],
+                   6: [("bol_file", "BoL", "shipping_bol", "bol_info")]}
+        posted = False
         for field, stem, comment, state_key in uploads.get(scene, []):
             f = request.FILES.get(field)
             if f is None:
@@ -8690,16 +8782,19 @@ def explore_shipping_view(request, part_id):
                 messages.error(request, f"{field} upload failed — {body.get('data') or body}")
                 return redirect(page_url)
             merged[state_key] = {"filename": name, "image_id": body.get("image_id")}
+            posted = True
 
         try:
             spec = _spec_data(api.get_component(part_id))
         except requests.RequestException:
             spec = None
-        ship_type = checklists.shipping_service_type(spec)
-        cleaned, err = checklists.clean_shipping_scene(
-            scene, cl.is_surf, ship_type, request.POST, merged)
-        merged.update(cleaned)
+        ship_type, _known = checklists.service_type_of(preship.state if preship else None, spec)
         cl.state[key] = merged
+        cleaned, err = checklists.clean_shipping_scene(
+            scene, cl.is_surf, ship_type, request.POST,
+            # step 6 is content with the Bill of Lading step 2 already took
+            {**merged, "bol_info": checklists.bol_info(cl.state)} if scene == 6 else merged)
+        merged.update(cleaned)
         cl.save()  # keep uploads/fields even when validation fails
         if err:
             messages.error(request, err)
@@ -8707,8 +8802,9 @@ def explore_shipping_view(request, part_id):
 
         # The Shipping Checklist patch: with the final approval on the SURF
         # route, at the ship step on the others, which skip steps 3-4
-        # (Hajime 2026-11-06 — before, those routes wrote none).
-        if scene == (4 if cl.is_surf else 5):
+        # (Hajime 2026-11-06 — before, those routes wrote none); and again
+        # with step 6's Bill of Lading, for its image id (#239).
+        if scene == (4 if cl.is_surf else 5) or (scene == 6 and posted):
             poc_name, poc_email = _poc()
             try:
                 perr = checklists.patch_shipping(api, cl, _info(), poc_name, poc_email)
@@ -8751,6 +8847,26 @@ def explore_shipping_view(request, part_id):
         return redirect(page_url)
 
     # ---- GET ----
+    if request.GET.get("invoice"):
+        # #239: the invoice template, filled from the pre-shipping run's
+        # packing list — or the box's contents when it was run elsewhere.
+        state = preship.state if preship else {}
+        p4a = state.get("PreShipping4a") or {}
+        hts = p4a.get("hts_code")
+        if not preship:
+            try:
+                entries = (_spec_data(api.get_component(part_id)) or {}).get("Pre-Shipping Checklist")
+            except requests.RequestException:
+                entries = None
+            hts = next((e["HTS code"] for e in entries or [] if isinstance(e, dict) and e.get("HTS code")), "")
+        surf = (cl or preship).is_surf if (cl or preship) else True
+        pdf = shipdocs.invoice_pdf(
+            shipdocs.packing_list(state, _info())["rows"], hts or "",
+            p4a.get("delivery_address") or (shipdocs.SD_WAREHOUSE if surf else ""))
+        resp = HttpResponse(pdf, content_type="application/pdf")
+        resp["Content-Disposition"] = (
+            f'attachment; filename="{shipdocs.filename("Proforma_Invoice", part_id, shipdocs.stamp(), "pdf")}"')
+        return resp
     if cl and request.GET.get("csv"):
         poc_name, poc_email = _poc()
         filename, text = checklists.build_shipping_csv(
@@ -8768,6 +8884,28 @@ def explore_shipping_view(request, part_id):
         "routes": BoxChecklist.ROUTES,
         "n_scenes": checklists.N_SHIPPING_SCENES,
     }
+    if cl and cl.current_scene:
+        # The Logistics documents, within reach on every step and on the
+        # Done card (Chao 2026-11-30): the pre-shipping run's, once its
+        # packing-list step is behind it, and — International, past the step
+        # that offers it — the invoice template.
+        state = preship.state if preship else None
+        ship_type, known = checklists.service_type_of(state, None)
+        if not known:                       # a Dashboard-run pre-shipping: the box's spec says
+            try:
+                spec = _spec_data(api.get_component(part_id))
+            except requests.RequestException:
+                spec = None
+            ship_type, known = checklists.service_type_of(state, spec)
+        ctx["ship_type"], ctx["ship_type_known"] = ship_type, known
+        docs = []
+        if preship and (preship.completed_at or preship.current_scene > checklists.PACKING_SCENE):
+            base = _rev(request, "explore:preship", args=[part_id])
+            docs = [{"label": d["label"], "name": d["name"], "url": f"{base}?doc={d['key']}"}
+                    for d in _preship_documents(preship)]
+        if ship_type == "International" and (cl.completed_at or cl.current_scene > 2):
+            docs.append({"label": "Proforma/Commercial Invoice template (PDF)", "name": "", "url": "?invoice=1"})
+        ctx["documents"] = docs
     if cl and not cl.completed_at:
         scene = cl.current_scene
         if scene == 0:                      # the route re-pick screen (#76)
@@ -8783,12 +8921,8 @@ def explore_shipping_view(request, part_id):
                     "scene_title": checklists.shipping_scene_title(scene),
                     "saved": _form_saved(
                         cl.state.get(checklists.shipping_scene_key(scene), {}))})
-        if scene == 2:
-            try:
-                spec = _spec_data(api.get_component(part_id))
-            except requests.RequestException:
-                spec = None
-            ctx["ship_type"] = checklists.shipping_service_type(spec)
+        if scene == 6:
+            ctx["bol"] = checklists.bol_info(cl.state)
         if scene == 3:
             poc_name, poc_email = _poc()
             try:

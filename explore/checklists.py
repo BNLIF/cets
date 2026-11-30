@@ -25,6 +25,7 @@ from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
+from . import shipdocs
 from .auth import FNAL_USERNAME_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -36,18 +37,22 @@ def _doc_username(username: str) -> str:
     conventions want the bare FNAL username."""
     return (username or "").removeprefix(FNAL_USERNAME_PREFIX) or "user"
 
-# (scene number, state key, title) — the Dashboard's pre-shipping sequence.
+# (scene number, state key, title) — the Dashboard's pre-shipping sequence,
+# with the packing list of the FD Logistics team as step 6 (#239): the
+# steps after it keep their Dashboard state keys under a number one higher.
 PRESHIPPING_SCENES = [
     (1, "PreShipping1", "Gate check"),
     (2, "PreShipping2", "QA representative"),
     (3, "PreShipping3", "Point of contact"),
     (4, "PreShipping4a", "Shipment details"),
     (5, "PreShipping4b", "Transportation"),
-    (6, "PreShipping5", "Logistics email"),
-    (7, "PreShipping6", "Acknowledgement & inspection"),
-    (8, "PreShipping7", "Update HWDB"),
+    (6, shipdocs.PACKING_KEY, "Packing list"),
+    (7, "PreShipping5", "Logistics email"),
+    (8, "PreShipping6", "Acknowledgement & inspection"),
+    (9, "PreShipping7", "Update HWDB"),
 ]
 N_SCENES = len(PRESHIPPING_SCENES)
+PACKING_SCENE = 6
 
 
 SHIPPING_SCENES = [
@@ -56,7 +61,8 @@ SHIPPING_SCENES = [
     (3, "Shipping3", "Approval email"),
     (4, "Shipping4", "Final approval"),
     (5, "Shipping5", "Mark in transit"),
-    (6, "Shipping6", "Wrap up"),
+    (6, "ShippingBoL", "Bill of Lading"),       # #239: the final BoL / AWB, once shipped
+    (7, "Shipping6", "Wrap up"),
 ]
 N_SHIPPING_SCENES = len(SHIPPING_SCENES)
 
@@ -74,8 +80,9 @@ N_RECEIVING_SCENES = len(RECEIVING_SCENES)
 # box travels on sealed (a CRU container inside a larger one to SURF).
 # Step 1 stays on every route (Hajime 2026-09-25): off SURF it drops the
 # status / QC-flag / executive-summary checks and keeps the shipping-
-# flagged checklist confirmations.
-_SURF_ONLY = {"preshipping": {2, 6, 7}, "shipping": {3, 4}}
+# flagged checklist confirmations. The packing list and the final Bill of
+# Lading (#239) are the SURF route's alone for now.
+_SURF_ONLY = {"preshipping": {2, 6, 7, 8}, "shipping": {3, 4, 6}}
 _TRANSSHIPPING_SKIPS = {"receiving": {1}}
 _N_SCENES = {"preshipping": N_SCENES, "shipping": N_SHIPPING_SCENES,
              "receiving": N_RECEIVING_SCENES}
@@ -163,18 +170,35 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
 
     if scene == 4:
         d = {k: g(k) for k in ("shipping_service_type", "hts_code",
-                               "shipment_origin", "shipment_destination",
+                               "shipment_city", "shipment_country", "shipment_destination",
                                "dimension", "weight")}
-        if not d["shipment_origin"] or not d["shipment_destination"]:
-            return d, "Origin and destination are required."
+        # The origin is asked as city and country (#239); the one string the
+        # Dashboard's key and the CSV carry is made of the two.
+        d["shipment_origin"] = ", ".join(v for v in (d["shipment_city"], d["shipment_country"]) if v)
+        international = d["shipping_service_type"] == "International"
+        if is_surf:   # what the FD Logistics documents ask for (#239) — the SURF route's for now
+            # a textarea posts CRLF line ends; the PDF fields want plain ones
+            d.update({k: g(k).replace("\r\n", "\n") for k in ("consortium", "description", "materials_for",
+                                                              "tc_name", "tc_email")})
+            if international:
+                d.update({k: g(k).replace("\r\n", "\n") for k in ("shipment_port", "delivery_address")})
+        if not (d["shipment_city"] and d["shipment_country"] and d["shipment_destination"]):
+            return d, "Origin (city and country) and destination are required."
         if is_surf and (not d["dimension"] or not d["weight"]):
             return d, "Dimension and weight are required for SURF shipments."
-        if d["shipping_service_type"] == "International" and not d["hts_code"]:
+        if international and not d["hts_code"]:
             return d, "International shipments need an HTS code."
-        if d["shipping_service_type"] != "International":
+        if not international:
             # The field is hidden on Domestic (#76); a lingering code would
             # make shipping_type_of() read the box as International later.
             d["hts_code"] = ""
+        if is_surf:
+            if not (d["consortium"] and d["description"]):
+                return d, "The consortium / organization and a description of the items are required."
+            if d["materials_for"] not in ("HD", "VD", "Both", "Neither"):
+                return d, "Say what the materials are for: HD, VD, both or neither."
+            if international and not (d["shipment_port"] and d["delivery_address"]):
+                return d, "International shipments need the port / airport and the delivery address."
         return d, None
 
     if scene == 5:
@@ -188,12 +212,18 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
             return d, "Forwarder, transport mode and expected arrival are required for SURF."
         return d, None
 
-    if scene == 6:
+    if scene == PACKING_SCENE:
+        cols = [post.getlist(k) for k in shipdocs.PACKING_COLUMNS]
+        return {"rows": [dict(zip(shipdocs.PACKING_COLUMNS, (v.strip() for v in row)))
+                         for row in zip(*cols)],
+                "weight": g("weight"), "dimension": g("dimension"), "notes": g("notes")}, None
+
+    if scene == 7:
         if is_surf and not post.get("confirm_email_contents"):
             return {}, "Confirm the email contents to continue."
         return {"confirm_email_contents": bool(post.get("confirm_email_contents"))}, None
 
-    if scene == 7:
+    if scene == 8:
         d = {k: g(k) for k in ("acknowledged_by", "acknowledged_time",
                                "damage_status", "damage_description")}
         # datetime-local submits 2026-07-23T18:40 — store the Dashboard's
@@ -207,7 +237,7 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
             return d, "Describe the damage found during visual inspection."
         return d, None
 
-    if scene == 8:
+    if scene == 9:
         if not post.get("confirm_patch_hwdb"):
             return {}, "Confirm the HWDB update to continue."
         return {"confirm_patch_hwdb": True}, None
@@ -229,11 +259,11 @@ def clean_shipping_scene(scene: int, is_surf: bool, shipping_type: str,
         return {"confirm_list": True}, None
 
     if scene == 2:
-        if is_surf:
-            if not (merged.get("bol_info") or {}).get("image_id"):
-                return {}, "Please select a Bill of Lading image/PDF file before continuing."
-            if shipping_type == "International" and not (merged.get("proforma_info") or {}).get("image_id"):
-                return {}, "Please select a Proforma Invoice image/PDF file for this international shipment."
+        # The Bill of Lading may wait for step 6 (#239): it is often not
+        # there until the box has shipped. The forwarder's final invoice is.
+        if (is_surf and shipping_type == "International"
+                and not (merged.get("proforma_info") or {}).get("image_id")):
+            return {}, "Please select a Proforma Invoice image/PDF file for this international shipment."
         return {}, None
 
     if scene == 3:
@@ -276,6 +306,12 @@ def clean_shipping_scene(scene: int, is_surf: bool, shipping_type: str,
         return d, None
 
     if scene == 6:
+        # ``merged`` carries step 2's Bill of Lading too, when it had one.
+        if is_surf and not (merged.get("bol_info") or {}).get("image_id"):
+            return {}, "Please select the final Bill of Lading / Air Way Bill image/PDF file."
+        return {}, None
+
+    if scene == 7:
         return {}, None
 
     return {}, "Unsupported scene."
@@ -323,6 +359,19 @@ def shipping_service_type(spec_data: dict | None) -> str:
     return "Domestic"
 
 
+def service_type_of(preship_state: dict | None, spec_data: dict | None) -> tuple[str, bool]:
+    """(Domestic / International, whether anything says so) — Step 4 of the
+    Explorer's pre-shipping run when it was filled, written to HWDB yet or
+    not, else the box's Pre-Shipping Checklist spec (a Dashboard run). With
+    neither, Domestic and False: the shipping page says it is a guess."""
+    picked = ((preship_state or {}).get("PreShipping4a") or {}).get("shipping_service_type")
+    if picked in ("Domestic", "International"):
+        return picked, True
+    entries = (spec_data or {}).get("Pre-Shipping Checklist")
+    known = isinstance(entries, list) and any(isinstance(e, dict) and "HTS code" in e for e in entries)
+    return shipping_service_type(spec_data), known
+
+
 def poc_from(preship_state: dict | None, spec_data: dict | None) -> tuple[str, str]:
     """(POC name, POC email string) — from the Explorer's pre-shipping run
     when it exists, else off the box's Pre-Shipping Checklist spec (so a
@@ -353,11 +402,21 @@ def mailto_url(to: str, subject: str, body: str) -> str:
             f"?subject={quote(subject)}&body={quote(body)}")
 
 
+def bol_info(state: dict) -> dict:
+    """The box's Bill of Lading / Air Way Bill upload: the final one of
+    step 6 when there is one, else step 2's (#239)."""
+    return ((state.get("ShippingBoL") or {}).get("bol_info")
+            or (state.get("Shipping2") or {}).get("bol_info") or {})
+
+
 def _shipping_attach_names(checklist) -> list[str]:
     """The final-approval email's attachment names — scene 2's uploaded
-    filenames (BoL, plus the Proforma Invoice when one was uploaded)."""
+    filenames: the Bill of Lading and the Proforma Invoice, each when it
+    was uploaded (#239: the Bill of Lading may come after the shipment)."""
     s2 = checklist.state.get("Shipping2", {})
-    names = [(s2.get("bol_info") or {}).get("filename") or "the Bill of Lading"]
+    names = []
+    if (s2.get("bol_info") or {}).get("image_id"):
+        names.append(s2["bol_info"].get("filename") or "the Bill of Lading")
     if (s2.get("proforma_info") or {}).get("image_id"):
         names.append(s2["proforma_info"].get("filename") or "the Proforma Invoice")
     return names
@@ -371,6 +430,7 @@ def shipping_email_html(checklist, poc_name: str, poc_email: str,
     attach = _shipping_attach_names(checklist)
     files_lead = ("Please find the two attached files;" if len(attach) == 2
                   else "Please find the attached file;")
+    files_html = f"{files_lead}<ul>{''.join(f'<li>{a}</li>' for a in attach)}</ul>" if attach else ""
     from_html = f"{sender_name} &lt;{sender_email}&gt;" if sender_email else sender_name
     return (
         "<table>"
@@ -382,8 +442,7 @@ def shipping_email_html(checklist, poc_name: str, poc_email: str,
         "Dear FD Logistics team,<br/><br/>"
         f"I, {sender_name}, would like to request your final approval for this shipment.<br/>"
         f"The DUNE PID for this shipment is {checklist.part_id}.<br/><br/>"
-        f"{files_lead}"
-        f"<ul>{''.join(f'<li>{a}</li>' for a in attach)}</ul>"
+        f"{files_html}"
         "Should there be any issue with this shipment, email to;"
         f"<ul><li>{poc_name} &lt;{poc_email}&gt;</li></ul>"
         "Sincerely,<br/><br/>"
@@ -403,14 +462,13 @@ def shipping_mailto(checklist, poc_name: str, poc_email: str,
         "Dear FD Logistics team,\n\n"
         f"I, {sender_name}, would like to request your final approval for this shipment.\n"
         f"The DUNE PID for this shipment is {checklist.part_id}.\n\n"
-        f"{files_lead}\n"
-        + "".join(f"  - {a}\n" for a in attach) +
-        "\nShould there be any issue with this shipment, email to;\n"
+        + (f"{files_lead}\n" + "".join(f"  - {a}\n" for a in attach) + "\n" if attach else "") +
+        "Should there be any issue with this shipment, email to;\n"
         f"  - {poc_name} <{poc_email}>\n\n"
         "Sincerely,\n\n"
-        f"{sender_name}\n{sender_email}\n\n"
-        f"[Attach {' and '.join(attach)} before sending — "
-        "this draft cannot include files automatically.]"
+        f"{sender_name}\n{sender_email}\n"
+        + (f"\n[Attach {' and '.join(attach)} before sending — "
+           "this draft cannot include files automatically.]" if attach else "")
     )
     return mailto_url(
         "sdshipments@fnal.gov",
@@ -434,7 +492,7 @@ def build_shipping_checklist_dict(checklist, info: dict,
     }
     if checklist.is_surf:
         d.update({
-            "Image ID for BoL": (s2.get("bol_info") or {}).get("image_id"),
+            "Image ID for BoL": bol_info(ws).get("image_id"),
             "Image ID for Proforma Invoice": (s2.get("proforma_info") or {}).get("image_id"),
             "Image ID for the final approval message": (s4.get("approval_info") or {}).get("image_id"),
             "FD Logistics team final approval (name)": s4.get("approved_by"),
@@ -466,7 +524,7 @@ def build_shipping_csv(checklist, info: dict, poc_name: str, poc_email: str,
     if checklist.is_surf:
         s2, s4 = ws.get("Shipping2", {}), ws.get("Shipping4", {})
         rows.extend([
-            ["Image ID for BoL", (s2.get("bol_info") or {}).get("image_id", "")],
+            ["Image ID for BoL", bol_info(ws).get("image_id", "")],
             ["Image ID for Proforma Invoice", (s2.get("proforma_info") or {}).get("image_id", "")],
             ["Image ID for the final approval message", (s4.get("approval_info") or {}).get("image_id", "")],
             ["FD Logistics team final approval (name)", s4.get("approved_by", "")],
@@ -685,10 +743,21 @@ def build_csv(checklist, info: dict, username: str = "") -> tuple[str, str]:
     return filename, buf.getvalue()
 
 
-def email_html(checklist, csv_filename: str, sender_name: str, sender_email: str) -> str:
+def _also_attached(documents) -> str:
+    """The sentence naming the FD Logistics documents sent with the csv
+    (#239): the packing list and, International, the questionnaire."""
+    if not documents:
+        return ""
+    return ("Also attached: " + ", ".join(documents) + ".")
+
+
+def email_html(checklist, csv_filename: str, sender_name: str, sender_email: str,
+               documents=()) -> str:
     """The Dashboard's logistics-email preview (recipient included:
     FD Logistics <sdshipments@fnal.gov>), with the procedure's inline
-    sender name ("I, <user name>, …", p.8) the Dashboard omits (#81)."""
+    sender name ("I, <user name>, …", p.8) the Dashboard omits (#81).
+    ``documents``: the file names of the generated Logistics documents,
+    attached with the csv (#239)."""
     ws = checklist.state
     qarep_name = ws.get("PreShipping2", {}).get("qa_rep_name", "")
     qarep_email = ws.get("PreShipping2", {}).get("qa_rep_email", "")
@@ -705,20 +774,21 @@ def email_html(checklist, csv_filename: str, sender_name: str, sender_email: str
         "Dear FD Logistics team,<br/><br/>"
         f"I, {sender_name}, would like to request a new shipment.<br/>"
         f"This shipment has been approved by the Consortium QA Representative, {qarep_name} ({qarep_email}).<br/><br/>"
-        f"Please find the attached csv file, {csv_filename}, that contains the required information for this shipment.<br/><br/>"
+        f"Please find the attached csv file, {csv_filename}, that contains the required information for this shipment.<br/>"
+        f"{_also_attached(documents)}<br/>"
         "Should there be any issue with this shipment, email to:"
         f"<ul><li>{poc_name} &lt;{poc_email}&gt;</li></ul>"
         "Sincerely,<br/><br/>"
         f"{sender_name}<br/><br/>"
-        f"Attachment: {csv_filename}"
+        f"Attachment: {', '.join([csv_filename, *documents])}"
         "</td></tr></table>"
     )
 
 
 def logistics_mailto(checklist, csv_filename: str,
-                     sender_name: str, sender_email: str) -> str:
+                     sender_name: str, sender_email: str, documents=()) -> str:
     """The logistics notification as a mailto: draft — plain-text twin of
-    email_html, plus the attach reminder naming the downloaded CSV."""
+    email_html, plus the attach reminder naming the downloaded files."""
     ws = checklist.state
     qarep_name = ws.get("PreShipping2", {}).get("qa_rep_name", "")
     qarep_email = ws.get("PreShipping2", {}).get("qa_rep_email", "")
@@ -730,13 +800,14 @@ def logistics_mailto(checklist, csv_filename: str,
         "This shipment has been approved by the Consortium QA Representative, "
         f"{qarep_name} ({qarep_email}).\n\n"
         f"Please find the attached csv file, {csv_filename}, that contains "
-        "the required information for this shipment.\n\n"
-        "Should there be any issue with this shipment, email to:\n"
+        "the required information for this shipment.\n"
+        + (_also_attached(documents) + "\n" if documents else "") +
+        "\nShould there be any issue with this shipment, email to:\n"
         f"  - {poc_name} <{poc_email}>\n\n"
         "Sincerely,\n\n"
         f"{sender_name}\n\n"
-        f"Attachment: {csv_filename}\n"
-        f"[Attach the downloaded {csv_filename} before sending — "
+        f"Attachment: {', '.join([csv_filename, *documents])}\n"
+        f"[Attach the downloaded {' and '.join([csv_filename, *documents])} before sending — "
         "this draft cannot include files automatically.]"
     )
     return mailto_url("sdshipments@fnal.gov",
@@ -861,9 +932,12 @@ def _emails(v: str) -> list[str]:
     return [s.strip() for s in (v or "").split(",") if s.strip()]
 
 
-def build_checklist_dict(checklist, info: dict, image_id) -> dict:
+def build_checklist_dict(checklist, info: dict, image_id, documents: dict | None = None) -> dict:
     """The ``Pre-Shipping Checklist`` spec dict — the Dashboard's keys
-    (typos included), SURF and non-SURF variants."""
+    (typos included), SURF and non-SURF variants. On the SURF route the
+    answers the FD Logistics documents ask for follow under keys of our own
+    (#239), and ``documents`` — {``Image ID for …`` key: image id} of the
+    uploaded packing list and questionnaire."""
     ws = checklist.state
     p2, p3 = ws.get("PreShipping2", {}), ws.get("PreShipping3", {})
     p4a, p4b = ws.get("PreShipping4a", {}), ws.get("PreShipping4b", {})
@@ -899,6 +973,14 @@ def build_checklist_dict(checklist, info: dict, image_id) -> dict:
             "FD Logistics team acknoledgement (name)": p6.get("acknowledged_by"),
             "FD Logistics team acknoledgement (date in CT)": p6.get("acknowledged_time"),
             **common_tail,
+            "Consortia/Organization": p4a.get("consortium"),
+            "Description of items in shipment": p4a.get("description"),
+            "Materials for": p4a.get("materials_for"),
+            "Technical Coordinator name": p4a.get("tc_name"),
+            "Technical Coordinator Email": p4a.get("tc_email"),
+            "Port/Airport of this shipment": p4a.get("shipment_port"),
+            "Delivery address": p4a.get("delivery_address"),
+            **(documents or {}),
         }
     return {  # the shipment keys too (Hajime 2026-11-07; the Dashboard kept them SURF-only)
         "POC name": p3.get("approver_name"),
@@ -931,16 +1013,25 @@ def sheet_filename(username: str = "") -> str:
 
 
 def execute_final_patch(api, checklist, info: dict, label_pdf: bytes,
-                        filename: str) -> tuple[str | None, str | None]:
-    """Scene 8's writes, in the Dashboard's order: upload the shipping sheet
-    (comment "shipping sheet", named ``filename``), then PATCH the item with
-    the checklist + SubPIDs folded into its latest specifications block.
-    Returns ``(image_id, error)``."""
+                        filename: str, documents=()) -> tuple[str | None, str | None]:
+    """The last step's writes, in the Dashboard's order: upload the shipping
+    sheet (comment "shipping sheet", named ``filename``), then PATCH the item
+    with the checklist + SubPIDs folded into its latest specifications block.
+    ``documents`` — (spec key, file name, bytes, content type, comment) each —
+    are the FD Logistics documents (#239), uploaded after the sheet and
+    recorded under their keys. Returns ``(image_id, error)``."""
     body = api.post_component_image(checklist.part_id, io.BytesIO(label_pdf),
                                     filename, comments="shipping sheet")
     if body.get("status") != "OK":
         return None, f"shipping sheet upload failed: {body.get('data') or body}"
     image_id = body.get("image_id")
+    doc_ids = {}
+    for key, name, data, content_type, comment in documents:
+        body = api.post_component_image(checklist.part_id, io.BytesIO(data), name,
+                                        comments=comment, content_type=content_type)
+        if body.get("status") != "OK":
+            return image_id, f"{name} upload failed: {body.get('data') or body}"
+        doc_ids[key] = body.get("image_id")
 
     item = api.get_component(checklist.part_id).get("data") or {}
     specs_list = item.get("specifications") or [{}]
@@ -948,7 +1039,7 @@ def execute_final_patch(api, checklist, info: dict, label_pdf: bytes,
     if not isinstance(specs.get("DATA"), dict):
         specs["DATA"] = {}
     specs["DATA"]["Pre-Shipping Checklist"] = [
-        {k: v} for k, v in build_checklist_dict(checklist, info, image_id).items()]
+        {k: v} for k, v in build_checklist_dict(checklist, info, image_id, doc_ids).items()]
     specs["DATA"]["SubPIDs"] = sub_pids(info)
 
     manufacturer = item.get("manufacturer")

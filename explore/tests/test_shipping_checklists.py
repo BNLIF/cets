@@ -118,7 +118,7 @@ class PreshipStepOneTest(TestCase):
         with m1, m2:
             self.client.post(PRESHIP, {"action": "start", "route": "confirm_non_surf"})
             html = self.client.get(PRESHIP).content.decode()
-            self.assertIn("Step 1 of 8", html)
+            self.assertIn("Step 1 of 9", html)
             self.assertIn('name="checklist_done" value="PDS_module_packing" required>', html)
             self.assertIn("submitted 2026-09-13", html)
             self.assertNotIn("Executive summary", html)
