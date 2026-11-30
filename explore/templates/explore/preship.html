@@ -56,9 +56,9 @@
   .ps-pl th { font-size: 11px; color: var(--faint); font-weight: 600; text-align: left; padding: 3px 4px; vertical-align: bottom; }
   .ps-pl td { padding: 2px 3px; }
   .ps-pl input[type=text] { width: 100%; min-width: 3.2em; box-sizing: border-box; padding: 4px 6px; }
-  .ps-pl .n { width: 3.6em; } .ps-pl .d { width: 30%; min-width: 13em; } .ps-pl .p { min-width: 13.5em; }
+  .ps-pl .n { width: 3.6em; } .ps-pl .d { width: 26%; min-width: 13em; } .ps-pl .p { min-width: 13.5em; }
   .ps-pl .p input { font-family: var(--font-mono); font-size: 12px; }
-  .ps-pl .c { min-width: 6.5em; } .ps-pl .w { width: 5.5em; } .ps-pl .x { width: 8.5em; }
+  .ps-pl .c { min-width: 6.5em; } .ps-pl .w { width: 5.5em; } .ps-pl .x { width: 10.5em; min-width: 9em; }
   .ps-pl tfoot td { border-top: 1px solid var(--rule); padding-top: 6px; font-weight: 600; color: var(--ink); }
 </style>
 
@@ -165,11 +165,9 @@
             <option {% if saved.shipping_service_type == 'International' %}selected{% endif %}>International</option>
           </select></label>
         {# HTS codes are only required (or asked) for International shipments (#76). #}
-        <label id="ps-hts-field" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>HTS code (International) <input type="text" name="hts_code" value="{{ saved.hts_code|default:'' }}">
-          {# The procedure's HTS guidance (p.7, #81). #}
-          <span class="ps-hint">Use the HTS code your institution or lab used successfully in the past —
-            else, for Equipment and Materials for the LBNF &amp; DUNE Scientific Projects, use
-            8543.90.8845 (parts of particle accelerators).</span></label>
+        <label id="ps-hts-field" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>HTS code (International) <textarea name="hts_code" rows="2">{{ saved.hts_code|default:hts_default }}</textarea>
+          {# The procedure's HTS guidance (p.7, #81); its code is filled in until another is typed (Hajime 2026-11-30). #}
+          <span class="ps-hint">Replace it with the HTS code your institution or lab used successfully in the past, if it has one.</span></label>
         <label>Origin: city <input type="text" name="shipment_city" value="{{ saved.shipment_city|default:'' }}"></label>
         <label>Origin: country <input type="text" name="shipment_country" value="{{ saved.shipment_country|default:'' }}"></label>
         {% if cl.is_surf %}<label class="ps-intl" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>Port/Airport (International) <input type="text" name="shipment_port" value="{{ saved.shipment_port|default:'' }}"></label>{% endif %}
@@ -217,21 +215,21 @@
           <td class="d"><input type="text" name="description" value="{{ r.description }}" aria-label="Description"></td>
           <td class="p"><input type="text" name="pid" value="{{ r.pid }}" aria-label="PID"></td>
           <td class="c"><input type="text" name="country" value="{{ r.country }}" aria-label="Country of Origin"></td>
-          <td></td><td></td></tr>
+          <td class="n"><input type="text" name="weight" value="{{ r.weight }}" aria-label="Weight (kg)"></td>
+          <td><input type="text" name="dimension" value="{{ r.dimension }}" aria-label="Dimensions L×W×H (cm)"></td></tr>
         {% empty %}
         <tr><td colspan="8" class="ps-hint">No sub-components linked to this box.</td></tr>
         {% endfor %}
         </tbody>
         <tfoot><tr><td>TOTAL</td><td id="ps-pl-qty">{{ pl_qty }}</td><td id="ps-pl-unit">{{ pl_unit }}</td><td colspan="3"></td>
-          <td class="n"><input type="text" name="weight" value="{{ pl.weight }}" aria-label="Weight (kg)"></td>
-          <td><input type="text" name="dimension" value="{{ pl.dimension }}" aria-label="Dimensions"></td></tr></tfoot>
+          <td class="n"><input type="text" name="total_weight" value="{{ pl.weight }}" aria-label="Box weight (kg)"></td>
+          <td><input type="text" name="total_dimension" value="{{ pl.dimension }}" aria-label="Box dimensions L×W×H (cm)"></td></tr></tfoot>
       </table></div>
       <label style="margin-top:10px;">Notes <input type="text" name="notes" value="{{ pl.notes }}"></label>
       <div class="ps-actions" style="margin-top:12px;">
         <button class="ps-btn quiet" name="action" value="generate">Generate your packing list</button>
         <button class="ps-btn quiet" name="action" value="reset_rows" formnovalidate title="Fill the rows again from the box’s contents and Step 4">Resync rows</button>
       </div>
-      {% if cl.state.PreShipping4a.shipping_service_type != 'International' %}<p class="ps-hint" style="margin-top:8px;">Domestic shipment (Step 4): no International Shipment Questionnaire.</p>{% endif %}
       {% if documents %}
       <div class="ps-actions" style="margin-top:10px; flex-wrap:wrap;">
         {% for d in documents %}<a class="ps-btn quiet" href="?doc={{ d.key }}" title="{{ d.name }}">Download {{ d.label }}</a>{% endfor %}

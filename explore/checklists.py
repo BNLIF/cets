@@ -53,6 +53,9 @@ PRESHIPPING_SCENES = [
 ]
 N_SCENES = len(PRESHIPPING_SCENES)
 PACKING_SCENE = 6
+# Step 4's HTS code for an International shipment until the shipper types
+# another (Hajime 2026-11-30): the procedure's code and its name.
+HTS_DEFAULT = "8543.90.8845\n“Parts of Particle Accelerators”"
 
 
 SHIPPING_SCENES = [
@@ -175,13 +178,15 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
         # The origin is asked as city and country (#239); the one string the
         # Dashboard's key and the CSV carry is made of the two.
         d["shipment_origin"] = ", ".join(v for v in (d["shipment_city"], d["shipment_country"]) if v)
+        d["hts_code"] = d["hts_code"].replace("\r\n", "\n")      # a textarea: code and name on two lines
         international = d["shipping_service_type"] == "International"
         if is_surf:   # what the FD Logistics documents ask for (#239) — the SURF route's for now
             # a textarea posts CRLF line ends; the PDF fields want plain ones
             d.update({k: g(k).replace("\r\n", "\n") for k in ("consortium", "description", "materials_for",
                                                               "tc_name", "tc_email")})
-            if international:
-                d.update({k: g(k).replace("\r\n", "\n") for k in ("shipment_port", "delivery_address")})
+            # International's two; a Domestic run keeps none from an earlier pick
+            d.update({k: g(k).replace("\r\n", "\n") if international else ""
+                      for k in ("shipment_port", "delivery_address")})
         if not (d["shipment_city"] and d["shipment_country"] and d["shipment_destination"]):
             return d, "Origin (city and country) and destination are required."
         if is_surf and (not d["dimension"] or not d["weight"]):
@@ -216,7 +221,7 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
         cols = [post.getlist(k) for k in shipdocs.PACKING_COLUMNS]
         return {"rows": [dict(zip(shipdocs.PACKING_COLUMNS, (v.strip() for v in row)))
                          for row in zip(*cols)],
-                "weight": g("weight"), "dimension": g("dimension"), "notes": g("notes")}, None
+                "weight": g("total_weight"), "dimension": g("total_dimension"), "notes": g("notes")}, None
 
     if scene == 7:
         if is_surf and not post.get("confirm_email_contents"):
@@ -745,7 +750,7 @@ def build_csv(checklist, info: dict, username: str = "") -> tuple[str, str]:
 
 def _also_attached(documents) -> str:
     """The sentence naming the FD Logistics documents sent with the csv
-    (#239): the packing list and, International, the questionnaire."""
+    (#239): the packing list and the questionnaire."""
     if not documents:
         return ""
     return ("Also attached: " + ", ".join(documents) + ".")

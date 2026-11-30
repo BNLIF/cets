@@ -305,10 +305,12 @@ class ShippingFlowTest(TestCase):
         BoxChecklist.objects.create(
             instance="dev", part_id=BOX, workflow="preshipping", route="confirm_surf",
             current_scene=9, completed_at=timezone.now(), state={
-                "PreShipping4a": {"hts_code": "8543.70", "shipment_country": "Switzerland",
+                "PreShipping4a": {"hts_code": checklists.HTS_DEFAULT, "shipment_country": "Switzerland",
                                   "delivery_address": "Somewhere else"},
                 "PackingList": {"rows": [{"pkg": "1", "qty": "3", "unit": "", "description": "FEB batch",
-                                          "pid": "D05700300001-00012", "country": "Switzerland"}]}})
+                                          "pid": "D05700300001-00012", "country": "Switzerland"},
+                                         {"pkg": "2", "qty": "1", "unit": "", "description": "Cable",
+                                          "pid": "", "country": "Switzerland"}]}})
         api = _api()
         m1, m2 = _mocked(api)
         with m1, m2:
@@ -320,9 +322,8 @@ class ShippingFlowTest(TestCase):
         with m1, m2:
             html = self.client.get(PAGE).content.decode()
             pre = f"/hw/dev/part/{BOX}/preship/?doc="
-            for key in ("xlsx", "csv"):
+            for key in ("xlsx", "csv", "questionnaire"):                # the questionnaire: Domestic or not
                 self.assertIn(f'<a href="{pre}{key}"', html)
-            self.assertNotIn(f"{pre}questionnaire", html)               # this run's Step 4 named no service type
             self.assertNotIn('<a href="?invoice=1" title', html)         # step 2 has its own button
             for scene, done in ((3, None), (6, None), (7, timezone.now())):
                 cl.current_scene, cl.completed_at = scene, done
@@ -337,7 +338,9 @@ class ShippingFlowTest(TestCase):
         fields = {k: v.get("/V") for k, v in reader.get_fields().items()}
         self.assertEqual(fields["Row1_Qty"], "3")
         self.assertEqual(fields["Row1_Description"], "FEB batch\nPID: D05700300001-00012")
-        self.assertEqual(fields["Row1_HTS"], "8543.70")
+        self.assertEqual(fields["Row1_HTS"], "8543.90.8845\n“Parts of Particle Accelerators”")
+        self.assertTrue(reader.get_fields()["Row1_HTS"]["/Ff"] & 4096)  # multi-line: the name wraps under the code
+        self.assertEqual(fields["Row2_Description"], "Cable")
         self.assertEqual(fields["Row1_Country"], "Switzerland")
         self.assertEqual(fields["Ship_To"], "Somewhere else")
         self.assertFalse(fields["Row1_Value"] or fields["Total"] or fields["Shipper"])
@@ -345,6 +348,7 @@ class ShippingFlowTest(TestCase):
         text = reader.pages[0].extract_text()
         self.assertIn("Batavia, IL 60510-5011 USA", text)               # the template's own top half
         self.assertIn("Incoterms:", text)
+        self.assertEqual(text.count("LBNF/DUNE Scientific Project."), 2)    # the bold lead, on every row
         self.assertNotIn("[Country]", text)                             # no placeholder left
         self.assertNotIn("shipping to", text)                           # the PID column is gone
 

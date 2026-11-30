@@ -26,7 +26,7 @@ SD_WAREHOUSE = ("Fermilab LBNF/DUNE\nDakota Warehouse\n1313 E. Saint Patrick St.
                 "Rapid City, South Dakota 57701 USA")
 
 PACKING_KEY = "PackingList"     # the packing-list step's state key
-PACKING_COLUMNS = ("pkg", "qty", "unit", "description", "pid", "country")
+PACKING_COLUMNS = ("pkg", "qty", "unit", "description", "pid", "country", "weight", "dimension")
 _PACKING_HEAD = ["Pkg No.", "Qty", "Unit", "Description", "Part / Serial No.",
                  "Country of Origin", "Weight (kg)", "Dimensions L×W×H (cm)"]
 
@@ -58,8 +58,9 @@ def packing_list(state: dict | None, info: dict) -> dict:
     """The packing list of a pre-shipping run: the rows saved at its
     packing-list step, or — until they are — one row per linked
     sub-component (Pkg No. 1, 2, …; Qty 1; the type's name; the PID; the
-    country of Step 4). The box's weight and dimensions are the TOTAL line's
-    alone: the list is one package."""
+    country of Step 4; weight and dimensions for the shipper to fill). The
+    box's own weight and dimensions are the TOTAL line's: the list is one
+    package."""
     state = state or {}
     saved, p4a = state.get(PACKING_KEY) or {}, state.get("PreShipping4a") or {}
     rows = saved.get("rows")
@@ -67,7 +68,7 @@ def packing_list(state: dict | None, info: dict) -> dict:
         rows = [{"pkg": str(i), "qty": "1", "unit": "",
                  "description": sc.get("Component Type Name", ""),
                  "pid": sc.get("Sub-component PID", ""),
-                 "country": p4a.get("shipment_country", "")}
+                 "country": p4a.get("shipment_country", ""), "weight": "", "dimension": ""}
                 for i, sc in enumerate(info.get("subcomponents", {}).values(), 1)]
     return {"rows": rows,
             "weight": saved.get("weight", p4a.get("weight", "")),
@@ -105,7 +106,7 @@ def packing_xlsx(pl: dict) -> bytes:
     for i, row in enumerate(pl["rows"]):
         for c, key in enumerate(PACKING_COLUMNS, 1):
             v = row.get(key, "")
-            ws.cell(first + i, c).value = (_num(v) if key in ("pkg", "qty", "unit") else v) or None
+            ws.cell(first + i, c).value = (_num(v) if key in ("pkg", "qty", "unit", "weight") else v) or None
     total, last = first + n, first + n - 1
     ws.cell(total, 2).value = f"=SUM(B{first}:B{last})"
     ws.cell(total, 3).value = f"=SUMPRODUCT(B{first}:B{last},C{first}:C{last})"
@@ -125,7 +126,7 @@ def packing_csv(pl: dict) -> str:
     w = csv.writer(buf)
     w.writerow(_PACKING_HEAD)
     for row in pl["rows"]:
-        w.writerow([row.get(k, "") for k in PACKING_COLUMNS] + ["", ""])
+        w.writerow([row.get(k, "") for k in PACKING_COLUMNS])
     qty, unit = packing_totals(pl["rows"])
     w.writerow(["TOTAL", qty, unit, "", "", "", pl["weight"], pl["dimension"]])
     if pl["notes"]:
@@ -137,16 +138,21 @@ def packing_csv(pl: dict) -> str:
 # ---- The International Shipment Questionnaire --------------------------------
 
 def questionnaire_pdf(state: dict, is_surf: bool = True) -> bytes:
-    """The template's own form fields, filled and left editable. The ticket
-    number is FD Logistics' to give; the Bill of Lading and the invoice come
-    with the shipping checklist, so their boxes stay unticked."""
+    """The template's own form fields, filled and left editable — for a
+    Domestic shipment too, its Port/Airport empty (Hajime 2026-11-30). A run
+    that names no Technical Coordinator gets the QA representative there.
+    The ticket number is FD Logistics' to give; the Bill of Lading and the
+    invoice come with the shipping checklist, so their boxes stay unticked."""
     p3, p4a = state.get("PreShipping3") or {}, state.get("PreShipping4a") or {}
     p4b = state.get("PreShipping4b") or {}
+    tc = (p4a.get("tc_name"), p4a.get("tc_email"))
+    if not any(tc):
+        p2 = state.get("PreShipping2") or {}
+        tc = (p2.get("qa_rep_name"), p2.get("qa_rep_email"))
     values = {
         "Date": date.today().isoformat(),
         "POC_Name": p3.get("approver_name"), "POC_Email": p3.get("approver_email"),
-        "Technical_Coordinator_Name": p4a.get("tc_name"),
-        "Technical_Coordinator_Email": p4a.get("tc_email"),
+        "Technical_Coordinator_Name": tc[0], "Technical_Coordinator_Email": tc[1],
         "Consortia_Organization": p4a.get("consortium"),
         "Description_of_Items": p4a.get("description"),
         "Delivery_Address": p4a.get("delivery_address") or (SD_WAREHOUSE if is_surf else ""),
@@ -174,12 +180,14 @@ def questionnaire_pdf(state: dict, is_surf: bool = True) -> bytes:
 
 _GREY, _HEAD, _INK = (0.533,) * 3, (0.929,) * 3, (0.2,) * 3
 # The template's table less its "PID (if shipping to SD)" column, the
-# Description taking the room.
-_COLS = (("Qty", "QTY", 36.5, 66), ("Description", "DESCRIPTION", 66, 313),
-         ("HTS", "HTS CODE", 313, 381), ("Country", "COUNTRY\nOF ORIGIN", 381, 436),
+# Description and the HTS code — a code and its name, wrapped — taking the room.
+_COLS = (("Qty", "QTY", 36.5, 66), ("Description", "DESCRIPTION", 66, 296),
+         ("HTS", "HTS CODE", 296, 381), ("Country", "COUNTRY\nOF ORIGIN", 381, 436),
          ("Value", "VALUE PER\nITEM", 436, 506), ("Total", "TOTAL VALUE", 506, 576.5))
-_ROW_H = 36
-_LEAD = ("Equipment and Materials for the", "LBNF/DUNE Scientific Project.")   # the template's first Description cell
+# The template's first Description cell opens with these two bold lines;
+# every row has them (Hajime 2026-11-30), its own text under them.
+_LEAD = ("Equipment and Materials for the", "LBNF/DUNE Scientific Project.")
+_LEAD_H, _ROW_H = 22, 58
 
 
 def _field(page, name: str, rect, value="", multiline=False) -> None:
@@ -212,9 +220,9 @@ def invoice_pdf(rows: list[dict], hts: str = "", ship_to: str = "") -> bytes:
     """The invoice template's page with its top half as it is — the black
     text is the template's, not retyped — a field where each of its blue
     [placeholders] was, and the item table drawn again: one row per
-    packing-list row (Qty; the type's name and PID; the HTS code; the
-    country), the value columns, shipper and currency left to the shipper.
-    Every cell is a field; a long list runs on to further pages."""
+    packing-list row (Qty; the type's name and PID; the HTS code, wrapped;
+    the country), the value columns, shipper and currency left to the
+    shipper. Every cell is a field; a long list runs on to further pages."""
     doc = fitz.open(_INVOICE_TEMPLATE)
     page = doc[0]
     page.add_redact_annot((30, 268, 582, 540))          # the table, the declaration, the signature line
@@ -229,23 +237,21 @@ def invoice_pdf(rows: list[dict], hts: str = "", ship_to: str = "") -> bytes:
 
     y = _table_head(page, 276.5)
     for i, row in enumerate(rows):
-        lead = 22 if i == 0 else 0
-        if y + _ROW_H + lead > 740:
+        if y + _ROW_H > 740:
             page = doc.new_page(width=612, height=792)
             y = _table_head(page, 50)
         for _name, _label, x0, x1 in _COLS:
-            page.draw_rect((x0, y, x1, y + _ROW_H + lead), color=_GREY, width=0.5)
-        if lead:
-            for k, line in enumerate(_LEAD):
-                page.insert_text((70, y + 10.5 + 10.5 * k), line, fontname="hebo", fontsize=9)
+            page.draw_rect((x0, y, x1, y + _ROW_H), color=_GREY, width=0.5)
+        for k, line in enumerate(_LEAD):
+            page.insert_text((70, y + 10.5 + 10.5 * k), line, fontname="hebo", fontsize=9)
         cells = {"Qty": row.get("qty"), "HTS": hts, "Country": row.get("country"),
                  "Description": "\n".join(v for v in (row.get("description"),
                                                       f"PID: {row['pid']}" if row.get("pid") else "") if v)}
         for name, _label, x0, x1 in _COLS:
-            top = y + 2 + (lead if name == "Description" else 0)
-            _field(page, f"Row{i + 1}_{name}", (x0 + 2, top, x1 - 2, y + lead + _ROW_H - 2),
-                   cells.get(name), multiline=name == "Description")
-        y += _ROW_H + lead
+            top = y + 2 + (_LEAD_H if name == "Description" else 0)
+            _field(page, f"Row{i + 1}_{name}", (x0 + 2, top, x1 - 2, y + _ROW_H - 2),
+                   cells.get(name), multiline=name in ("Description", "HTS"))
+        y += _ROW_H
     if y + 150 > 770:                                   # no room left for the closing block
         page = doc.new_page(width=612, height=792)
         y = 50

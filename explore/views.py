@@ -8378,24 +8378,22 @@ def _box_info(api, inst, ptid, part_id) -> dict:
 
 def _preship_documents(cl) -> list[dict]:
     """The FD Logistics documents of a SURF pre-shipping run (#239), each
-    {key, label, name, type}: the packing list as xlsx and csv, and for an
-    International shipment the questionnaire. Named with the time the
-    packing list was generated; _preship_document builds one."""
+    {key, label, name, type}: the packing list as xlsx and csv, and the
+    questionnaire — Domestic shipments too (Hajime 2026-11-30). Named with
+    the time the packing list was generated; _preship_document builds one."""
     if not cl.is_surf:
         return []
     stamp = (cl.state.get(shipdocs.PACKING_KEY) or {}).get("stamp") or shipdocs.stamp()
-    docs = [
+    return [
         {"key": "xlsx", "label": "Packing list (xlsx)",
          "name": shipdocs.filename("Packing_List", cl.part_id, stamp, "xlsx"),
          "type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
         {"key": "csv", "label": "Packing list (csv)",
          "name": shipdocs.filename("Packing_List", cl.part_id, stamp, "csv"), "type": "text/csv"},
+        {"key": "questionnaire", "label": "Shipment questionnaire (PDF)",
+         "name": shipdocs.filename("International_Shipment_Questionnaire", cl.part_id, stamp, "pdf"),
+         "type": "application/pdf"},
     ]
-    if (cl.state.get("PreShipping4a") or {}).get("shipping_service_type") == "International":
-        docs.append({"key": "questionnaire", "label": "Shipment questionnaire (PDF)",
-                     "name": shipdocs.filename("International_Shipment_Questionnaire", cl.part_id, stamp, "pdf"),
-                     "type": "application/pdf"})
-    return docs
 
 
 def _preship_document(cl, info, key) -> bytes:
@@ -8641,6 +8639,7 @@ def explore_preship_view(request, part_id):
             ctx["documents"] = _preship_documents(cl)
         if scene == 4:
             ctx["delivery_default"] = shipdocs.SD_WAREHOUSE if cl.is_surf else ""
+            ctx["hts_default"] = checklists.HTS_DEFAULT
             ctx["materials"] = ("HD", "VD", "Both", "Neither")
         if scene == checklists.PACKING_SCENE:
             pl = shipdocs.packing_list(cl.state, _box_info(api, inst, ptid, part_id))

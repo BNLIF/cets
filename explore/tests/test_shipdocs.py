@@ -30,8 +30,10 @@ class PackingListTest(TestCase):
     def test_rows_default_to_the_box_contents(self):
         pl = shipdocs.packing_list(STATE, INFO)
         self.assertEqual(pl["rows"], [
-            {"pkg": "1", "qty": "1", "unit": "", "description": "FEB", "pid": "P-1", "country": "USA"},
-            {"pkg": "2", "qty": "1", "unit": "", "description": "Cable", "pid": "P-2", "country": "USA"}])
+            {"pkg": "1", "qty": "1", "unit": "", "description": "FEB", "pid": "P-1", "country": "USA",
+             "weight": "", "dimension": ""},
+            {"pkg": "2", "qty": "1", "unit": "", "description": "Cable", "pid": "P-2", "country": "USA",
+             "weight": "", "dimension": ""}])
         self.assertEqual((pl["weight"], pl["dimension"]), ("40 kg", "1x1x1 m"))   # Step 4's, for the TOTAL line
 
     def test_saved_rows_win(self):
@@ -49,12 +51,14 @@ class PackingListTest(TestCase):
     def test_xlsx_has_one_row_per_item_and_the_total_under_them(self):
         for n in (2, 15, 18):
             rows = [{"pkg": str(i), "qty": "2", "unit": "3", "description": "FEB", "pid": f"P-{i}",
-                     "country": "USA"} for i in range(1, n + 1)]
+                     "country": "USA", **({"weight": "1.5", "dimension": "3x2x1"} if i == 2 else {})}
+                    for i in range(1, n + 1)]
             pl = {"rows": rows, "weight": "85", "dimension": "120 × 80 × 60", "notes": "fragile"}
             ws = openpyxl.load_workbook(BytesIO(shipdocs.packing_xlsx(pl)))["Packing List"]
             last, total = 4 + n, 5 + n
             self.assertEqual([c.value for c in ws[5]][:6], [1, 2, 3, "FEB", "P-1", "USA"])
-            self.assertEqual([c.value for c in ws[5]][6:8], [None, None])           # weight is the TOTAL line's
+            self.assertEqual([c.value for c in ws[5]][6:8], [None, None])           # a row's own, when typed
+            self.assertEqual([c.value for c in ws[6]][6:8], [1.5, "3x2x1"])
             self.assertEqual(ws.cell(last, 5).value, f"P-{n}")
             self.assertEqual(ws.cell(total, 1).value, "TOTAL")
             self.assertEqual(ws.cell(total, 2).value, f"=SUM(B5:B{last})")
@@ -67,13 +71,16 @@ class PackingListTest(TestCase):
             self.assertTrue(ws.cell(total, 1).font.b)
 
     def test_csv_carries_the_same_rows(self):
-        pl = {"rows": [{"pkg": "1", "qty": "2", "unit": "10", "description": "FEB", "pid": "P-1", "country": "USA"}],
+        pl = {"rows": [{"pkg": "1", "qty": "2", "unit": "10", "description": "FEB", "pid": "P-1", "country": "USA"},
+                       {"pkg": "2", "qty": "0", "unit": "", "description": "Cable", "pid": "P-2", "country": "USA",
+                        "weight": "1.5", "dimension": "3x2x1"}],
               "weight": "85", "dimension": "1x1x1", "notes": ""}
         lines = shipdocs.packing_csv(pl).splitlines()
         self.assertEqual(lines[0], "Pkg No.,Qty,Unit,Description,Part / Serial No.,Country of Origin,"
                                    "Weight (kg),Dimensions L×W×H (cm)")
         self.assertEqual(lines[1], "1,2,10,FEB,P-1,USA,,")
-        self.assertEqual(lines[2], "TOTAL,2,20,,,,85,1x1x1")
+        self.assertEqual(lines[2], "2,0,,Cable,P-2,USA,1.5,3x2x1")
+        self.assertEqual(lines[3], "TOTAL,2,20,,,,85,1x1x1")
 
 
 class QuestionnaireTest(TestCase):
@@ -112,6 +119,18 @@ class QuestionnaireTest(TestCase):
         self.assertEqual((v["Technical_Coordinator_Name"], v["Technical_Coordinator_Email"]),
                          ("T. Coordinator", "tc@x.org"))
 
+    def test_no_technical_coordinator_names_the_qa_rep_and_domestic_has_no_port(self):
+        # Hajime 2026-11-30: the questionnaire for a Domestic shipment too.
+        from explore.tests.test_preship import _Post
+        p4a, _err = checklists.clean_scene(4, True, _Post({**SCENE_DATA[4], "shipping_service_type": "Domestic"}))
+        v = {k: x.get("/V") for k, x in self._fields(
+            {**STATE, "PreShipping2": SCENE_DATA[2], "PreShipping4a": p4a}).items()}
+        self.assertEqual((v["Technical_Coordinator_Name"], v["Technical_Coordinator_Email"]),
+                         ("QA Rep", "qa@x.org, qa2@x.org"))
+        self.assertFalse(v["Shipment_Origin_Port_Airport"])                          # a port typed for International
+        self.assertEqual(v["Delivery_Address"], shipdocs.SD_WAREHOUSE)
+        self.assertEqual(v["Shipment_Origin_City"], "Upton")
+
 
 class Step4Test(TestCase):
     """The answers the Logistics documents need, asked on the SURF route."""
@@ -128,6 +147,8 @@ class Step4Test(TestCase):
         self.assertEqual(d["shipment_origin"], "Upton, USA")                          # made of city and country
         d, _err = checklists.clean_scene(4, True, _Post({**SCENE_DATA[4], "delivery_address": "a\r\nb"}))
         self.assertEqual(d["delivery_address"], "a\nb")                              # a textarea's CRLF
+        d, _err = checklists.clean_scene(4, True, _Post({**SCENE_DATA[4], "hts_code": "1\r\n“x”"}))
+        self.assertEqual(d["hts_code"], "1\n“x”")                                    # code and name, two lines
         d, err = checklists.clean_scene(4, True, _Post({
             **SCENE_DATA[4], "shipping_service_type": "Domestic", "shipment_port": "", "delivery_address": ""}))
         self.assertIsNone(err)                                                        # port: International only
@@ -152,7 +173,9 @@ class PackingStepTest(TestCase):
             self.assertIn('name="description" value="Analog Front End Board"', html)
             self.assertIn('name="pid" value="D05700300001-00012"', html)
             self.assertIn('name="country" value="USA"', html)
-            self.assertIn('name="weight" value="40 kg"', html)
+            self.assertIn('name="total_weight" value="40 kg"', html)            # the box's, on the TOTAL line
+            self.assertIn('name="weight" value=""', html)                       # a row's own, to type
+            self.assertIn('name="dimension" value=""', html)
             self.assertNotIn("?doc=", html)                                # nothing generated yet
             self.client.post(PAGE, {"action": "generate", **SCENE_DATA[6]})
             cl.refresh_from_db()
@@ -160,10 +183,12 @@ class PackingStepTest(TestCase):
             saved = cl.state["PackingList"]
             self.assertEqual(saved["rows"], [{"pkg": "1", "qty": "2", "unit": "10",
                                               "description": "Analog Front End Board",
-                                              "pid": "D05700300001-00012", "country": "USA"}])
+                                              "pid": "D05700300001-00012", "country": "USA",
+                                              "weight": "12.5", "dimension": "30x20x10"}])
+            self.assertEqual((saved["weight"], saved["dimension"]), ("40", "1x1x1"))
             self.assertRegex(saved["stamp"], r"^\d{8}_\d{6}$")
             html = self.client.get(PAGE).content.decode()
-            for key in ("xlsx", "csv", "questionnaire"):                   # International: the questionnaire too
+            for key in ("xlsx", "csv", "questionnaire"):
                 self.assertIn(f'href="?doc={key}"', html)
             self.assertIn(f"LBNF_DUNE_Packing_List_{BOX}_{saved['stamp']}.xlsx", html)
             self.assertIn('<td id="ps-pl-unit">20</td>', html)
@@ -173,6 +198,7 @@ class PackingStepTest(TestCase):
             ws = openpyxl.load_workbook(BytesIO(xlsx.content))["Packing List"]
             self.assertEqual([c.value for c in ws[5]][:6],
                              [1, 2, 10, "Analog Front End Board", "D05700300001-00012", "USA"])
+            self.assertEqual((ws["G5"].value, ws["H5"].value), (12.5, "30x20x10"))
             self.assertEqual(ws["G6"].value, 40)
             self.assertIn("TOTAL,2,20,,,,40,1x1x1", self.client.get(PAGE + "?doc=csv").content.decode())
             pdf = self.client.get(PAGE + "?doc=questionnaire")
@@ -215,8 +241,9 @@ class PackingStepTest(TestCase):
         with m1, m2:
             html = self.client.get(PAGE).content.decode()
             self.assertIn("No sub-components linked", html)                # the saved (empty) rows
-            self.assertNotIn("?doc=questionnaire", html)                   # Domestic: no questionnaire
-            self.assertEqual(self.client.get(PAGE + "?doc=questionnaire").status_code, 404)
+            self.assertIn('href="?doc=questionnaire"', html)               # Domestic has the questionnaire too
+            self.assertNotIn("no International Shipment Questionnaire", html)
+            self.assertEqual(self.client.get(PAGE + "?doc=questionnaire")["Content-Type"], "application/pdf")
             self.assertIn(">Resync rows</button>", html)
             self.client.post(PAGE, {"action": "reset_rows"})
             cl.refresh_from_db()
