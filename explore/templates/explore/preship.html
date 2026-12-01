@@ -255,18 +255,16 @@
       </script>
 
     {% elif scene == 7 %}
-      <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Download the logistics CSV{% if documents %} and the
-        Logistics documents{% endif %}, then open the email draft in your mail client and attach
-        {% if documents %}them{% else %}the CSV{% endif %} before sending.</p>
+      <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Download the Logistics documents, then open
+        the email draft in your mail client and attach them before sending.</p>
       <div class="ps-actions" style="margin: 0 0 12px; flex-wrap:wrap;">
-        <a class="ps-btn quiet" href="?csv=1">Download {{ csv_filename }}</a>
         {% for d in attach %}<a class="ps-btn quiet" href="?doc={{ d.key }}" title="{{ d.name }}">Download {{ d.label }}</a>{% endfor %}
         <a class="ps-btn quiet" href="{{ mailto }}">Open email client</a>
       </div>
       <div class="ps-email">{{ email_html|safe }}</div>
       {% if cl.is_surf %}
       <label class="inline" style="margin-top:12px;"><input type="checkbox" name="confirm_email_contents" required>
-        I have sent this email (with the {% if documents %}files{% else %}CSV{% endif %} attached) to sdshipments@fnal.gov.</label>
+        I have sent this email (with the files attached) to sdshipments@fnal.gov.</label>
       {% endif %}
 
     {% elif scene == 8 %}

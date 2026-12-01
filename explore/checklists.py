@@ -311,10 +311,16 @@ def clean_shipping_scene(scene: int, is_surf: bool, shipping_type: str,
         return d, None
 
     if scene == 6:
-        # ``merged`` carries step 2's Bill of Lading too, when it had one.
-        if is_surf and not (merged.get("bol_info") or {}).get("image_id"):
-            return {}, "Please select the final Bill of Lading / Air Way Bill image/PDF file."
-        return {}, None
+        # A Bill of Lading posted here goes to FD Logistics too (Hajime
+        # 2026-12-01). With step 2's (``earlier_bol``) there is nothing to
+        # do: it went with step 3's email (Chao, the same day).
+        d = {"confirm_email_contents": bool(post.get("confirm_email_contents"))}
+        if is_surf and (merged.get("bol_info") or {}).get("image_id"):
+            if not d["confirm_email_contents"]:
+                return d, "Please confirm that you have sent the email before continuing."
+        elif is_surf and not (merged.get("earlier_bol") or {}).get("image_id"):
+            return d, "Please select the final Bill of Lading / Air Way Bill image/PDF file."
+        return d, None
 
     if scene == 7:
         return {}, None
@@ -479,6 +485,42 @@ def shipping_mailto(checklist, poc_name: str, poc_email: str,
         "sdshipments@fnal.gov",
         f"Request for the final approval for shipment PID = {checklist.part_id}",
         body)
+
+
+_BOL_SUBJECT = "Final Bill of Lading / Air Way Bill for shipment PID = {}"
+_BOL_LINE = "Please find attached the final Bill of Lading / Air Way Bill for the shipment with DUNE PID {}."
+
+
+def bol_email_html(checklist, sender_name: str, sender_email: str) -> str:
+    """Step 6's short email (Hajime 2026-12-01): the final Bill of Lading /
+    Air Way Bill, posted to HWDB there, goes to FD Logistics as well."""
+    from_html = f"{sender_name} &lt;{sender_email}&gt;" if sender_email else sender_name
+    return (
+        "<table>"
+        f"<tr><td width='100'>From:</td><td>{from_html}</td></tr>"
+        "<tr><td>To:</td><td>FD Logistics Team &lt;sdshipments@fnal.gov&gt;</td></tr>"
+        f"<tr><td>Subject:</td><td>{_BOL_SUBJECT.format(checklist.part_id)}</td></tr>"
+        "<tr><td colspan='2'>&nbsp;</td></tr>"
+        "<tr><td colspan='2'>"
+        "Dear FD Logistics team,<br/><br/>"
+        f"{_BOL_LINE.format(checklist.part_id)}<br/><br/>"
+        "Sincerely,<br/><br/>"
+        f"{sender_name}<br/>{sender_email}<br/>"
+        "</td></tr></table>"
+    )
+
+
+def bol_mailto(checklist, sender_name: str, sender_email: str) -> str:
+    """bol_email_html as a mailto: draft, plus the attach reminder."""
+    body = (
+        "Dear FD Logistics team,\n\n"
+        f"{_BOL_LINE.format(checklist.part_id)}\n\n"
+        "Sincerely,\n\n"
+        f"{sender_name}\n{sender_email}\n\n"
+        "[Attach the final Bill of Lading / Air Way Bill before sending — "
+        "this draft cannot include files automatically.]"
+    )
+    return mailto_url("sdshipments@fnal.gov", _BOL_SUBJECT.format(checklist.part_id), body)
 
 
 def build_shipping_checklist_dict(checklist, info: dict,
@@ -748,21 +790,13 @@ def build_csv(checklist, info: dict, username: str = "") -> tuple[str, str]:
     return filename, buf.getvalue()
 
 
-def _also_attached(documents) -> str:
-    """The sentence naming the FD Logistics documents sent with the csv
-    (#239): the packing list and the questionnaire."""
-    if not documents:
-        return ""
-    return ("Also attached: " + ", ".join(documents) + ".")
-
-
-def email_html(checklist, csv_filename: str, sender_name: str, sender_email: str,
-               documents=()) -> str:
+def email_html(checklist, sender_name: str, sender_email: str, documents) -> str:
     """The Dashboard's logistics-email preview (recipient included:
     FD Logistics <sdshipments@fnal.gov>), with the procedure's inline
     sender name ("I, <user name>, …", p.8) the Dashboard omits (#81).
-    ``documents``: the file names of the generated Logistics documents,
-    attached with the csv (#239)."""
+    ``documents``: the file names of the generated Logistics documents
+    (#239) — the packing list's xlsx and the questionnaire; they are what
+    the email attaches, the Notification csv no longer (Hajime 2026-12-01)."""
     ws = checklist.state
     qarep_name = ws.get("PreShipping2", {}).get("qa_rep_name", "")
     qarep_email = ws.get("PreShipping2", {}).get("qa_rep_email", "")
@@ -779,19 +813,17 @@ def email_html(checklist, csv_filename: str, sender_name: str, sender_email: str
         "Dear FD Logistics team,<br/><br/>"
         f"I, {sender_name}, would like to request a new shipment.<br/>"
         f"This shipment has been approved by the Consortium QA Representative, {qarep_name} ({qarep_email}).<br/><br/>"
-        f"Please find the attached csv file, {csv_filename}, that contains the required information for this shipment.<br/>"
-        f"{_also_attached(documents)}<br/>"
+        f"Please find the attached files, {' and '.join(documents)}, that contain the required information for this shipment.<br/><br/>"
         "Should there be any issue with this shipment, email to:"
         f"<ul><li>{poc_name} &lt;{poc_email}&gt;</li></ul>"
         "Sincerely,<br/><br/>"
         f"{sender_name}<br/><br/>"
-        f"Attachment: {', '.join([csv_filename, *documents])}"
+        f"Attachment: {', '.join(documents)}"
         "</td></tr></table>"
     )
 
 
-def logistics_mailto(checklist, csv_filename: str,
-                     sender_name: str, sender_email: str, documents=()) -> str:
+def logistics_mailto(checklist, sender_name: str, sender_email: str, documents) -> str:
     """The logistics notification as a mailto: draft — plain-text twin of
     email_html, plus the attach reminder naming the downloaded files."""
     ws = checklist.state
@@ -804,15 +836,14 @@ def logistics_mailto(checklist, csv_filename: str,
         f"I, {sender_name}, would like to request a new shipment.\n"
         "This shipment has been approved by the Consortium QA Representative, "
         f"{qarep_name} ({qarep_email}).\n\n"
-        f"Please find the attached csv file, {csv_filename}, that contains "
+        f"Please find the attached files, {' and '.join(documents)}, that contain "
         "the required information for this shipment.\n"
-        + (_also_attached(documents) + "\n" if documents else "") +
         "\nShould there be any issue with this shipment, email to:\n"
         f"  - {poc_name} <{poc_email}>\n\n"
         "Sincerely,\n\n"
         f"{sender_name}\n\n"
-        f"Attachment: {', '.join([csv_filename, *documents])}\n"
-        f"[Attach the downloaded {' and '.join([csv_filename, *documents])} before sending — "
+        f"Attachment: {', '.join(documents)}\n"
+        f"[Attach the downloaded {' and '.join(documents)} before sending — "
         "this draft cannot include files automatically.]"
     )
     return mailto_url("sdshipments@fnal.gov",

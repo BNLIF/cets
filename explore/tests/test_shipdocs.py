@@ -210,8 +210,10 @@ class PackingStepTest(TestCase):
             cl.refresh_from_db()
             self.assertEqual((cl.current_scene, cl.state["PackingList"]["stamp"]), (7, saved["stamp"]))
             html = self.client.get(PAGE).content.decode()
-            self.assertIn(f"Also attached: LBNF_DUNE_Packing_List_{BOX}_{saved['stamp']}.xlsx, "
-                          f"LBNF_DUNE_International_Shipment_Questionnaire_{BOX}_{saved['stamp']}.pdf.", html)
+            self.assertIn(f"Please find the attached files, LBNF_DUNE_Packing_List_{BOX}_{saved['stamp']}.xlsx and "
+                          f"LBNF_DUNE_International_Shipment_Questionnaire_{BOX}_{saved['stamp']}.pdf, that", html)
+            self.assertNotIn("Notification_", html)                        # Hajime 2026-12-01: not sent any more
+            self.assertNotIn("?csv=1", html)
             self.assertIn('class="ps-btn quiet" href="?doc=xlsx"', html)   # what to attach…
             self.assertNotIn('class="ps-btn quiet" href="?doc=csv"', html)  # …the csv being HWDB's copy
             # Chao 2026-11-30: every step after the packing list keeps the

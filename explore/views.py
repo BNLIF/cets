@@ -8648,25 +8648,20 @@ def explore_preship_view(request, part_id):
             if (cl.state.get(shipdocs.PACKING_KEY) or {}).get("stamp"):
                 ctx["documents"] = _preship_documents(cl)
         if scene == 7:
-            leaf = HierarchyNode.for_instance(inst).filter(
-                level=HierarchyNode.LEVEL_TYPE, part_type_id=ptid).first()
-            manifest = current_manifest(_safe_get_data(api.get_subcomponents, part_id))
-            filename, _text = checklists.build_csv(
-                cl, checklists.part_info(leaf, part_id, manifest),
-                request.user.get_username())
             try:
                 who = api.whoami().get("data") or {}
             except Exception:
                 who = {}
-            # #239: the packing list and the questionnaire go with the csv.
+            # #239: the email attaches the packing list's xlsx and the
+            # questionnaire — the Notification csv no longer (Hajime
+            # 2026-12-01), the packing list's csv being HWDB's copy.
             ctx["attach"] = [d for d in ctx["documents"] if d["key"] != "csv"]
             names = [d["name"] for d in ctx["attach"]]
-            ctx["csv_filename"] = filename
             ctx["email_html"] = checklists.email_html(
-                cl, filename, who.get("full_name") or who.get("username") or "",
+                cl, who.get("full_name") or who.get("username") or "",
                 who.get("email") or "", names)
             ctx["mailto"] = checklists.logistics_mailto(
-                cl, filename, who.get("full_name") or who.get("username") or "",
+                cl, who.get("full_name") or who.get("username") or "",
                 who.get("email") or "", names)
         if scene == checklists.N_SCENES:
             ctx["review"] = [(checklists.scene_title(i),
@@ -8686,7 +8681,8 @@ def explore_shipping_view(request, part_id):
     patch (SURF route), and the In-Transit location post. ``?csv=1``
     downloads the wrap-up CSV. #239: ``?invoice=1`` is the Proforma /
     Commercial Invoice template filled from the pre-shipping run, and step 6
-    takes the final Bill of Lading once the box has shipped.
+    takes the final Bill of Lading once the box has shipped, with the short
+    email that sends it to FD Logistics.
     """
     inst = instance_of(request)
     part_url = _rev(request, "explore:part", args=[part_id])
@@ -8765,7 +8761,6 @@ def explore_shipping_view(request, part_id):
                    4: [("approval_file", "LogisticsFinalApprovalEmail",
                         "shipping_final_approval", "approval_info")],
                    6: [("bol_file", "BoL", "shipping_bol", "bol_info")]}
-        posted = False
         for field, stem, comment, state_key in uploads.get(scene, []):
             f = request.FILES.get(field)
             if f is None:
@@ -8781,7 +8776,10 @@ def explore_shipping_view(request, part_id):
                 messages.error(request, f"{field} upload failed — {body.get('data') or body}")
                 return redirect(page_url)
             merged[state_key] = {"filename": name, "image_id": body.get("image_id")}
-            posted = True
+            if scene == 2 and state_key == "bol_info":
+                # a run taken back to step 2: this Bill of Lading is the newer
+                # one, and step 6 has nothing left to ask
+                cl.state.pop("ShippingBoL", None)
 
         try:
             spec = _spec_data(api.get_component(part_id))
@@ -8792,7 +8790,7 @@ def explore_shipping_view(request, part_id):
         cleaned, err = checklists.clean_shipping_scene(
             scene, cl.is_surf, ship_type, request.POST,
             # step 6 is content with the Bill of Lading step 2 already took
-            {**merged, "bol_info": checklists.bol_info(cl.state)} if scene == 6 else merged)
+            {**merged, "earlier_bol": (cl.state.get("Shipping2") or {}).get("bol_info")} if scene == 6 else merged)
         merged.update(cleaned)
         cl.save()  # keep uploads/fields even when validation fails
         if err:
@@ -8802,8 +8800,9 @@ def explore_shipping_view(request, part_id):
         # The Shipping Checklist patch: with the final approval on the SURF
         # route, at the ship step on the others, which skip steps 3-4
         # (Hajime 2026-11-06 — before, those routes wrote none); and again
-        # with step 6's Bill of Lading, for its image id (#239).
-        if scene == (4 if cl.is_surf else 5) or (scene == 6 and posted):
+        # with step 6's Bill of Lading, for its image id (#239) — its own,
+        # posted with this submit or one the step turned back.
+        if scene == (4 if cl.is_surf else 5) or (scene == 6 and merged.get("bol_info")):
             poc_name, poc_email = _poc()
             try:
                 perr = checklists.patch_shipping(api, cl, _info(), poc_name, poc_email)
@@ -8920,14 +8919,19 @@ def explore_shipping_view(request, part_id):
                     "scene_title": checklists.shipping_scene_title(scene),
                     "saved": _form_saved(
                         cl.state.get(checklists.shipping_scene_key(scene), {}))})
-        if scene == 6:
-            ctx["bol"] = checklists.bol_info(cl.state)
-        if scene == 3:
-            poc_name, poc_email = _poc()
+        if scene in (3, 6):
             try:
                 who = api.whoami().get("data") or {}
             except Exception:
                 who = {}
+        if scene == 6:
+            # the final Bill of Lading goes to FD Logistics too (Hajime 2026-12-01)
+            ctx["bol"] = checklists.bol_info(cl.state)
+            sender = (who.get("full_name") or who.get("username") or "", who.get("email") or "")
+            ctx["email_html"] = checklists.bol_email_html(cl, *sender)
+            ctx["mailto"] = checklists.bol_mailto(cl, *sender)
+        if scene == 3:
+            poc_name, poc_email = _poc()
             ctx["email_html"] = checklists.shipping_email_html(
                 cl, poc_name, poc_email,
                 who.get("full_name") or who.get("username") or "",

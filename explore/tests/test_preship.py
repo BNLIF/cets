@@ -480,7 +480,7 @@ class MailtoTest(TestCase):
                           route="confirm_surf",
                           state={"PreShipping2": SCENE_DATA[2],
                                  "PreShipping3": SCENE_DATA[3]})
-        url = checklists.logistics_mailto(cl, "box.csv", "Chao Zhang", "chao@bnl.gov")
+        url = checklists.logistics_mailto(cl, "Chao Zhang", "chao@bnl.gov", ["pl.xlsx", "q.pdf"])
         self.assertTrue(url.startswith("mailto:sdshipments@fnal.gov?"))
         self.assertIn(
             "subject=" + quote("Request an acknowledgement for a new shipment"), url)
@@ -489,7 +489,11 @@ class MailtoTest(TestCase):
         self.assertIn("I, Chao Zhang, would like to request a new shipment.", body)
         self.assertIn("Consortium QA Representative, QA Rep (qa@x.org, qa2@x.org)", body)
         self.assertIn("- POC <poc@x.org>", body)
-        self.assertIn("[Attach the downloaded box.csv before sending", body)
+        # Hajime 2026-12-01: the packing list and the questionnaire, no csv.
+        self.assertIn("Please find the attached files, pl.xlsx and q.pdf, that contain", body)
+        self.assertIn("Attachment: pl.xlsx, q.pdf\n", body)
+        self.assertIn("[Attach the downloaded pl.xlsx and q.pdf before sending", body)
+        self.assertNotIn("csv", body)
 
 
 class ChecklistFlowTest(TestCase):

@@ -408,6 +408,11 @@ class ShippingFlowTest(TestCase):
             html = self.client.get(PAGE).content.decode()
             self.assertIn("Step 6 of 7", html)
             self.assertRegex(html, r"✓ BoL_w_\d{8}_\d{6}\.pdf")
+            # Chao 2026-12-01: it went with step 3's email — no upload, no second email
+            self.assertIn("sent with the Step 3 email. Nothing to do here.", html)
+            self.assertNotIn('name="bol_file"', html)
+            self.assertNotIn("Final%20Bill%20of%20Lading", html)
+            self.assertNotIn('name="confirm_email_contents"', html)
             patches = api.patch_component.call_count
             self.client.post(PAGE, {"action": "advance"})
             self.assertEqual(api.patch_component.call_count, patches)   # nothing new to record
@@ -441,8 +446,19 @@ class ShippingFlowTest(TestCase):
             self.assertIn("final Bill of Lading", resp.content.decode())
             cl.refresh_from_db()
             self.assertEqual(cl.current_scene, 6)
+            # Hajime 2026-12-01: the step also sends it to FD Logistics.
+            html = resp.content.decode()
+            self.assertIn(f"Subject:</td><td>Final Bill of Lading / Air Way Bill for shipment PID = {BOX}", html)
+            self.assertIn(f"Please find attached the final Bill of Lading / Air Way Bill for the shipment "
+                          f"with DUNE PID {BOX}.", html)
+            self.assertIn('href="mailto:sdshipments@fnal.gov?subject=Final%20Bill%20of%20Lading', html)
             api.post_component_image.return_value = {"status": "OK", "image_id": "awb7"}
-            self.client.post(PAGE, {"action": "advance", "bol_file": _pdf("awb.pdf")})
+            resp = self.client.post(PAGE, {"action": "advance", "bol_file": _pdf("awb.pdf")}, follow=True)
+            self.assertIn("confirm that you have sent the email", resp.content.decode())
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 6)                       # posted, and kept, but not moved on
+            self.assertRegex(resp.content.decode(), r"✓ BoL_w_\d{8}_\d{6}\.pdf")
+            self.client.post(PAGE, {"action": "advance", "confirm_email_contents": "on"})
         self.assertEqual(api.post_component_image.call_args.kwargs["comments"], "shipping_bol")
         again = {k: v for e in api.patch_component.call_args.args[1]["specifications"]["DATA"]["Shipping Checklist"]
                  for k, v in e.items()}
@@ -450,6 +466,25 @@ class ShippingFlowTest(TestCase):
         self.assertEqual(again["Image ID for the final approval message"], "doc1")
         cl.refresh_from_db()
         self.assertEqual(cl.current_scene, 7)
+
+    def test_a_bol_posted_in_step_2_later_replaces_step_6s(self):
+        # A run taken back to step 2 after step 6 took a Bill of Lading: the
+        # one posted now is the newer, and step 6 has nothing left to ask.
+        cl = BoxChecklist.objects.create(
+            instance="dev", part_id=BOX, workflow="shipping", route="confirm_surf", current_scene=2,
+            state={"ShippingBoL": {"bol_info": {"filename": "old.pdf", "image_id": "old"},
+                                   "confirm_email_contents": True}})
+        api = _api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self.client.post(PAGE, {"action": "advance", "bol_file": _pdf("bol.pdf"),
+                                    "proforma_file": _pdf("pi.pdf")})
+            cl.refresh_from_db()
+            self.assertNotIn("ShippingBoL", cl.state)
+            self.assertEqual(checklists.bol_info(cl.state), cl.state["Shipping2"]["bol_info"])
+            cl.current_scene = 6
+            cl.save()
+            self.assertIn("Nothing to do here.", self.client.get(PAGE).content.decode())
 
     def test_route_defaults_from_preshipping_run(self):
         BoxChecklist.objects.create(instance="dev", part_id=BOX,
