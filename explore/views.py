@@ -4670,9 +4670,9 @@ def _clone_box_type(request, api, inst, part_type_id, record, connectors, page_u
         try:
             body = api.patch_component_type_connectors(new_ptid, multi)
             if body.get("status") != "OK":
-                warn += f" (positions {', '.join(sorted(multi))} not copied: {body.get('data') or body})"
+                warn += f" (subcomponents {', '.join(sorted(multi))} not copied: {body.get('data') or body})"
         except requests.RequestException as e:
-            warn += f" (positions {', '.join(sorted(multi))} not copied: {_hwdb_error_detail(e)})"
+            warn += f" (subcomponents {', '.join(sorted(multi))} not copied: {_hwdb_error_detail(e)})"
 
     leaf = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
@@ -4714,7 +4714,7 @@ def explore_box_type_view(request, part_type_id):
     """
     inst = instance_of(request)
     if inst not in settings.HWDB_WRITE_INSTANCES:
-        return HttpResponseForbidden("Editing positions is not enabled here.")
+        return HttpResponseForbidden("Editing subcomponents is not enabled here.")
     page_url = _rev(request, "explore:box_type", args=[part_type_id])
     try:
         bearer = mint_for(request)
@@ -4730,7 +4730,7 @@ def explore_box_type_view(request, part_type_id):
     can_edit, can_clone = _is_admin(request, inst, api), _is_architect(request, inst, api)
     if not (can_edit or can_clone):
         return HttpResponseForbidden(
-            "Editing component types needs the HWDB administrator flag (positions) "
+            "Editing component types needs the HWDB administrator flag (subcomponents) "
             "or the architect flag (cloning).")
 
     try:
@@ -4741,7 +4741,7 @@ def explore_box_type_view(request, part_type_id):
     connectors = dict(record.get("connectors") or {})
     accepts = {p: parts.accepted_types(v) for p, v in connectors.items()}   # the set a PUT sends
     name_pattern, name_rule = _position_name(record.get("category") or "")
-    name_refused = f"Position names: {name_rule}, up to 40 characters."
+    name_refused = f"Subcomponent names: {name_rule}, up to 40 characters."
 
     if request.method == "POST" and (request.POST.get("action") or "extend") == "clone":
         if not can_clone:
@@ -4749,30 +4749,30 @@ def explore_box_type_view(request, part_type_id):
         return _clone_box_type(request, api, inst, part_type_id, record,
                                connectors, page_url)
     if request.method == "POST" and not can_edit:
-        return HttpResponseForbidden("Editing a type's positions needs the HWDB administrator flag.")
+        return HttpResponseForbidden("Editing a type's subcomponents needs the HWDB administrator flag.")
 
     if request.method == "POST" and request.POST.get("action") == "edit":
         pos = request.POST.get("position") or ""
         new_name = (request.POST.get("new_name") or "").strip()
         child = _child_type_ids(request.POST.get("child_type"))
         if pos not in accepts:
-            messages.error(request, f"Position “{pos}” isn’t on the type — reload the page.")
+            messages.error(request, f"Subcomponent “{pos}” isn’t on the type — reload the page.")
         elif request.POST.get("op") == "delete":
             rest = {k: v for k, v in accepts.items() if k != pos}
-            _put_type_positions(request, api, part_type_id, rest, f"Deleted position {pos}.")
+            _put_type_positions(request, api, part_type_id, rest, f"Deleted subcomponent {pos}.")
         elif new_name != pos and not re.fullmatch(name_pattern, new_name):
             messages.error(request, name_refused)   # a name already on the type is HWDB's own, kept as it is
         elif not child:
             messages.error(request, f"“{(request.POST.get('child_type') or '').strip()}” {_CHILD_TYPE_RULE}")
         elif new_name != pos and new_name in accepts:
-            messages.error(request, f"The type already has a position named “{new_name}”.")
+            messages.error(request, f"The type already has a subcomponent named “{new_name}”.")
         elif new_name == pos and child == accepts[pos]:
             messages.success(request, "Nothing to change.")
         else:
             updated = {(new_name if k == pos else k): (child if k == pos else v)
                        for k, v in accepts.items()}
             _put_type_positions(request, api, part_type_id, updated,
-                                f"Position {pos} is now {new_name}, accepting {', '.join(child)}.")
+                                f"Subcomponent {pos} is now {new_name}, accepting {', '.join(child)}.")
         return redirect(page_url)
 
     if request.method == "POST":
@@ -4792,15 +4792,15 @@ def explore_box_type_view(request, part_type_id):
         elif not child:
             messages.error(request, f"“{(request.POST.get('child_type') or '').strip()}” {_CHILD_TYPE_RULE}")
         elif count == 1 and name in accepts:
-            messages.error(request, f"The type already has a position named “{name}”.")
+            messages.error(request, f"The type already has a subcomponent named “{name}”.")
         else:
             new_names = [name] if count == 1 else _next_position_names(accepts, name, count)
             kinds = ", ".join(child)
             _put_type_positions(
                 request, api, part_type_id,
                 {**accepts, **{n: child for n in new_names}},
-                f"Added position {name} accepting {kinds}." if count == 1 else
-                f"Added {count} positions {new_names[0]}…{new_names[-1]} accepting {kinds}.")
+                f"Added subcomponent {name} accepting {kinds}." if count == 1 else
+                f"Added {count} subcomponents {new_names[0]}…{new_names[-1]} accepting {kinds}.")
         return redirect(page_url)
 
     # Names for the accepted child types, from the mirror where known.
@@ -4811,7 +4811,7 @@ def explore_box_type_view(request, part_type_id):
     leaf = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
     return render(request, "explore/box_type.html", {
-        "active_nav": "shipments",
+        "active_nav": "shipments" if curation.is_shipping_type(inst, part_type_id) else "hardware",
         "sidebar": navigation.sidebar_tree(inst, {}),
         "part_type_id": part_type_id,
         "type_name": (leaf.name if leaf else record.get("full_name")) or part_type_id,

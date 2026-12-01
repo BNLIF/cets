@@ -159,7 +159,7 @@ class BoxTypeViewTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(PAGE).content.decode()
-            self.assertIn("Editing positions needs the HWDB administrator flag — your account lacks it", html)
+            self.assertIn("Editing subcomponents needs the HWDB administrator flag — your account lacks it", html)
             self.assertIn('name="op" value="save" disabled', html)
             self.assertIn('class="pk-submit" disabled>Add to the type in HWDB', html)
             resp = self.client.post(PAGE, {"name": "FEMB", "count": "1", "child_type": "D05700300001"})
@@ -194,7 +194,7 @@ class BoxTypeViewTest(TestCase):
                 resp = self.client.post(PAGE, {"name": name, "count": "1",
                                                "child_type": "D05700300001"}, follow=True)
         api.put_component_type_connectors.assert_not_called()
-        self.assertIn("Position names: no period, comma or quotation mark, up to 40 characters.",
+        self.assertIn("Subcomponent names: no period, comma or quotation mark, up to 40 characters.",
                       resp.content.decode())
 
     def test_parentheses_everywhere_colon_except_on_a_cable_type(self):
@@ -248,7 +248,7 @@ class BoxTypeViewTest(TestCase):
             resp = self.client.post(PAGE, {"name": "FEB1", "count": "1",
                                            "child_type": "D05700300001"}, follow=True)
         api.put_component_type_connectors.assert_not_called()
-        self.assertIn("already has a position named “FEB1”", resp.content.decode())
+        self.assertIn("already has a subcomponent named “FEB1”", resp.content.decode())
 
     def test_page_carries_names_for_the_duplicate_check(self):
         api = _api()
@@ -409,7 +409,7 @@ class CloneTypeTest(TestCase):
         # the spec copy (v1 envelope) went first — it would refuse a type already holding H1
         calls = [c[0] for c in api.method_calls if c[0] in ("patch_component_type", "patch_component_type_connectors")]
         self.assertEqual(calls, ["patch_component_type", "patch_component_type_connectors"])
-        self.assertIn("2 position(s)", resp.content.decode())
+        self.assertIn("2 subcomponent(s)", resp.content.decode())
 
     def test_missing_id_in_response_skips_spec_copy(self):
         api = _clone_api()
@@ -455,7 +455,7 @@ class LeafLinkTest(TestCase):
         with m1, m2:
             html = self.client.get(navigation.leaf_path_for("dev", PTID)).content.decode()
         self.assertIn(f'/hw/dev/box-type/{PTID}/" target="_blank" rel="noopener" title="Type-level change:', html)
-        self.assertIn("&#9888; Positions", html)
+        self.assertIn("&#9888; Subcomponents", html)
 
     def test_non_architect_does_not_see_the_link(self):
         api = _api()

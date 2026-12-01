@@ -1,5 +1,5 @@
 {% extends 'explore/base.html' %}
-{% block title %}Positions · {{ part_type_id }} · HWDB Explorer{% endblock %}
+{% block title %}Subcomponents · {{ part_type_id }} · HWDB Explorer{% endblock %}
 
 {% block content %}
 <style>
@@ -52,24 +52,24 @@
 
 <div class="pk-page">
   <div class="pk-crumbs">
-    <a href="{% url 'explore:shipments' %}">Shipments</a>
+    <a href="{% url 'explore:home' %}">Explorer</a>
     {% if leaf_path %}<span class="sep">›</span><a href="{{ leaf_path }}">{{ type_name }}</a>{% endif %}
-    <span class="sep">›</span>Positions
+    <span class="sep">›</span>Subcomponents
   </div>
 
   {% for m in messages %}<div class="pk-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
 
   <h1>{{ type_name }} — <span class="mono">{{ part_type_id }}</span></h1>
-  {% if not can_edit or not can_clone %}<div class="banner banner-warn" style="margin: 0 0 14px;">&#9888; Type-level change. Editing positions needs the HWDB administrator flag{% if not can_edit %} — your account lacks it{% endif %}; cloning into a new type needs the architect flag{% if not can_clone %} — your account lacks it{% endif %}. <a href="{% url 'explore:docs_permissions' %}" target="_blank" rel="noopener">Who may write what &#x2197;</a></div>{% endif %}
-  <p class="pk-sub">The named positions every item of this type has, and which component types each accepts.
+  {% if not can_edit or not can_clone %}<div class="banner banner-warn" style="margin: 0 0 14px;">&#9888; Type-level change. Editing subcomponents needs the HWDB administrator flag{% if not can_edit %} — your account lacks it{% endif %}; cloning into a new type needs the architect flag{% if not can_clone %} — your account lacks it{% endif %}. <a href="{% url 'explore:docs_permissions' %}" target="_blank" rel="noopener">Who may write what &#x2197;</a></div>{% endif %}
+  <p class="pk-sub">The named subcomponents every item of this type has, and which component types each accepts.
     Changes apply to the type — every existing and future item of it.</p>
 
   <div class="pk-group">
-    <h2>Current positions ({{ positions|length }})</h2>
+    <h2>Current subcomponents ({{ positions|length }})</h2>
     {% if positions %}
     <div class="pk-scroll">
       <table class="pk-table">
-        <thead><tr><th style="width:32%">Position</th><th>Accepts</th><th></th></tr></thead>
+        <thead><tr><th style="width:32%">Subcomponent</th><th>Accepts</th><th></th></tr></thead>
         <tbody>
         {% for p in positions %}
           <tr>
@@ -86,9 +86,9 @@
                 <input type="hidden" name="action" value="edit">
                 <input type="hidden" name="position" value="{{ p.name }}">
                 <button type="submit" class="bt-mini" name="op" value="save"{% if not can_edit %} disabled{% endif %}
-                        title="Rename the position and/or change what it accepts">Save</button>
+                        title="Rename the subcomponent and/or change what it accepts">Save</button>
                 <button type="submit" class="bt-mini bt-danger" name="op" value="delete" formnovalidate{% if not can_edit %} disabled{% endif %}
-                        onclick="return confirm('Delete position {{ p.name|escapejs }} from every item of this type?')">Delete</button>
+                        onclick="return confirm('Delete subcomponent {{ p.name|escapejs }} from every item of this type?')">Delete</button>
               </form>
             </td>
           </tr>
@@ -97,17 +97,17 @@
       </table>
     </div>
     <p class="bt-dup" id="bt-dup-edit"></p>
-    <p class="pk-hint" style="margin:10px 0 0;">Save renames a position or changes what it accepts; Delete
+    <p class="pk-hint" style="margin:10px 0 0;">Save renames a subcomponent or changes what it accepts; Delete
       removes it — each applies to the type, so every item of it changes shape. HWDB does not allow
-      deleting or renaming a position that any linked item occupies; those edits will be rejected.</p>
+      deleting or renaming a subcomponent that any linked item occupies; those edits will be rejected.</p>
     {% else %}
-    <div class="pk-empty">This type has no positions yet — items of it can’t hold sub-components until some are added.</div>
+    <div class="pk-empty">This type has no subcomponents yet — items of it can’t hold any until some are added.</div>
     {% endif %}
   </div>
 
   <form method="post" class="pk-group">
     {% csrf_token %}
-    <h2>Add positions</h2>
+    <h2>Add subcomponents</h2>
     <div class="bt-grid">
       <label>Name
         <input name="name" class="bt-name" required maxlength="40" pattern="{{ name_pattern }}"
@@ -123,9 +123,9 @@
       {% for c in child_options %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
     </datalist>
     <p class="bt-dup" id="bt-dup-add"></p>
-    <p class="pk-hint" style="margin:10px 0 0;">One position takes the name exactly as typed. More than one
+    <p class="pk-hint" style="margin:10px 0 0;">One subcomponent takes the name exactly as typed. More than one
       numbers it: with FEMB1…FEMB10 present, 2 × “FEMB” adds FEMB11 and FEMB12. {{ name_rule|capfirst }}. The accepting type can be any component type id;
-      several, comma-separated, make a position that takes any of them.</p>
+      several, comma-separated, make a subcomponent that takes any of them.</p>
     <button type="submit" class="pk-submit"{% if not can_edit %} disabled{% endif %}>Add to the type in HWDB</button>
   </form>
 
@@ -133,7 +133,7 @@
     {% csrf_token %}<input type="hidden" name="action" value="clone">
     <h2>Clone into a new type</h2>
     <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Creates a NEW component type in the same
-      subsystem, copying this type’s {{ positions|length }} position(s), spec datasheet, manufacturers and
+      subsystem, copying this type’s {{ positions|length }} subcomponent(s), spec datasheet, manufacturers and
       roles. Use it when a differently-shaped type is needed and this type’s items should keep their shape.</p>
     <div class="bt-grid">
       <label>New type name
@@ -162,7 +162,7 @@
       var v = box.value.trim();
       var batch = box.name === 'name' && Number(countBox.value) > 1;
       var dup = v && v !== box.dataset.own && !batch && names.indexOf(v) >= 0;
-      note.textContent = dup ? 'The type already has a position named “' + v + '”.' : '';
+      note.textContent = dup ? 'The type already has a subcomponent named “' + v + '”.' : '';
       btn.disabled = wasOff || dup;
     }
     box.addEventListener('input', check);

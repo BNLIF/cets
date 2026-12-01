@@ -57,8 +57,8 @@
     <tr><th>Account</th><th>May</th><th>May not</th></tr>
     <tr><td>Active user, no roles</td><td>read everything; hold the Explorer’s own bookmarks, drafts and plan lines in the browser</td><td>write anything to HWDB</td></tr>
     <tr><td>Holder of a type’s role</td><td>on that type: create, edit and link items, submit tests and checklists, change specifications, create test types</td><td>the same on a type whose roles it does not hold; attach files to the type without the administrator flag; edit or create types</td></tr>
-    <tr><td>Administrator</td><td>edit a type: positions, connectors, roles, manufacturers; add users to roles; attach files to a type whose role it also holds (checklist schemas, ES configs, production plans, component lists, drawings); in the Explorer, the Positions page</td><td>write items or attach files to a type whose roles it does not hold; create types</td></tr>
-    <tr><td>Architect</td><td>create subsystems and types; in the Explorer, clone a type on the Positions page and set a type’s category (shipping container, consortium type)</td><td>write items or attach files to a type whose roles it does not hold; edit an existing type without the administrator flag</td></tr>
+    <tr><td>Administrator</td><td>edit a type: positions, connectors, roles, manufacturers; add users to roles; attach files to a type whose role it also holds (checklist schemas, ES configs, production plans, component lists, drawings); in the Explorer, the Subcomponents page</td><td>write items or attach files to a type whose roles it does not hold; create types</td></tr>
+    <tr><td>Architect</td><td>create subsystems and types; in the Explorer, clone a type on the Subcomponents page and set a type’s category (shipping container, consortium type)</td><td>write items or attach files to a type whose roles it does not hold; edit an existing type without the administrator flag</td></tr>
   </table>
 
   <h2 id="explorer">What the Explorer gates itself</h2>
@@ -67,7 +67,7 @@
   <table>
     <tr><th>Page</th><th>Opens for</th></tr>
     <tr><td>Checklist editor, ES config, New item, Edit items, Upload sheet</td><td>anyone on a write instance; HWDB applies the type’s roles on save</td></tr>
-    <tr><td>Positions page</td><td>administrator or architect; editing needs administrator, cloning the type needs architect</td></tr>
+    <tr><td>Subcomponents page</td><td>administrator or architect; editing needs administrator, cloning the type needs architect</td></tr>
     <tr><td>Category dropdown on a type page (shipping container, consortium type)</td><td>architect</td></tr>
     <tr><td>Production plan and Component list forms</td><td>one of the type’s roles, as HWDB applies them; the page says which roles when you hold none</td></tr>
     <tr><td>P6 schedule upload (P6 schedule page)</td><td>architect; not an HWDB write — the spreadsheet is parsed into the Explorer’s own table</td></tr>

@@ -228,7 +228,7 @@ Colors:
   exception is *New item*'s sub-components: a child type whose roles the
   account lacks is named on its row, and a submit that ticks it mints
   nothing (HWDB would refuse the children after the parent stood). Type
-  level: the *Positions* page opens for administrators (edit positions) and
+  level: the *Subcomponents* page opens for administrators (edit subcomponents) and
   architects (clone into a new type); the other flag's actions are disabled.
 
 - `shipping: true` (#150) — marks a packing / shipping / assembly
