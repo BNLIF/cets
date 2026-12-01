@@ -77,34 +77,45 @@ RECEIVING_SCENES = [
 ]
 N_RECEIVING_SCENES = len(RECEIVING_SCENES)
 
-# Hajime 2026-09-22: steps only the SURF route runs — the gate the SURF
-# procedure requires, the QA representative and the FD Logistics
-# correspondence. Transshipping also skips receiving's contents check: the
-# box travels on sealed (a CRU container inside a larger one to SURF).
-# Step 1 stays on every route (Hajime 2026-09-25): off SURF it drops the
-# status / QC-flag / executive-summary checks and keeps the shipping-
-# flagged checklist confirmations. The packing list and the final Bill of
-# Lading (#239) are the SURF route's alone for now.
-_SURF_ONLY = {"preshipping": {2, 6, 7, 8}, "shipping": {3, 4, 6}}
+# The steps that correspond with the FD Logistics team — pre-shipping's
+# email and acknowledgement, shipping's approval email, final approval and
+# final Bill of Lading. The SURF route runs them always; the non-SURF and
+# transshipping routes run them for an International shipment and leave
+# them out for a Domestic one (Hajime 2026-12-01; before, those routes left
+# out the QA representative and the packing list too, 2026-09-22 and #239).
+# Transshipping also skips receiving's contents check: the box travels on
+# sealed (a CRU container inside a larger one to SURF). Step 1 stays on
+# every route (Hajime 2026-09-25): off SURF it drops the status / QC-flag /
+# executive-summary checks and keeps the shipping-flagged checklist
+# confirmations.
+_LOGISTICS_STEPS = {"preshipping": {7, 8}, "shipping": {3, 4, 6}}
 _TRANSSHIPPING_SKIPS = {"receiving": {1}}
 _N_SCENES = {"preshipping": N_SCENES, "shipping": N_SHIPPING_SCENES,
              "receiving": N_RECEIVING_SCENES}
 
 
-def skipped_scenes(workflow: str, route: str) -> set[int]:
-    """The steps of ``workflow`` that ``route`` leaves out."""
+def is_international(preship_state: dict | None) -> bool:
+    """Step 4 of a pre-shipping run says International."""
+    return ((preship_state or {}).get("PreShipping4a") or {}).get("shipping_service_type") == "International"
+
+
+def skipped_scenes(workflow: str, route: str, international: bool = False) -> set[int]:
+    """The steps of ``workflow`` that ``route`` leaves out, the shipment
+    being ``international`` or not."""
+    if route not in ("confirm_non_surf", "confirm_transshipping"):
+        return set()
+    skip = set() if international else set(_LOGISTICS_STEPS.get(workflow, ()))
     if route == "confirm_transshipping":
-        return _SURF_ONLY.get(workflow, set()) | _TRANSSHIPPING_SKIPS.get(workflow, set())
-    if route == "confirm_non_surf":
-        return _SURF_ONLY.get(workflow, set())
-    return set()
+        skip |= _TRANSSHIPPING_SKIPS.get(workflow, set())
+    return skip
 
 
-def step_from(workflow: str, route: str, scene: int, back: bool = False) -> int:
+def step_from(workflow: str, route: str, scene: int, back: bool = False,
+              international: bool = False) -> int:
     """The step the route runs next from ``scene`` — forward, or ``back`` —
     passing over the skipped ones. 0 = before the first (the route
     re-pick); the last step is never skipped."""
-    d, skip = (-1 if back else 1), skipped_scenes(workflow, route)
+    d, skip = (-1 if back else 1), skipped_scenes(workflow, route, international)
     s = scene + d
     while 1 <= s <= _N_SCENES[workflow] and s in skip:
         s += d
@@ -180,13 +191,20 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
         d["shipment_origin"] = ", ".join(v for v in (d["shipment_city"], d["shipment_country"]) if v)
         d["hts_code"] = d["hts_code"].replace("\r\n", "\n")      # a textarea: code and name on two lines
         international = d["shipping_service_type"] == "International"
-        if is_surf:   # what the FD Logistics documents ask for (#239) — the SURF route's for now
-            # a textarea posts CRLF line ends; the PDF fields want plain ones
-            d.update({k: g(k).replace("\r\n", "\n") for k in ("consortium", "description", "materials_for",
-                                                              "tc_name", "tc_email")})
-            # International's two; a Domestic run keeps none from an earlier pick
-            d.update({k: g(k).replace("\r\n", "\n") if international else ""
-                      for k in ("shipment_port", "delivery_address")})
+        # What the FD Logistics documents ask for (#239), on every route
+        # (Hajime 2026-12-01). A textarea posts CRLF line ends; the PDF
+        # fields want plain ones.
+        d.update({k: g(k).replace("\r\n", "\n") for k in ("consortium", "description", "materials_for",
+                                                          "tc_name", "tc_email")})
+        # International's two; a Domestic run keeps none from an earlier pick
+        d.update({k: g(k).replace("\r\n", "\n") if international else ""
+                  for k in ("shipment_port", "delivery_address")})
+        if international and not is_surf:
+            # Off SURF an International shipment names its destination as
+            # city and country too; the one string is made of the two.
+            d["shipment_dest_city"], d["shipment_dest_country"] = g("shipment_dest_city"), g("shipment_dest_country")
+            d["shipment_destination"] = (f"{d['shipment_dest_city']}, {d['shipment_dest_country']}"
+                                         if d["shipment_dest_city"] and d["shipment_dest_country"] else "")
         if not (d["shipment_city"] and d["shipment_country"] and d["shipment_destination"]):
             return d, "Origin (city and country) and destination are required."
         if is_surf and (not d["dimension"] or not d["weight"]):
@@ -197,13 +215,12 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
             # The field is hidden on Domestic (#76); a lingering code would
             # make shipping_type_of() read the box as International later.
             d["hts_code"] = ""
-        if is_surf:
-            if not (d["consortium"] and d["description"]):
-                return d, "The consortium / organization and a description of the items are required."
-            if d["materials_for"] not in ("HD", "VD", "Both", "Neither"):
-                return d, "Say what the materials are for: HD, VD, both or neither."
-            if international and not (d["shipment_port"] and d["delivery_address"]):
-                return d, "International shipments need the port / airport and the delivery address."
+        if not (d["consortium"] and d["description"]):
+            return d, "The consortium / organization and a description of the items are required."
+        if d["materials_for"] not in ("HD", "VD", "Both", "Neither"):
+            return d, "Say what the materials are for: HD, VD, both or neither."
+        if international and not (d["shipment_port"] and d["delivery_address"]):
+            return d, "International shipments need the port / airport and the delivery address."
         return d, None
 
     if scene == 5:
@@ -224,7 +241,7 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
                 "weight": g("total_weight"), "dimension": g("total_dimension"), "notes": g("notes")}, None
 
     if scene == 7:
-        if is_surf and not post.get("confirm_email_contents"):
+        if not post.get("confirm_email_contents"):       # a route that runs the step sends the email
             return {}, "Confirm the email contents to continue."
         return {"confirm_email_contents": bool(post.get("confirm_email_contents"))}, None
 
@@ -235,9 +252,8 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
         # "YYYY-MM-DD HH:MM" so the CSV / HWDB spec strings match its docs.
         d["acknowledged_time"] = d["acknowledged_time"].replace("T", " ")
         d["received_acknowledgement"] = bool(post.get("received_acknowledgement"))
-        if is_surf and not (d["received_acknowledgement"] and d["acknowledged_by"]
-                            and d["acknowledged_time"]):
-            return d, "The FD Logistics acknowledgement (name + time) is required for SURF."
+        if not (d["received_acknowledgement"] and d["acknowledged_by"] and d["acknowledged_time"]):
+            return d, "The FD Logistics acknowledgement (name + time) is required."
         if d["damage_status"] == "damage" and not d["damage_description"]:
             return d, "Describe the damage found during visual inspection."
         return d, None
@@ -250,12 +266,13 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
     return {}, "Unknown scene."
 
 
-def clean_shipping_scene(scene: int, is_surf: bool, shipping_type: str,
+def clean_shipping_scene(scene: int, logistics: bool, shipping_type: str,
                          post, merged: dict) -> tuple[dict, str | None]:
-    """Validate one shipping scene (the Dashboard's rules). ``merged`` is the
-    scene's state AFTER this request's uploads/fields were folded in — file
-    requirements check it, since documents may have arrived on an earlier
-    submit."""
+    """Validate one shipping scene (the Dashboard's rules). ``logistics``:
+    the run corresponds with FD Logistics — the SURF route, and an
+    International shipment on the others. ``merged`` is the scene's state
+    AFTER this request's uploads/fields were folded in — file requirements
+    check it, since documents may have arrived on an earlier submit."""
     g = lambda k: (post.get(k) or "").strip()
 
     if scene == 1:
@@ -266,14 +283,14 @@ def clean_shipping_scene(scene: int, is_surf: bool, shipping_type: str,
     if scene == 2:
         # The Bill of Lading may wait for step 6 (#239): it is often not
         # there until the box has shipped. The forwarder's final invoice is.
-        if (is_surf and shipping_type == "International"
+        if (logistics and shipping_type == "International"
                 and not (merged.get("proforma_info") or {}).get("image_id")):
             return {}, "Please select a Proforma Invoice image/PDF file for this international shipment."
         return {}, None
 
     if scene == 3:
         d = {"confirm_email_contents": bool(post.get("confirm_email_contents"))}
-        if is_surf and not d["confirm_email_contents"]:
+        if logistics and not d["confirm_email_contents"]:
             return d, "Please confirm that you have sent the email before continuing."
         return d, None
 
@@ -286,7 +303,7 @@ def clean_shipping_scene(scene: int, is_surf: bool, shipping_type: str,
             "confirm_attached_sheet": bool(post.get("confirm_attached_sheet")),
             "confirm_insured": bool(post.get("confirm_insured")),
         }
-        if is_surf:
+        if logistics:
             if not d["received_approval"]:
                 return d, "Please wait for and confirm final approval from the FD Logistics team."
             if not d["approved_by"] or not d["approved_time"]:
@@ -315,10 +332,10 @@ def clean_shipping_scene(scene: int, is_surf: bool, shipping_type: str,
         # 2026-12-01). With step 2's (``earlier_bol``) there is nothing to
         # do: it went with step 3's email (Chao, the same day).
         d = {"confirm_email_contents": bool(post.get("confirm_email_contents"))}
-        if is_surf and (merged.get("bol_info") or {}).get("image_id"):
+        if logistics and (merged.get("bol_info") or {}).get("image_id"):
             if not d["confirm_email_contents"]:
                 return d, "Please confirm that you have sent the email before continuing."
-        elif is_surf and not (merged.get("earlier_bol") or {}).get("image_id"):
+        elif logistics and not (merged.get("earlier_bol") or {}).get("image_id"):
             return d, "Please select the final Bill of Lading / Air Way Bill image/PDF file."
         return d, None
 
@@ -524,9 +541,11 @@ def bol_mailto(checklist, sender_name: str, sender_email: str) -> str:
 
 
 def build_shipping_checklist_dict(checklist, info: dict,
-                                  poc_name: str, poc_email: str) -> dict:
+                                  poc_name: str, poc_email: str, logistics: bool) -> dict:
     """The ``Shipping Checklist`` spec dict, Dashboard keys verbatim — base
-    keys always, artifact/approval extras on the SURF route only."""
+    keys always, artifact/approval extras for a run that corresponds with
+    FD Logistics (``logistics``: the SURF route, and an International
+    shipment on the others)."""
     ws = checklist.state
     s2, s4 = ws.get("Shipping2", {}), ws.get("Shipping4", {})
     d = {
@@ -537,7 +556,7 @@ def build_shipping_checklist_dict(checklist, info: dict,
         "Component Type Name (ID)": f"{info.get('part_type_name')} ({info.get('part_type_id')})",
         "DUNE PID": checklist.part_id,
     }
-    if checklist.is_surf:
+    if logistics:
         d.update({
             "Image ID for BoL": bol_info(ws).get("image_id"),
             "Image ID for Proforma Invoice": (s2.get("proforma_info") or {}).get("image_id"),
@@ -551,7 +570,7 @@ def build_shipping_checklist_dict(checklist, info: dict,
 
 
 def build_shipping_csv(checklist, info: dict, poc_name: str, poc_email: str,
-                       username: str = "") -> tuple[str, str]:
+                       username: str = "", logistics: bool = False) -> tuple[str, str]:
     """(filename, csv text) — the Dashboard's shipping wrap-up CSV, verbatim
     (including its one-cell SubPID rows), named per the procedure (#81):
     ``ShippingChecklist_<PID>_<username>_<timestamp>.csv``."""
@@ -568,7 +587,7 @@ def build_shipping_csv(checklist, info: dict, poc_name: str, poc_email: str,
         ["Component Type Name (ID)", f"{info.get('part_type_name', '')} ({info.get('part_type_id', '')})"],
         ["DUNE PID", checklist.part_id],
     ]
-    if checklist.is_surf:
+    if logistics:
         s2, s4 = ws.get("Shipping2", {}), ws.get("Shipping4", {})
         rows.extend([
             ["Image ID for BoL", bol_info(ws).get("image_id", "")],
@@ -607,14 +626,15 @@ def _patch_checklist(api, part_id: str, key: str, checklist: dict) -> str | None
     return None if body.get("status") == "OK" else str(body.get("data") or body)
 
 
-def patch_shipping(api, checklist, info: dict, poc_name: str, poc_email: str) -> str | None:
-    """The Shipping Checklist write — at the final-approval step on the SURF
-    route, at the ship step on the others (Hajime 2026-11-06: the Dashboard
-    wrote it on the SURF route alone, so non-SURF and transshipping boxes
-    carried none). Error or None."""
+def patch_shipping(api, checklist, info: dict, poc_name: str, poc_email: str,
+                   logistics: bool) -> str | None:
+    """The Shipping Checklist write — at the final-approval step of a run
+    that corresponds with FD Logistics, at the ship step of one that does
+    not (Hajime 2026-11-06: the Dashboard wrote it on the SURF route alone,
+    so non-SURF and transshipping boxes carried none). Error or None."""
     return _patch_checklist(
         api, checklist.part_id, "Shipping Checklist",
-        build_shipping_checklist_dict(checklist, info, poc_name, poc_email))
+        build_shipping_checklist_dict(checklist, info, poc_name, poc_email, logistics))
 
 
 def build_receiving_checklist_dict(checklist, received_by: str) -> dict:
@@ -970,10 +990,12 @@ def _emails(v: str) -> list[str]:
 
 def build_checklist_dict(checklist, info: dict, image_id, documents: dict | None = None) -> dict:
     """The ``Pre-Shipping Checklist`` spec dict — the Dashboard's keys
-    (typos included), SURF and non-SURF variants. On the SURF route the
-    answers the FD Logistics documents ask for follow under keys of our own
-    (#239), and ``documents`` — {``Image ID for …`` key: image id} of the
-    uploaded packing list and questionnaire."""
+    (typos included), the same on every route (Hajime 2026-12-01: the other
+    routes run the SURF route's steps), less the acknowledgement of a
+    Domestic shipment off SURF. The answers the FD Logistics documents ask
+    for follow under keys of our own (#239), and ``documents`` —
+    {``Image ID for …`` key: image id} of the uploaded packing list and
+    questionnaire."""
     ws = checklist.state
     p2, p3 = ws.get("PreShipping2", {}), ws.get("PreShipping3", {})
     p4a, p4b = ws.get("PreShipping4a", {}), ws.get("PreShipping4b", {})
@@ -990,38 +1012,14 @@ def build_checklist_dict(checklist, info: dict, image_id, documents: dict | None
         "Visual Inspection Damage": p6.get("damage_description"),
         "Image ID for this Shipping Sheet": image_id,
     }
-    if checklist.is_surf:
-        return {
-            "QA Rep name": p2.get("qa_rep_name"),
-            "QA Rep Email": _emails(p2.get("qa_rep_email", "")),
-            "POC name": p3.get("approver_name"),
-            "POC Email": _emails(p3.get("approver_email", "")),
-            **common_head,
-            "HTS code": (p4a.get("hts_code")
-                         if p4a.get("shipping_service_type") != "Domestic" else None),
-            "Origin of this shipment": p4a.get("shipment_origin"),
-            "Destination of this shipment": p4a.get("shipment_destination"),
-            "Dimension of this shipment": p4a.get("dimension"),
-            "Weight of this shipment": p4a.get("weight"),
-            "Freight Forwarder name": p4b.get("freight_forwarder"),
-            "Mode of Transportation": p4b.get("mode_of_transportation"),
-            "Expected Arrival Date (CT)": p4b.get("expected_arrival_time"),
-            "FD Logistics team acknoledgement (name)": p6.get("acknowledged_by"),
-            "FD Logistics team acknoledgement (date in CT)": p6.get("acknowledged_time"),
-            **common_tail,
-            "Consortia/Organization": p4a.get("consortium"),
-            "Description of items in shipment": p4a.get("description"),
-            "Materials for": p4a.get("materials_for"),
-            "Technical Coordinator name": p4a.get("tc_name"),
-            "Technical Coordinator Email": p4a.get("tc_email"),
-            "Port/Airport of this shipment": p4a.get("shipment_port"),
-            "Delivery address": p4a.get("delivery_address"),
-            **(documents or {}),
-        }
-    return {  # the shipment keys too (Hajime 2026-11-07; the Dashboard kept them SURF-only)
+    d = {
+        "QA Rep name": p2.get("qa_rep_name"),
+        "QA Rep Email": _emails(p2.get("qa_rep_email", "")),
         "POC name": p3.get("approver_name"),
         "POC Email": _emails(p3.get("approver_email", "")),
         **common_head,
+        "HTS code": (p4a.get("hts_code")
+                     if p4a.get("shipping_service_type") != "Domestic" else None),
         "Origin of this shipment": p4a.get("shipment_origin"),
         "Destination of this shipment": p4a.get("shipment_destination"),
         "Dimension of this shipment": p4a.get("dimension"),
@@ -1029,8 +1027,22 @@ def build_checklist_dict(checklist, info: dict, image_id, documents: dict | None
         "Freight Forwarder name": p4b.get("freight_forwarder"),
         "Mode of Transportation": p4b.get("mode_of_transportation"),
         "Expected Arrival Date (CT)": p4b.get("expected_arrival_time"),
+        "FD Logistics team acknoledgement (name)": p6.get("acknowledged_by"),
+        "FD Logistics team acknoledgement (date in CT)": p6.get("acknowledged_time"),
         **common_tail,
+        "Consortia/Organization": p4a.get("consortium"),
+        "Description of items in shipment": p4a.get("description"),
+        "Materials for": p4a.get("materials_for"),
+        "Technical Coordinator name": p4a.get("tc_name"),
+        "Technical Coordinator Email": p4a.get("tc_email"),
+        "Port/Airport of this shipment": p4a.get("shipment_port"),
+        "Delivery address": p4a.get("delivery_address"),
+        **(documents or {}),
     }
+    if not checklist.is_surf and not is_international(ws):
+        # a Domestic shipment off SURF asks FD Logistics nothing: no acknowledgement to record
+        del d["FD Logistics team acknoledgement (name)"], d["FD Logistics team acknoledgement (date in CT)"]
+    return d
 
 
 def sub_pids(info: dict) -> list[dict]:

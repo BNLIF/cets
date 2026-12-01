@@ -91,7 +91,7 @@ class ShippingEngineTest(TestCase):
         d = checklists.build_shipping_checklist_dict(
             cl, {"system_name": "S", "system_id": 5, "subsystem_name": "SS",
                  "subsystem_id": 998, "part_type_name": "T",
-                 "part_type_id": "D00599800007"}, "POC Person", "poc@x.org")
+                 "part_type_id": "D00599800007"}, "POC Person", "poc@x.org", True)
         self.assertEqual(d["Image ID for BoL"], "b1")
         self.assertEqual(d["FD Logistics team final approval (date in CST)"],
                          "2026-07-12 09:00")
@@ -499,17 +499,18 @@ class ShippingFlowTest(TestCase):
         self.assertEqual(cl.route, "confirm_non_surf")
 
     def test_non_surf_patches_base_checklist_at_the_ship_step(self):
-        # Hajime 2026-11-06: steps 3-4 are off this route, so the Shipping
-        # Checklist (base keys alone) goes in with the ship step, before the
-        # In-Transit post.
-        api = _api()
+        # Hajime 2026-11-06: steps 3-4 are off this route for a Domestic
+        # shipment, so the Shipping Checklist (base keys alone) goes in with
+        # the ship step, before the In-Transit post.
+        api = _api({"Pre-Shipping Checklist": [{"POC name": "POC Person"}, {"POC Email": ["poc@x.org"]},
+                                               {"HTS code": None}]})
         m1, m2 = _mocked(api)
         with m1, m2:
             self.client.post(PAGE, {"action": "start", "route": "confirm_non_surf"})
             self.client.post(PAGE, {"action": "advance", "confirm_list": "on"})
             self.client.post(PAGE, {"action": "advance"})                  # 2: no docs needed
             cl = BoxChecklist.for_instance("dev").get(part_id=BOX, workflow="shipping")
-            self.assertEqual(cl.current_scene, 5)                          # Hajime 2026-09-22: no approval email, no approval (3, 4)
+            self.assertEqual(cl.current_scene, 5)                          # Domestic: no approval email, no approval (3, 4)
             html = self.client.get(PAGE).content.decode()
             self.assertIn('<span class="skip" title="not on this route">Step 3</span>', html)
             self.client.post(PAGE, {"action": "advance",
@@ -524,7 +525,45 @@ class ShippingFlowTest(TestCase):
                          ["patch_component", "post_location"])
         api.post_location.assert_called_once()
         cl.refresh_from_db()
-        self.assertEqual(cl.current_scene, 7)                              # #239: the final-BoL step is the SURF route's
+        self.assertEqual(cl.current_scene, 7)                              # Domestic: no final-BoL step either
+
+    def test_non_surf_international_runs_the_logistics_steps(self):
+        # Hajime 2026-12-01: off SURF an International shipment asks FD
+        # Logistics for the final approval and sends the final BoL, as SURF does.
+        api = _api()                                                       # the box's spec holds an HTS code
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self.client.post(PAGE, {"action": "start", "route": "confirm_non_surf"})
+            self.client.post(PAGE, {"action": "advance", "confirm_list": "on"})
+            html = self.client.get(PAGE).content.decode()
+            self.assertNotIn('class="skip"', html)
+            self.assertIn("final version from the FF — required", html)
+            resp = self.client.post(PAGE, {"action": "advance"}, follow=True)
+            self.assertIn("Please select a Proforma Invoice", resp.content.decode())
+            self.client.post(PAGE, {"action": "advance", "proforma_file": _pdf("pi.pdf")})
+            cl = BoxChecklist.for_instance("dev").get(part_id=BOX, workflow="shipping")
+            self.assertEqual(cl.current_scene, 3)
+            self.assertIn('name="confirm_email_contents" required', self.client.get(PAGE).content.decode())
+            self.client.post(PAGE, {"action": "advance", "confirm_email_contents": "on"})
+            self.client.post(PAGE, {
+                "action": "advance", "received_approval": "on",
+                "approved_by": "FD Log", "approved_time": "2026-07-12T09:00",
+                "confirm_attached_sheet": "on", "confirm_insured": "on",
+                "approval_file": _pdf("appr.pdf")})
+            cl_map = {k: v for e in api.patch_component.call_args.args[1]["specifications"]["DATA"]["Shipping Checklist"]
+                      for k, v in e.items()}
+            self.assertEqual(cl_map["FD Logistics team final approval (name)"], "FD Log")   # patched at step 4
+            patches = api.patch_component.call_count
+            self.client.post(PAGE, {"action": "advance", "shipment_time": "2026-07-13T08:00",
+                                    "affirm_shipment": "on"})
+            self.assertEqual(api.patch_component.call_count, patches)      # not again at the ship step
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 6)                          # the final Bill of Lading
+            self.client.post(PAGE, {"action": "back"})
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 5)
+            text = self.client.get(PAGE + "?csv=1").content.decode()
+            self.assertIn("FD Logistics team final approval (name),FD Log", text)
 
     @override_settings(HWDB_WRITE_INSTANCES=["dev"])
     def test_prod_is_forbidden(self):

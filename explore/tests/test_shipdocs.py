@@ -152,9 +152,9 @@ class Step4Test(TestCase):
         d, err = checklists.clean_scene(4, True, _Post({
             **SCENE_DATA[4], "shipping_service_type": "Domestic", "shipment_port": "", "delivery_address": ""}))
         self.assertIsNone(err)                                                        # port: International only
-        d, err = checklists.clean_scene(4, False, _Post({**SCENE_DATA[4], "consortium": "", "description": ""}))
-        self.assertIsNone(err)                                                        # the other routes: as before
-        self.assertNotIn("consortium", d)
+        d, err = checklists.clean_scene(4, False, _Post({
+            **SCENE_DATA[4], "shipping_service_type": "Domestic", "consortium": ""}))
+        self.assertIn("consortium", err)                                              # Hajime 2026-12-01: every route
 
 
 class PackingStepTest(TestCase):
@@ -252,14 +252,22 @@ class PackingStepTest(TestCase):
             self.assertNotIn("PackingList", cl.state)
             self.assertIn('name="pid" value="D05700300001-00012"', self.client.get(PAGE).content.decode())
 
-    def test_other_routes_have_no_documents(self):
-        _cl(route="confirm_non_surf", scene=9, state=dict(STATE))
+    def test_other_routes_have_the_documents_too(self):
+        # Hajime 2026-12-01: the packing list and the questionnaire on every route.
+        state = {**STATE, "PreShipping4a": {**SCENE_DATA[4], "shipping_service_type": "Domestic",
+                                            "shipment_port": "", "delivery_address": ""}}
+        _cl(route="confirm_non_surf", scene=9, state=state)
         api = _api()
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(PAGE).content.decode()
-            self.assertNotIn("?doc=", html)
-            self.assertEqual(self.client.get(PAGE + "?doc=xlsx").status_code, 404)
+            for key in ("xlsx", "csv", "questionnaire"):
+                self.assertIn(f'<a href="?doc={key}"', html)
+            self.assertEqual(self.client.get(PAGE + "?doc=xlsx").status_code, 200)
+            pdf = self.client.get(PAGE + "?doc=questionnaire")
+            v = {k: x.get("/V") for k, x in PdfReader(BytesIO(pdf.content)).get_fields().items()}
+            self.assertEqual(v["Delivery_Address"], "SURF")                # off SURF: the destination, no warehouse
             self.client.post(PAGE, {"action": "advance", "confirm_patch_hwdb": "on"})
-        self.assertEqual(api.post_component_image.call_count, 1)           # the shipping sheet alone
+        self.assertEqual([c.kwargs["comments"] for c in api.post_component_image.call_args_list],
+                         ["shipping sheet", "packing list", "international shipment questionnaire"])
         self.assertTrue(BoxChecklist.for_instance("dev").get(part_id=BOX).completed_at)

@@ -155,7 +155,9 @@ def questionnaire_pdf(state: dict, is_surf: bool = True) -> bytes:
         "Technical_Coordinator_Name": tc[0], "Technical_Coordinator_Email": tc[1],
         "Consortia_Organization": p4a.get("consortium"),
         "Description_of_Items": p4a.get("description"),
-        "Delivery_Address": p4a.get("delivery_address") or (SD_WAREHOUSE if is_surf else ""),
+        # typed for International; else the SD Warehouse, or off SURF the destination
+        "Delivery_Address": (p4a.get("delivery_address")
+                             or (SD_WAREHOUSE if is_surf else p4a.get("shipment_destination"))),
         "Materials_for_Vertical_Drift": p4a.get("materials_for") == "VD",
         "Materials_for_Horizontal_Drift": p4a.get("materials_for") == "HD",
         "Materials_for_Both": p4a.get("materials_for") == "Both",

@@ -127,7 +127,7 @@ class PreshipStepOneTest(TestCase):
             self.client.post(PRESHIP, {"action": "advance", "confirm_list": "on",
                                        "checklist_done": "PDS_module_packing"})
         cl = BoxChecklist.for_instance("dev").get(part_id=BOX)
-        self.assertEqual(cl.current_scene, 3)   # QA rep skipped; no ES needed
+        self.assertEqual(cl.current_scene, 2)   # no ES needed; the QA rep is asked on every route (Hajime 2026-12-01)
         self.assertEqual(cl.state["PreShipping1"]["checklists_done"], ["PDS_module_packing"])
 
     def test_editor_offers_the_flag(self):

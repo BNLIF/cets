@@ -126,13 +126,33 @@ class SceneValidationTest(TestCase):
         post = _Post({**SCENE_DATA[4], "dimension": "", "weight": ""})
         _d, err = checklists.clean_scene(4, True, post)
         self.assertIn("Dimension and weight", err)
-        _d, err = checklists.clean_scene(4, False, post)  # non-SURF: fine
+        post = _Post({**SCENE_DATA[4], "dimension": "", "weight": "", "shipment_dest_city": "Geneva", "shipment_dest_country": "Switzerland"})
+        d, err = checklists.clean_scene(4, False, post)  # non-SURF: fine
         self.assertIsNone(err)
+        # Hajime 2026-12-01: off SURF an International shipment names its
+        # destination as city and country; the one string is made of the two.
+        self.assertEqual(d["shipment_destination"], "Geneva, Switzerland")
+        _d, err = checklists.clean_scene(4, False, _Post({**SCENE_DATA[4], "shipment_dest_city": "Geneva"}))
+        self.assertIn("destination", err)
+        d, err = checklists.clean_scene(4, False, _Post({**SCENE_DATA[4], "shipping_service_type": "Domestic"}))
+        self.assertIsNone(err)                            # Domestic: the one field, as on SURF
+        self.assertEqual(d["shipment_destination"], "SURF")
+        d, err = checklists.clean_scene(4, True, _Post({**SCENE_DATA[4], "shipment_dest_city": "Geneva", "shipment_dest_country": "Switzerland"}))
+        self.assertEqual(d["shipment_destination"], "SURF")
 
     def test_international_requires_hts(self):
-        post = _Post({**SCENE_DATA[4], "hts_code": ""})
+        post = _Post({**SCENE_DATA[4], "hts_code": "", "shipment_dest_city": "Geneva", "shipment_dest_country": "Switzerland"})
         _d, err = checklists.clean_scene(4, False, post)
         self.assertIn("HTS", err)
+
+    def test_a_route_that_runs_the_logistics_steps_answers_them(self):
+        # Hajime 2026-12-01: the steps run off SURF too (International), so
+        # the tick and the acknowledgement are asked wherever they run.
+        for surf in (True, False):
+            _d, err = checklists.clean_scene(7, surf, _Post())
+            self.assertIn("Confirm the email", err)
+            _d, err = checklists.clean_scene(8, surf, _Post(damage_status="no damage"))
+            self.assertIn("acknowledgement", err)
 
     def test_damage_requires_description(self):
         post = _Post({**SCENE_DATA[8], "damage_status": "damage"})
@@ -147,9 +167,10 @@ class SceneValidationTest(TestCase):
 
 
 class RouteSkipsTest(TestCase):
-    """Hajime 2026-09-22: the non-SURF and transshipping routes leave out the
-    QA representative and the FD Logistics correspondence (steps 2, 7, 8;
-    and, for now, the packing list of #239, step 6);
+    """Hajime 2026-12-01: the non-SURF and transshipping routes run the SURF
+    route's steps — the QA representative and the packing list too — and
+    leave out the FD Logistics correspondence (pre-shipping 7, 8; shipping
+    3, 4, 6) for a Domestic shipment alone (before: 2026-09-22, and #239);
     the logistics CSV stays downloadable. Step 1 stays on every route
     (Hajime 2026-09-25) but off SURF it is only the shipping-checklist
     confirmations — no status / QC-flag / executive-summary gate."""
@@ -161,21 +182,31 @@ class RouteSkipsTest(TestCase):
 
     def test_skip_table_and_stepping(self):
         self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_surf"), set())
-        self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_non_surf"), {2, 6, 7, 8})
-        self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_transshipping"), {2, 6, 7, 8})
-        self.assertEqual(checklists.skipped_scenes("shipping", "confirm_non_surf"), {3, 4, 6})
-        self.assertEqual(checklists.skipped_scenes("shipping", "confirm_transshipping"), {3, 4, 6})
+        for route in ("confirm_non_surf", "confirm_transshipping"):
+            self.assertEqual(checklists.skipped_scenes("preshipping", route), {7, 8})        # Domestic
+            self.assertEqual(checklists.skipped_scenes("shipping", route), {3, 4, 6})
+            self.assertEqual(checklists.skipped_scenes("preshipping", route, True), set())   # International
+            self.assertEqual(checklists.skipped_scenes("shipping", route, True), set())
+        self.assertEqual(checklists.skipped_scenes("preshipping", "confirm_surf", False), set())
         self.assertEqual(checklists.skipped_scenes("receiving", "confirm_non_surf"), set())
         self.assertEqual(checklists.skipped_scenes("receiving", "confirm_transshipping"), {1})
+        self.assertEqual(checklists.skipped_scenes("receiving", "confirm_transshipping", True), {1})
         self.assertEqual(checklists.first_scene("preshipping", "confirm_non_surf"), 1)
         self.assertEqual(checklists.first_scene("preshipping", "confirm_surf"), 1)
-        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 5), 9)
-        self.assertEqual(checklists.step_from("preshipping", "confirm_surf", 5), 6)
-        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 3, back=True), 1)
+        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 6), 9)
+        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 6, international=True), 7)
+        self.assertEqual(checklists.step_from("preshipping", "confirm_surf", 6), 7)
+        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 3, back=True), 2)
         self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 1, back=True), 0)
-        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 9, back=True), 5)
+        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 9, back=True), 6)
+        self.assertEqual(checklists.step_from("preshipping", "confirm_non_surf", 9, back=True, international=True), 8)
+        self.assertEqual(checklists.step_from("shipping", "confirm_non_surf", 2), 5)
+        self.assertEqual(checklists.step_from("shipping", "confirm_non_surf", 2, international=True), 3)
+        self.assertTrue(checklists.is_international({"PreShipping4a": {"shipping_service_type": "International"}}))
+        self.assertFalse(checklists.is_international({"PreShipping4a": {"shipping_service_type": "Domestic"}}))
+        self.assertFalse(checklists.is_international(None))
 
-    def test_non_surf_run_skips_gate_qa_rep_and_logistics(self):
+    def test_non_surf_run_skips_the_gate_and_a_domestic_ones_logistics(self):
         api = _api()
         api.get_images.return_value = {"data": []}                      # no executive summary
         api.get_component.return_value["data"]["certified_qaqc"] = False
@@ -189,34 +220,93 @@ class RouteSkipsTest(TestCase):
             self.assertNotIn("Executive summary", html)
             self.assertNotIn("Certified QA/QC", html)
             self.assertIn("No shipping checklists on this type.", html)
-            self.assertIn('<span class="skip" title="not on this route">Step 2</span>', html)
-            self.assertIn('<span class="skip" title="not on this route">Step 6</span>', html)
+            for n in (2, 6):                                            # Hajime 2026-12-01: on this route too
+                self.assertNotIn(f'<span class="skip" title="not on this route">Step {n}</span>', html)
+            self.assertIn('<span class="skip" title="not on this route">Step 7</span>', html)
             self.client.post(PAGE, {"action": "advance", "confirm_list": "on"})
             cl.refresh_from_db()
-            self.assertEqual(cl.current_scene, 3)                       # no ES needed; QA rep skipped
+            self.assertEqual(cl.current_scene, 2)                       # no ES needed; the QA rep is asked
             self.assertNotIn("summary_name", cl.state["PreShipping1"])
-            for n in (3, 4, 5):
+            domestic = {**SCENE_DATA[4], "shipping_service_type": "Domestic"}
+            for n in (2, 3):
                 self.client.post(PAGE, {"action": "advance", **SCENE_DATA[n]})
+            html = self.client.get(PAGE).content.decode()               # step 4: the documents' fields
+            for name in ("consortium", "materials_for", "description", "tc_name", "shipment_port",
+                         "shipment_dest_city", "shipment_dest_country"):
+                self.assertIn(f'name="{name}"', html)
+            self.assertIn('class="ps-dom" >Destination <input', html)   # Domestic: the one field
+            self.client.post(PAGE, {"action": "advance", **domestic})
+            self.client.post(PAGE, {"action": "advance", **SCENE_DATA[5]})
             cl.refresh_from_db()
-            self.assertEqual(cl.current_scene, 9)                       # 6, 7 and 8 passed over
+            self.assertEqual(cl.current_scene, 6)                       # the packing list
+            self.client.post(PAGE, {"action": "advance", **SCENE_DATA[6]})
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 9)                       # Domestic: 7 and 8 passed over
             html = self.client.get(PAGE).content.decode()
             self.assertIn('href="?csv=1">Download logistics CSV</a>', html)
+            self.assertIn('<a href="?doc=questionnaire"', html)         # the documents, on this route too
             resp = self.client.get(PAGE + "?csv=1")
             self.assertEqual(resp["Content-Type"], "text/csv")
             self.assertIn("Notification_", resp["Content-Disposition"])
             self.client.post(PAGE, {"action": "back"})
             cl.refresh_from_db()
-            self.assertEqual(cl.current_scene, 5)
+            self.assertEqual(cl.current_scene, 6)
         api.get_tests.assert_not_called()                               # no shipping-flagged checklist
 
+    def test_non_surf_international_run_writes_to_fd_logistics(self):
+        # Hajime 2026-12-01: off SURF an International shipment runs the
+        # email and the acknowledgement too.
+        intl = {**SCENE_DATA[4], "shipment_dest_city": "Geneva", "shipment_dest_country": "Switzerland"}
+        cl = _cl(route="confirm_transshipping", scene=4,
+                 state={"PreShipping2": SCENE_DATA[2], "PreShipping3": SCENE_DATA[3]})
+        api = _api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self.client.post(PAGE, {"action": "advance", **intl})
+            cl.refresh_from_db()
+            self.assertEqual(cl.state["PreShipping4a"]["shipment_destination"], "Geneva, Switzerland")
+            html = self.client.get(PAGE).content.decode()
+            self.assertNotIn('class="skip"', html)                      # nothing left out now
+            self.client.post(PAGE, {"action": "advance", **SCENE_DATA[5]})
+            self.client.post(PAGE, {"action": "advance", **SCENE_DATA[6]})
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 7)
+            html = self.client.get(PAGE).content.decode()
+            self.assertIn("FD Logistics Team &lt;sdshipments@fnal.gov&gt;", html)
+            self.assertIn("Consortium QA Representative, QA Rep", html)
+            resp = self.client.post(PAGE, {"action": "advance"}, follow=True)
+            self.assertIn("Confirm the email contents", resp.content.decode())
+            self.client.post(PAGE, {"action": "advance", **SCENE_DATA[7]})
+            resp = self.client.post(PAGE, {"action": "advance", "damage_status": "no damage"}, follow=True)
+            self.assertIn("acknowledgement (name + time) is required", resp.content.decode())
+            self.client.post(PAGE, {"action": "advance", **SCENE_DATA[8]})
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 9)
+            self.client.post(PAGE, {"action": "back"})
+            cl.refresh_from_db()
+            self.assertEqual(cl.current_scene, 8)
+            cl.current_scene = 9
+            cl.save()
+            self.client.post(PAGE, {"action": "advance", "confirm_patch_hwdb": "on"})
+        self.assertEqual([c.kwargs["comments"] for c in api.post_component_image.call_args_list],
+                         ["shipping sheet", "packing list", "international shipment questionnaire"])
+        data = api.patch_component.call_args.args[1]["specifications"]["DATA"]
+        cl_map = {k: v for e in data["Pre-Shipping Checklist"] for k, v in e.items()}
+        self.assertEqual(cl_map["QA Rep name"], "QA Rep")
+        self.assertEqual(cl_map["HTS code"], "8543.70")
+        self.assertEqual(cl_map["Destination of this shipment"], "Geneva, Switzerland")
+        self.assertEqual(cl_map["FD Logistics team acknoledgement (name)"], "FD Log")
+        self.assertEqual(cl_map["Consortia/Organization"], "TPC Electronics")
+        self.assertIn("Image ID for the Packing List", cl_map)
+
     def test_a_run_parked_on_a_skipped_step_moves_on(self):
-        _cl(route="confirm_non_surf", scene=2)                          # started before the skips existed
+        _cl(route="confirm_non_surf", scene=7)                          # Domestic until step 4 says otherwise
         api = _api()
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(PAGE).content.decode()
-        self.assertIn("Step 3 of 9", html)
-        self.assertEqual(BoxChecklist.for_instance("dev").get(part_id=BOX).current_scene, 3)
+        self.assertIn("Step 9 of 9", html)
+        self.assertEqual(BoxChecklist.for_instance("dev").get(part_id=BOX).current_scene, 9)
 
     def test_skipped_inspection_is_neither_yes_nor_no(self):
         cl = _cl(route="confirm_non_surf", state={checklists.scene_key(3): SCENE_DATA[3],
@@ -231,7 +321,19 @@ class RouteSkipsTest(TestCase):
         self.assertEqual(d["Freight Forwarder name"], "FF Inc")
         self.assertEqual(d["Mode of Transportation"], "ground")
         self.assertEqual(d["Expected Arrival Date (CT)"], "2026-08-01T15:00")
-        self.assertNotIn("HTS code", d)
+        # Hajime 2026-12-01: the routes share the SURF route's keys — the
+        # QA rep, the HTS code (the Dashboard's International mark) and the
+        # documents' answers; a Domestic shipment off SURF asks FD Logistics
+        # nothing and so has no acknowledgement keys.
+        self.assertEqual(d["HTS code"], "8543.70")
+        self.assertEqual(d["Consortia/Organization"], "TPC Electronics")
+        self.assertIn("QA Rep name", d)
+        self.assertIn("FD Logistics team acknoledgement (name)", d)
+        cl.state[checklists.scene_key(4)] = {**SCENE_DATA[4], "shipping_service_type": "Domestic"}
+        d = checklists.build_checklist_dict(cl, {"subcomponents": {}}, "img1")
+        self.assertIsNone(d["HTS code"])
+        self.assertNotIn("FD Logistics team acknoledgement (name)", d)
+        self.assertNotIn("FD Logistics team acknoledgement (date in CT)", d)
         cl.state[checklists.scene_key(8)] = {"damage_status": "no damage"}
         self.assertEqual(checklists.build_checklist_dict(cl, {"subcomponents": {}}, "img1")["Visual Inspection (YES = no damage)"], "YES")
 

@@ -143,7 +143,7 @@
           <input type="file" name="bol_file" accept=".pdf,image/*">
           {% if saved.bol_info %}<span class="ps-doc">✓ {{ saved.bol_info.filename }}</span>{% endif %}</label>
         {% if ship_type == 'International' %}
-        <label>Proforma Invoice, final version from the FF{% if cl.is_surf %} — required{% endif %}
+        <label>Proforma Invoice, final version from the FF — required
           <input type="file" name="proforma_file" accept=".pdf,image/*">
           {% if saved.proforma_info %}<span class="ps-doc">✓ {{ saved.proforma_info.filename }}</span>{% endif %}</label>
         {% endif %}
@@ -156,14 +156,12 @@
         <a class="ps-btn quiet" href="{{ mailto }}">Open email client</a>
       </div>
       <div class="ps-email">{{ email_html|safe }}</div>
-      {% if cl.is_surf %}
       <label class="inline" style="margin-top:12px;"><input type="checkbox" name="confirm_email_contents" required>
         I have sent this email to sdshipments@fnal.gov.</label>
-      {% endif %}
 
     {% elif scene == 4 %}
       <label class="inline"><input type="checkbox" name="received_approval" {% if saved.received_approval %}checked{% endif %}>
-        FD Logistics sent the final approval{% if cl.is_surf %} (required for SURF){% endif %}</label>
+        FD Logistics sent the final approval</label>
       <div class="ps-grid" style="margin-top:10px;">
         <label>Approved by <input type="text" name="approved_by" value="{{ saved.approved_by|default:'' }}"></label>
         <label>Approval time (CT) <input type="datetime-local" name="approved_time" value="{{ saved.approved_time|default:'' }}"></label>
@@ -175,8 +173,7 @@
         The DUNE Shipping Sheet is attached to the box</label>
       <label class="inline"><input type="checkbox" name="confirm_insured" {% if saved.confirm_insured %}checked{% endif %}>
         The shipment is adequately insured for transit</label>
-      <p class="ps-hint" style="margin-top:8px;">Continuing on the SURF route patches the Shipping Checklist
-        into HWDB.</p>
+      <p class="ps-hint" style="margin-top:8px;">Continuing patches the Shipping Checklist into HWDB.</p>
 
     {% elif scene == 5 %}
       {# The procedure's recipient address for the ship step (p.18, #81). #}
@@ -189,7 +186,7 @@
       </div>
       <label class="inline" style="margin-top:10px;"><input type="checkbox" name="affirm_shipment" required>
         The cargo has physically shipped.</label>
-      <p class="ps-hint" style="margin-top:8px;">Continuing posts the In-Transit location onto the box{% if not cl.is_surf %}
+      <p class="ps-hint" style="margin-top:8px;">Continuing posts the In-Transit location onto the box{% if not logistics %}
         and records the Shipping Checklist on it{% endif %}.</p>
 
     {% elif scene == 6 %}

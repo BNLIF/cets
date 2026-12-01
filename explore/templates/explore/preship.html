@@ -170,11 +170,16 @@
           <span class="ps-hint">Replace it with the HTS code your institution or lab used successfully in the past, if it has one.</span></label>
         <label>Origin: city <input type="text" name="shipment_city" value="{{ saved.shipment_city|default:'' }}"></label>
         <label>Origin: country <input type="text" name="shipment_country" value="{{ saved.shipment_country|default:'' }}"></label>
-        {% if cl.is_surf %}<label class="ps-intl" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>Port/Airport (International) <input type="text" name="shipment_port" value="{{ saved.shipment_port|default:'' }}"></label>{% endif %}
-        <label>Destination <input type="text" name="shipment_destination" value="{{ saved.shipment_destination|default:dest_default }}"></label>
+        <label class="ps-intl" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>Port/Airport (International) <input type="text" name="shipment_port" value="{{ saved.shipment_port|default:'' }}"></label>
+        {# off SURF an International shipment names its destination as city and country (Hajime 2026-12-01) #}
+        <label {% if not cl.is_surf %}class="ps-dom" {% if saved.shipping_service_type == 'International' %}hidden{% endif %}{% endif %}>Destination <input type="text" name="shipment_destination" value="{{ saved.shipment_destination|default:dest_default }}"></label>
+        {% if not cl.is_surf %}
+        <label class="ps-intl" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>Destination: city <input type="text" name="shipment_dest_city" value="{{ saved.shipment_dest_city|default:'' }}"></label>
+        <label class="ps-intl" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>Destination: country <input type="text" name="shipment_dest_country" value="{{ saved.shipment_dest_country|default:'' }}"></label>
+        {% endif %}
         <label>Dimensions L×W×H (cm) <input type="text" name="dimension" value="{{ saved.dimension|default:'' }}" placeholder="L × W × H"></label>
         <label>Weight (kg) <input type="text" name="weight" value="{{ saved.weight|default:'' }}"></label>
-        {% if cl.is_surf %}{# what the FD Logistics documents ask for (#239) #}
+        {# what the FD Logistics documents ask for (#239), on every route #}
         <label class="ps-wide ps-intl" {% if saved.shipping_service_type != 'International' %}hidden{% endif %}>Delivery address (International) <textarea name="delivery_address" rows="4">{{ saved.delivery_address|default:delivery_default }}</textarea></label>
         <label>Consortia/Organization <input type="text" name="consortium" value="{{ saved.consortium|default:'' }}"></label>
         <div><span class="ps-hint" style="font-size:12px;">Materials for</span>
@@ -182,7 +187,6 @@
         <label class="ps-wide">Description of items in shipment <textarea name="description" rows="3">{{ saved.description|default:'' }}</textarea></label>
         <label>Technical Coordinator name (optional) <input type="text" name="tc_name" value="{{ saved.tc_name|default:'' }}"></label>
         <label>Technical Coordinator email (optional) <input type="text" name="tc_email" value="{{ saved.tc_email|default:'' }}"></label>
-        {% endif %}
       </div>
       <script>
       (function () {
@@ -191,6 +195,7 @@
         if (!sel) return;
         sel.addEventListener("change", function () {
           intl.forEach(function (el) { el.hidden = sel.value !== "International"; });
+          document.querySelectorAll(".ps-dom").forEach(function (el) { el.hidden = sel.value === "International"; });
         });
       })();
       </script>
@@ -262,14 +267,12 @@
         <a class="ps-btn quiet" href="{{ mailto }}">Open email client</a>
       </div>
       <div class="ps-email">{{ email_html|safe }}</div>
-      {% if cl.is_surf %}
       <label class="inline" style="margin-top:12px;"><input type="checkbox" name="confirm_email_contents" required>
         I have sent this email (with the files attached) to sdshipments@fnal.gov.</label>
-      {% endif %}
 
     {% elif scene == 8 %}
       <label class="inline"><input type="checkbox" name="received_acknowledgement" {% if saved.received_acknowledgement %}checked{% endif %}>
-        FD Logistics acknowledged the shipment{% if cl.is_surf %} (required for SURF){% endif %}</label>
+        FD Logistics acknowledged the shipment</label>
       <div class="ps-grid" style="margin-top:10px;">
         <label>Acknowledged by <input type="text" name="acknowledged_by" value="{{ saved.acknowledged_by|default:'' }}"></label>
         <label>Acknowledged time (CT) <input type="datetime-local" name="acknowledged_time" value="{{ saved.acknowledged_time|default:'' }}"></label>

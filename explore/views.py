@@ -8377,12 +8377,11 @@ def _box_info(api, inst, ptid, part_id) -> dict:
 
 
 def _preship_documents(cl) -> list[dict]:
-    """The FD Logistics documents of a SURF pre-shipping run (#239), each
-    {key, label, name, type}: the packing list as xlsx and csv, and the
-    questionnaire — Domestic shipments too (Hajime 2026-11-30). Named with
-    the time the packing list was generated; _preship_document builds one."""
-    if not cl.is_surf:
-        return []
+    """The FD Logistics documents of a pre-shipping run (#239; every route,
+    Hajime 2026-12-01), each {key, label, name, type}: the packing list as
+    xlsx and csv, and the questionnaire — Domestic shipments too (Hajime
+    2026-11-30). Named with the time the packing list was generated;
+    _preship_document builds one."""
     stamp = (cl.state.get(shipdocs.PACKING_KEY) or {}).get("stamp") or shipdocs.stamp()
     return [
         {"key": "xlsx", "label": "Packing list (xlsx)",
@@ -8467,7 +8466,9 @@ def explore_preship_view(request, part_id):
         if action == "back":
             # Back from the route's first step reaches "step 0" — the route
             # re-pick (#76); steps the route skips are passed over.
-            cl.current_scene = checklists.step_from(cl.workflow, cl.route, cl.current_scene, back=True)
+            cl.current_scene = checklists.step_from(
+                cl.workflow, cl.route, cl.current_scene, back=True,
+                international=checklists.is_international(cl.state))
             cl.save(update_fields=["current_scene", "updated_at"])
             return redirect(page_url)
         if action == "set_route":
@@ -8567,7 +8568,8 @@ def explore_preship_view(request, part_id):
                          actor=activity.actor_of(request))
             return redirect(page_url)
 
-        cl.current_scene = checklists.step_from(cl.workflow, cl.route, scene)
+        cl.current_scene = checklists.step_from(
+            cl.workflow, cl.route, scene, international=checklists.is_international(cl.state))
         cl.save()
         return redirect(page_url)
 
@@ -8614,9 +8616,10 @@ def explore_preship_view(request, part_id):
         if scene == 0:                      # the route re-pick screen (#76)
             ctx["scene"] = 0
             return render(request, "explore/preship.html", ctx)
-        skipped = checklists.skipped_scenes(cl.workflow, cl.route)
+        intl = checklists.is_international(cl.state)
+        skipped = checklists.skipped_scenes(cl.workflow, cl.route, intl)
         if scene in skipped:                # a run parked on a step its route skips
-            scene = cl.current_scene = checklists.step_from(cl.workflow, cl.route, scene)
+            scene = cl.current_scene = checklists.step_from(cl.workflow, cl.route, scene, international=intl)
             cl.save(update_fields=["current_scene", "updated_at"])
         ctx["skipped"] = sorted(skipped)
         ctx["first_scene"] = checklists.first_scene(cl.workflow, cl.route)
@@ -8718,6 +8721,19 @@ def explore_shipping_view(request, part_id):
             spec = None
         return checklists.poc_from(preship.state if preship else None, spec)
 
+    def _ship_type():
+        """(Domestic / International, whether anything records it): the
+        pre-shipping run's Step 4, else — one read — the box's spec."""
+        state = preship.state if preship else None
+        ship_type, known = checklists.service_type_of(state, None)
+        if not known:                       # a Dashboard-run pre-shipping: the box's spec says
+            try:
+                spec = _spec_data(api.get_component(part_id))
+            except requests.RequestException:
+                spec = None
+            ship_type, known = checklists.service_type_of(state, spec)
+        return ship_type, known
+
     if request.method == "POST":
         action = request.POST.get("action") or "advance"
         if action == "start":
@@ -8738,7 +8754,9 @@ def explore_shipping_view(request, part_id):
         if action == "back":
             # Back from the route's first step reaches "step 0" — the route
             # re-pick (#76); steps the route skips are passed over.
-            cl.current_scene = checklists.step_from(cl.workflow, cl.route, cl.current_scene, back=True)
+            cl.current_scene = checklists.step_from(
+                cl.workflow, cl.route, cl.current_scene, back=True,
+                international=_ship_type()[0] == "International")
             cl.save(update_fields=["current_scene", "updated_at"])
             return redirect(page_url)
         if action == "set_route":
@@ -8781,14 +8799,14 @@ def explore_shipping_view(request, part_id):
                 # one, and step 6 has nothing left to ask
                 cl.state.pop("ShippingBoL", None)
 
-        try:
-            spec = _spec_data(api.get_component(part_id))
-        except requests.RequestException:
-            spec = None
-        ship_type, _known = checklists.service_type_of(preship.state if preship else None, spec)
+        ship_type, _known = _ship_type()
+        intl = ship_type == "International"
+        # The run corresponds with FD Logistics: the SURF route, and an
+        # International shipment on the others (Hajime 2026-12-01).
+        logistics = cl.is_surf or intl
         cl.state[key] = merged
         cleaned, err = checklists.clean_shipping_scene(
-            scene, cl.is_surf, ship_type, request.POST,
+            scene, logistics, ship_type, request.POST,
             # step 6 is content with the Bill of Lading step 2 already took
             {**merged, "earlier_bol": (cl.state.get("Shipping2") or {}).get("bol_info")} if scene == 6 else merged)
         merged.update(cleaned)
@@ -8797,15 +8815,15 @@ def explore_shipping_view(request, part_id):
             messages.error(request, err)
             return redirect(page_url)
 
-        # The Shipping Checklist patch: with the final approval on the SURF
-        # route, at the ship step on the others, which skip steps 3-4
-        # (Hajime 2026-11-06 — before, those routes wrote none); and again
-        # with step 6's Bill of Lading, for its image id (#239) — its own,
-        # posted with this submit or one the step turned back.
-        if scene == (4 if cl.is_surf else 5) or (scene == 6 and merged.get("bol_info")):
+        # The Shipping Checklist patch: with the final approval of a run
+        # that corresponds with FD Logistics, at the ship step of one that
+        # skips steps 3-4 (Hajime 2026-11-06 — before, those wrote none);
+        # and again with step 6's Bill of Lading, for its image id (#239) —
+        # its own, posted with this submit or one the step turned back.
+        if scene == (4 if logistics else 5) or (scene == 6 and merged.get("bol_info")):
             poc_name, poc_email = _poc()
             try:
-                perr = checklists.patch_shipping(api, cl, _info(), poc_name, poc_email)
+                perr = checklists.patch_shipping(api, cl, _info(), poc_name, poc_email, logistics)
             except requests.RequestException as e:
                 perr = _hwdb_error_detail(e)
             if perr:
@@ -8840,7 +8858,7 @@ def explore_shipping_view(request, part_id):
                          part_id=part_id, part_type_id=ptid,
                          actor=activity.actor_of(request))
         else:
-            cl.current_scene = checklists.step_from(cl.workflow, cl.route, scene)
+            cl.current_scene = checklists.step_from(cl.workflow, cl.route, scene, international=intl)
             cl.save(update_fields=["current_scene", "updated_at"])
         return redirect(page_url)
 
@@ -8868,7 +8886,8 @@ def explore_shipping_view(request, part_id):
     if cl and request.GET.get("csv"):
         poc_name, poc_email = _poc()
         filename, text = checklists.build_shipping_csv(
-            cl, _info(), poc_name, poc_email, request.user.get_username())
+            cl, _info(), poc_name, poc_email, request.user.get_username(),
+            logistics=cl.is_surf or _ship_type()[0] == "International")
         resp = HttpResponse(text, content_type="text/csv")
         resp["Content-Disposition"] = f'attachment; filename="{filename}"'
         return resp
@@ -8887,15 +8906,9 @@ def explore_shipping_view(request, part_id):
         # Done card (Chao 2026-11-30): the pre-shipping run's, once its
         # packing-list step is behind it, and — International, past the step
         # that offers it — the invoice template.
-        state = preship.state if preship else None
-        ship_type, known = checklists.service_type_of(state, None)
-        if not known:                       # a Dashboard-run pre-shipping: the box's spec says
-            try:
-                spec = _spec_data(api.get_component(part_id))
-            except requests.RequestException:
-                spec = None
-            ship_type, known = checklists.service_type_of(state, spec)
+        ship_type, known = _ship_type()
         ctx["ship_type"], ctx["ship_type_known"] = ship_type, known
+        ctx["logistics"] = cl.is_surf or ship_type == "International"
         docs = []
         if preship and (preship.completed_at or preship.current_scene > checklists.PACKING_SCENE):
             base = _rev(request, "explore:preship", args=[part_id])
@@ -8909,9 +8922,10 @@ def explore_shipping_view(request, part_id):
         if scene == 0:                      # the route re-pick screen (#76)
             ctx["scene"] = 0
             return render(request, "explore/shipping.html", ctx)
-        skipped = checklists.skipped_scenes(cl.workflow, cl.route)
+        intl = ctx["ship_type"] == "International"
+        skipped = checklists.skipped_scenes(cl.workflow, cl.route, intl)
         if scene in skipped:                # a run parked on a step its route skips
-            scene = cl.current_scene = checklists.step_from(cl.workflow, cl.route, scene)
+            scene = cl.current_scene = checklists.step_from(cl.workflow, cl.route, scene, international=intl)
             cl.save(update_fields=["current_scene", "updated_at"])
         ctx["skipped"] = sorted(skipped)
         ctx["first_scene"] = checklists.first_scene(cl.workflow, cl.route)
