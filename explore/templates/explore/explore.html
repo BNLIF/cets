@@ -222,6 +222,9 @@
         {% if not is_consortium %}
         <dt>{% if is_shipping %}Boxes in HWDB{% else %}Items in HWDB{% endif %}</dt><dd>{% if type_items_url %}<a href="{{ type_items_url }}" title="The items — each one’s checklists, executive summary and linked parts">{{ leaf.n_components }}</a>{% else %}{{ leaf.n_components }}{% endif %}</dd>
         {% endif %}
+        {# Anselmo 2026-12-01: what the type is made of, its subcomponents to the bottom — read from HWDB on its own page, so the mirror-only render shows a link and no count #}
+        {# the editor's link sits here too (Chao 2026-12-01), for those who may use it; a cable type has no tree — its connectors are drawn below — so its line is the editor's alone #}
+        {% if not is_consortium %}{% if leaf.category != "cable" or can_edit_positions %}<dt>Subcomponents</dt><dd class="span">{% if leaf.category != "cable" %}<a href="{% url 'explore:type_tree' part_type_id=leaf.part_type_id %}" title="What an item of this type is made of — its subcomponents, and theirs">View tree</a>{% endif %}{% if can_edit_positions %}{% if leaf.category != "cable" %}<span class="sep">·</span>{% endif %}<a href="{% url 'explore:box_type' part_type_id=leaf.part_type_id %}" target="_blank" rel="noopener" title="Type-level change: add, edit or delete the type’s subcomponents (HWDB administrator flag), or clone it into a new type (architect flag)">&#9888; Edit <span aria-hidden="true">&#x2197;</span></a>{% endif %}</dd>{% endif %}{% endif %}
         {# #110: fill-out links for the type's consortium checklists — each opens the PID chooser (scan / items table / new item). Filled lazily so the mirror-only render never waits on HWDB; no checklists = no row. #}
         <dt id="cl-names-dt" hidden>Checklists</dt><dd id="cl-names-dd" class="span" hidden
             data-names-url="{% url 'explore:checklist_names' part_type_id=leaf.part_type_id %}"
@@ -237,9 +240,6 @@
           <span class="sep">·</span><a href="{% url 'explore:item_create' part_type_id=leaf.part_type_id %}" target="_blank" rel="noopener" title="Mint a new item of this type in HWDB (institution + optional serial), then fill its checklist">New item <span aria-hidden="true">&#x2197;</span></a>
           <span class="sep">·</span><a href="{% url 'explore:items_edit' part_type_id=leaf.part_type_id %}" target="_blank" rel="noopener" title="Set status, QA/QC flags, manufacturer or comments on many items at once — a pasted list of PIDs or serials, or a PID range">Edit items <span aria-hidden="true">&#x2197;</span></a>
           <span class="sep">·</span><a href="{% url 'explore:sheet_upload' part_type_id=leaf.part_type_id %}" target="_blank" rel="noopener" title="Create or update items from a CSV / Excel sheet — standard fields, S: spec keys, C: positions, as the HWDB Python upload tool">Upload sheet <span aria-hidden="true">&#x2197;</span></a>
-          {% if can_edit_positions %}
-          <span class="sep">·</span><a href="{% url 'explore:box_type' part_type_id=leaf.part_type_id %}" target="_blank" rel="noopener" title="Type-level change: add, edit or delete the type’s subcomponents (HWDB administrator flag), or clone it into a new type (architect flag)">&#9888; Subcomponents <span aria-hidden="true">&#x2197;</span></a>
-          {% endif %}
           {% endif %}
         </dd>
         {% endif %}

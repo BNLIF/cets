@@ -455,7 +455,7 @@ class LeafLinkTest(TestCase):
         with m1, m2:
             html = self.client.get(navigation.leaf_path_for("dev", PTID)).content.decode()
         self.assertIn(f'/hw/dev/box-type/{PTID}/" target="_blank" rel="noopener" title="Type-level change:', html)
-        self.assertIn("&#9888; Subcomponents", html)
+        self.assertIn("&#9888; Edit <span", html)
 
     def test_non_architect_does_not_see_the_link(self):
         api = _api()
@@ -464,3 +464,4 @@ class LeafLinkTest(TestCase):
         with m1, m2:
             html = self.client.get(navigation.leaf_path_for("dev", PTID)).content.decode()
         self.assertNotIn(f"/hw/dev/box-type/{PTID}/", html)
+        self.assertIn(f'/hw/dev/type/{PTID}/subcomponents/', html)   # the read-only tree is everyone's

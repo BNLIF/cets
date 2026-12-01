@@ -480,6 +480,24 @@ def child_types(connectors: dict | None) -> set[str]:
     return {t for v in (connectors or {}).values() for t in accepted_types(v)}
 
 
+def _natural(text: str) -> list:
+    """Sort key reading runs of digits as numbers: FEMB2 before FEMB10."""
+    return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", text)]
+
+
+def subcomponent_groups(connectors: dict | None) -> list[dict]:
+    """A type's subcomponents grouped by what they accept — ``[{"types":
+    [type ids], "names": [subcomponent names]}, …]``: twelve subcomponents
+    taking the same type are one group of twelve names, which is what keeps a
+    tree of types readable. Names in natural order, the groups in the order
+    of their first name; an untyped subcomponent groups under no type."""
+    groups: dict[tuple, list[str]] = {}
+    for name, value in (connectors or {}).items():
+        groups.setdefault(tuple(accepted_types(value)), []).append(str(name))
+    out = [{"types": list(types), "names": sorted(names, key=_natural)} for types, names in groups.items()]
+    return sorted(out, key=lambda g: _natural(g["names"][0]))
+
+
 def current_container(rows) -> dict | None:
     """The item's current parent from its ``/container`` rows (the reverse of
     the manifest, same mount/unmount row shape): the newest entry that isn't

@@ -1713,6 +1713,103 @@ def explore_part_tree_view(request, part_id):
     })
 
 
+_TYPE_TREE_TYPES, _TYPE_TREE_DEPTH = 200, 12
+
+
+def _type_tree_rows(request, api, inst, root: str) -> list[dict] | None:
+    """The rows of a type's subcomponent tree: the type, then under it one
+    row per group of subcomponents taking the same type (``n`` of them, their
+    names listed), each followed by that type's own groups, to the bottom.
+    ``total`` is how many of a row's type one item of the root type holds —
+    the counts multiplied down the branch. A subcomponent taking several
+    types (#210) is a row per type, those after the first ``alt``. One type
+    record read per distinct type, a level at a time; a cable type is a leaf
+    (its connectors name what it plugs into, not what it is made of), and so
+    is a type already on its own branch. None when the root cannot be read."""
+    records: dict = {}
+    frontier = [root]
+    for _ in range(_TYPE_TREE_DEPTH + 1):
+        frontier = [t for t in dict.fromkeys(frontier) if t not in records][:_TYPE_TREE_TYPES - len(records)]
+        if not frontier:
+            break
+        records.update(parts.fetch_map(api, lambda c, t: c.get_component_type(t).get("data") or {}, frontier))
+        frontier = [t for f in frontier if (rec := records.get(f)) and rec.get("category") != "cable"
+                    for t in sorted(parts.child_types(rec.get("connectors")))]
+    if not records.get(root):
+        return None
+    names = dict(HierarchyNode.for_instance(inst)
+                 .filter(level=HierarchyNode.LEVEL_TYPE, part_type_id__in=list(records))
+                 .values_list("part_type_id", "name"))
+    home = _rev(request, "explore:home")
+
+    def name_of(tid):   # full_name is project.system.subsystem.name; the name may hold periods
+        return names.get(tid) or ((records.get(tid) or {}).get("full_name") or "").split(".", 3)[-1] or tid
+
+    def holds(tid):
+        rec = records.get(tid) or {}
+        return rec.get("category") != "cable" and bool(rec.get("connectors"))
+
+    rows = [{"level": 0, "key": root, "tid": root, "name": name_of(root), "url": f"{home}?node={root}",
+             "has_children": holds(root),
+             "note": "a cable type — its connectors are on its own page" if records[root].get("category") == "cable" else ""}]
+
+    def walk(tid, level, total, path, key):
+        for g in parts.subcomponent_groups(records[tid].get("connectors")):
+            n = len(g["names"])
+            for i, t in enumerate(g["types"] or [""]):
+                rec = records.get(t)
+                note = ("no type set" if not t else
+                        "this type again" if t in path else
+                        "cable" if rec and rec.get("category") == "cable" else
+                        "could not be read" if t in records and not rec else
+                        "not followed" if t not in records or (holds(t) and level >= _TYPE_TREE_DEPTH) else "")
+                deeper = not note and holds(t)
+                rows.append({"level": level, "key": f"{key}/{t}/{g['names'][0]}", "tid": t,
+                             "name": name_of(t) if t else "—", "url": f"{home}?node={t}" if t else "",
+                             "n": n, "total": total * n, "names": g["names"], "alt": i > 0,
+                             "has_children": deeper, "note": note})
+                if deeper:
+                    walk(t, level + 1, total * n, path | {t}, rows[-1]["key"])
+
+    if holds(root):
+        walk(root, 1, 1, {root}, root)
+    return rows
+
+
+@login_not_required
+@fnal_login_required
+def explore_type_tree_view(request, part_type_id):
+    """Anselmo 2026-12-01: what a component type is made of, to the bottom —
+    its subcomponents, theirs, and so on — for any type and for everyone
+    (the Subcomponents page lists one level and is the administrators'
+    editor; Linked parts is one item's). The types' definitions only, no
+    items read: see ``_type_tree_rows``."""
+    inst = instance_of(request)
+    try:
+        bearer = mint_for(request)
+    except FnalLinkRequired:
+        link = reverse("hwdb:link")
+        page_url = _rev(request, "explore:type_tree", args=[part_type_id])
+        return redirect(f"{link}?{urlencode({'next': page_url, 'reason': 'expired'})}")
+    except FnalUnavailable:
+        messages.error(request, FNAL_UNAVAILABLE)
+        return redirect(_rev(request, "explore:home"))
+    api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    rows = _type_tree_rows(request, api, inst, part_type_id)
+    if rows is None:
+        messages.error(request, f"Couldn’t read {part_type_id} from HWDB.")
+        return redirect(_rev(request, "explore:home"))
+    return render(request, "explore/type_tree.html", {
+        "active_nav": "shipments" if curation.is_shipping_type(inst, part_type_id) else "hardware",
+        "sidebar": navigation.sidebar_tree(inst, {}),
+        "part_type_id": part_type_id,
+        "type_name": rows[0]["name"],
+        "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
+        "rows": rows,
+        "n_types": len({r["tid"] for r in rows[1:] if r["tid"]}),
+    })
+
+
 def _cable_fit_error(api, inst, connectors, pos, pid) -> str | None:
     """Why the item ``pid`` cannot go at ``pos`` by its type, naming the
     type(s) the position expects — said before any write (#227). The names
