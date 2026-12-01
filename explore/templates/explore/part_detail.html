@@ -54,9 +54,11 @@
     padding: 1px 8px; border-radius: 999px; font-size: 11.5px; }
 
   .sd-kv { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .sd-kv td { padding: 5px 8px; border-top: 1px solid var(--rule); vertical-align: top; }
+  .sd-kv td { padding: 5px 8px; border-top: 1px solid var(--rule); vertical-align: top;
+    overflow-wrap: anywhere; }   /* an unbroken key, path or hash wraps in its card and no longer pushes the table out of it */
   .sd-kv tr:first-child td { border-top: none; }
   .sd-kv .k { color: var(--faint); width: 46%; }
+  .sd-kv.sd-item .k { width: 9.5em; }   /* the Item card's labels are short: the room goes to the values — the Inside row's lines most of all */
   /* #102: per-row spec delete (architects) */
   .sd-kv .sd-delc { width: 28px; padding: 3px 4px; text-align: right; }
   .sd-kv .sd-delc form { margin: 0; }
@@ -103,10 +105,13 @@
     border-radius: var(--r-sm); transition: transform .12s, color .12s; display: inline-block; }
   .asm-caret:hover { color: var(--accent-ink); background: var(--surface); }
   .asm-caret.is-open { transform: rotate(90deg); }
-  .asm-caret.is-leaf { color: var(--rule-hard); cursor: default; }
-  .asm-caret.is-leaf:hover { background: none; color: var(--rule-hard); }
+  .asm-caret.is-leaf { color: var(--faint); cursor: default; font-size: 15px; }
+  .asm-caret.is-leaf:hover { background: none; color: var(--faint); }
   .asm-caret.is-busy { opacity: .5; }
   .asm-caret-spacer { display: inline-block; width: 18px; }
+  .pd-in a { color: var(--accent-ink); text-decoration: none; }
+  .pd-in-pos { color: var(--faint); font-size: 11px; }
+  .pd-in-up { display: inline-block; width: 15px; color: var(--dim); }
   .asm-conn { color: var(--faint); font-size: 11px; }
   .asm-row.is-child td { background: color-mix(in oklch, var(--surface) 55%, var(--page)); }
   .sd-banner { border: 1px solid color-mix(in oklch, var(--warn, #b8860b) 40%, var(--rule));
@@ -250,14 +255,15 @@
             <span class="hint">Only changed fields are written. Location is updated in the Location card below.</span></div>
         </form>
         {% else %}
-        <table class="sd-kv">
+        <table class="sd-kv sd-item">
           {% for f in detail.facts %}<tr><td class="k">{{ f.label }}</td><td>{{ f.value }}</td></tr>{% endfor %}
           {% if detail.container %}<tr><td class="k">{% if cable_bundle %}Bundle / tray{% else %}Inside{% endif %}</td>
-            <td><a class="mono" style="color:var(--accent-ink);text-decoration:none;" href="{% url 'explore:part' part_id=detail.container.part_id %}">{{ detail.container.part_id }}</a>
-            {% if detail.container.type_name %} — {{ detail.container.type_name }}{% endif %}{% if detail.container.functional_position %} <span style="color:var(--faint);font-size:11px;">· position “{{ detail.container.functional_position }}”</span>{% endif %}</td></tr>
+            {# Anselmo 2026-12-01: every container above the item, the outermost on top and the parent at the bottom — the parent is the page's own read, those above it are fetched after the render (one read per level) and put in over it #}
+            <td id="pd-inside" data-up="{% url 'explore:ancestors' part_id=detail.container.part_id %}"><div class="pd-in"><a class="mono" href="{% url 'explore:part' part_id=detail.container.part_id %}">{{ detail.container.part_id }}</a>
+            {% if detail.container.type_name %} — {{ detail.container.type_name }}{% endif %}{% if detail.container.functional_position %} <span class="pd-in-pos">· position “{{ detail.container.functional_position }}”</span>{% endif %}</div></td></tr>
           {% elif mirror_parent %}<tr><td class="k">Inside</td>
-            <td><a class="mono" style="color:var(--accent-ink);text-decoration:none;" href="{% url 'explore:part' part_id=mirror_parent %}">{{ mirror_parent }}</a>
-            <span style="color:var(--faint);font-size:11px;">(from the mirror)</span></td></tr>{% endif %}
+            <td id="pd-inside" data-up="{% url 'explore:ancestors' part_id=mirror_parent %}"><div class="pd-in"><a class="mono" href="{% url 'explore:part' part_id=mirror_parent %}">{{ mirror_parent }}</a>
+            <span class="pd-in-pos">(from the mirror)</span></div></td></tr>{% endif %}
         </table>
         {% endif %}
       </div>
@@ -577,7 +583,7 @@
             back-reference would loop the tree (cable → flange → cable …), and
             a forward cable end would fan out into the cable's whole
             neighborhood. Follow the link for the cable's own page.{% endcomment %}
-            {% if m.part_id %}{% if m.connection %}<button type="button" class="asm-caret is-leaf" title="{% if m.peer %}Connection — follow the link for its contents{% else %}Cable end — open the cable for its connections{% endif %}">·</button>{% else %}<button type="button" class="asm-caret" aria-label="Expand subcomponents">▸</button>{% endif %}<a href="{% url 'explore:part' part_id=m.part_id %}">{{ m.part_id }}</a>{% if m.connection and not m.peer %}<span class="asm-conn" title="Cable end · END name : connector #">.{{ m.connection }}</span>{% endif %}{% else %}<span class="asm-caret-spacer"></span>—{% endif %}
+            {% if m.part_id %}{% if m.connection %}<button type="button" class="asm-caret is-leaf" title="{% if m.peer %}Connection — follow the link for its contents{% else %}Cable end — open the cable for its connections{% endif %}">·</button>{% elif m.leaf %}<button type="button" class="asm-caret is-leaf" title="Its type has no subcomponents">·</button>{% else %}<button type="button" class="asm-caret" aria-label="Expand subcomponents">▸</button>{% endif %}<a href="{% url 'explore:part' part_id=m.part_id %}">{{ m.part_id }}</a>{% if m.connection and not m.peer %}<span class="asm-conn" title="Cable end · END name : connector #">.{{ m.connection }}</span>{% endif %}{% else %}<span class="asm-caret-spacer"></span>—{% endif %}
           </td>
           <td>{{ m.type_name|default:"—" }}</td>
           <td>{{ m.functional_position|default:"—" }}</td>
@@ -640,6 +646,34 @@ document.addEventListener("click", function (e) {
 
 <script src="{% static 'explore/cable-diagram.js' %}" defer></script>
 <script>
+// The Inside row (Anselmo 2026-12-01): the containers above the item's parent, asked for once the page is up — a line
+// each, the outermost on top and the parent at the bottom, not indented; every line but the top one is led by an up arrow:
+// it sits in the item on the line above (Chao). The PIDs line up. Nothing above the parent leaves the row as it is.
+(function () {
+  var td = document.getElementById("pd-inside");
+  if (!td) return;
+  function esc(s) { var d = document.createElement("div"); d.textContent = (s == null ? "" : s); return d.innerHTML; }
+  fetch(td.dataset.up, { headers: { "X-Requested-With": "fetch" } })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      var up = (d && d.ancestors) || [];
+      if (!up.length) return;
+      up.forEach(function (a) {      // nearest first: each goes in over the last
+        var div = document.createElement("div");
+        div.className = "pd-in";
+        div.innerHTML = "<a class='mono' href='" + esc(a.url) + "'>" + esc(a.part_id) + "</a>" +
+          (a.type_name ? " — " + esc(a.type_name) : "") +
+          (a.functional_position ? " <span class='pd-in-pos'>· position “" + esc(a.functional_position) + "”</span>" : "");
+        td.insertBefore(div, td.firstChild);
+      });
+      Array.prototype.forEach.call(td.querySelectorAll(".pd-in"), function (el, i) {
+        el.insertAdjacentHTML("afterbegin", "<span class='pd-in-up'" + (i ? " title='Inside the item on the line above'>↑" : ">") + "</span>");
+      });
+    })
+    .catch(function () {});
+})();
+</script>
+<script>
 (function () {
   var table = document.querySelector(".asm-table");
   if (!table) return;
@@ -657,6 +691,7 @@ document.addEventListener("click", function (e) {
       ? "<button type='button' class='asm-caret is-leaf' title='" +
         (c.peer ? "Connection — follow the link for its contents"
                 : "Cable end — open the cable for its connections") + "'>·</button>"
+      : c.leaf ? "<button type='button' class='asm-caret is-leaf' title='Its type has no subcomponents'>·</button>"
       : "<button type='button' class='asm-caret' aria-label='Expand subcomponents'>▸</button>";
     var lead = c.part_id
       ? caret +

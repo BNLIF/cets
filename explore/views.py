@@ -54,7 +54,7 @@ from .queries import (
     component_breakdowns, component_qc_flags, component_type_progress,
     component_update_filters, component_update_progress,
 )
-from .parts import assembly_children, current_container, part_detail, subtree_rows, test_summary
+from .parts import ancestors, assembly_children, current_container, part_detail, subtree_rows, test_summary
 from .shipments import (_mirror_box_parent, _spec_data, current_manifest, position_ref, refresh_box,
                         shipped_received, sync_shipments, split_subcomp_ref)
 
@@ -9304,6 +9304,35 @@ def explore_assembly_view(request, part_id):
         c["url"] = (_rev(request, "explore:part", args=[c["part_id"]])
                     if c.get("part_id") else None)
     return JsonResponse({"children": children})
+
+
+@login_not_required
+@fnal_login_required
+def explore_ancestors_view(request, part_id):
+    """The containers above ``part_id`` as JSON, nearest first (Anselmo
+    2026-12-01) — the part page asks for those above its item's parent after
+    it has rendered, so the chain costs the page no time: one ``/container``
+    read per level (``parts.ancestors``). A cable type, by the mirror's word,
+    ends the chain. FNAL-gated."""
+    try:
+        bearer = mint_for(request)
+    except FnalLinkRequired:
+        return JsonResponse({"error": "fnal_link", "link": reverse("hwdb:link")}, status=409)
+    except FnalUnavailable:
+        return JsonResponse({"error": "unavailable"}, status=502)
+    inst = instance_of(request)
+    api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    cables = set(HierarchyNode.for_instance(inst)
+                 .filter(level=HierarchyNode.LEVEL_TYPE, category="cable")
+                 .values_list("part_type_id", flat=True))
+    try:
+        chain = ancestors(api, part_id, stop=lambda pid: pid.rsplit("-", 1)[0] in cables)
+    except Exception:
+        logger.exception("explore_ancestors_view(%s) crashed", part_id)
+        return JsonResponse({"error": "fetch_failed"}, status=502)
+    for c in chain:
+        c["url"] = _rev(request, "explore:part", args=[c["part_id"]])
+    return JsonResponse({"ancestors": chain})
 
 
 @login_not_required

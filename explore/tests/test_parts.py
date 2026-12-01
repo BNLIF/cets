@@ -595,6 +595,112 @@ class AssemblyTreeTest(TestCase):
         self.assertIsNone(kids[-1]["status"])  # beyond the cap → listed, no status
 
 
+class AssemblyLeafTest(TestCase):
+    """Anselmo 2026-12-01: a child whose type defines no subcomponents is a
+    leaf from the start — one type read per distinct child type."""
+
+    def _api(self, types):
+        api = mock.MagicMock()
+        api.get_subcomponents.return_value = {"data": [
+            {"part_id": "D00100100001-00001", "operation": "mount"},
+            {"part_id": "D00100100001-00002", "operation": "mount"},
+            {"part_id": "D00100100002-00001", "operation": "mount"},
+            {"part_id": "D00100100003-00001", "operation": "mount"},
+            {"part_id": "Z00100300080-00001.Flange:1", "operation": "mount"}]}   # a cable end: no type read
+        api.get_component.return_value = {"data": {"status": "Passed"}}
+
+        def get_type(tid):
+            if tid not in types:
+                raise RuntimeError("502")
+            return {"data": types[tid]}
+        api.get_component_type.side_effect = get_type
+        return api
+
+    def test_leaf_by_the_type_definition(self):
+        api = self._api({"D00100100001": {"part_type_id": "D00100100001", "connectors": {}},
+                         "D00100100002": {"part_type_id": "D00100100002", "connectors": {"Slot 1": "D00100100001"}}})
+        kids = parts.assembly_children(api, "B1")
+        self.assertEqual([k["leaf"] for k in kids],
+                         [True, True,     # its type has no subcomponents
+                          False,          # its type has some: only a read of the item would tell
+                          False,          # its type could not be read: unknown
+                          False])         # a cable end is the template's own dot
+        self.assertEqual(sorted(c.args[0] for c in api.get_component_type.call_args_list),
+                         ["D00100100001", "D00100100002", "D00100100003"])   # one read per type, not per item
+
+    def test_part_page_draws_the_dot(self):
+        from explore.models import HierarchyNode
+        self.client.force_login(get_user_model().objects.create_user("a", "a@a.io", "pw"))
+        api = self._api({"D00100100001": {"connectors": {}}, "D00100100002": {"connectors": {"Slot 1": "D00100100001"}}})
+        api.get_component.return_value = {"data": {"status": "Passed", "component_type": {"name": "Module"}}}
+        api.get_container.return_value = {"data": [{"operation": "mount", "created": "2026-07-01", "functional_position": "SC 3",
+                                                     "container": {"part_id": "D00100100009-00001", "component_type": {"name": "Supercell"}}}]}
+        for name in ("get_locations", "get_images", "get_test_types", "get_tests"):
+            getattr(api, name).return_value = {"data": []}
+        with mock.patch("explore.views.mint_for", return_value="bearer"), \
+             mock.patch("explore.views.FnalDbApiClient", return_value=api):
+            html = self.client.get("/hw/part/D00100100008-00001/").content.decode()
+        self.assertEqual(html.count('title="Its type has no subcomponents"'), 2)
+        self.assertEqual(html.count('aria-label="Expand subcomponents"'), 2)
+        # the Inside row asks for what is above the parent
+        self.assertIn('id="pd-inside" data-up="/hw/ancestors/D00100100009-00001/"', html)
+
+
+class AncestorsTest(TestCase):
+    """Anselmo 2026-12-01: every container above an item — parts.ancestors and
+    the endpoint the part page's Inside row asks."""
+
+    UP = {"A": ("B", "pos in B"), "B": ("C", "pos in C"), "C": ("D", ""), "D": None}
+
+    def _api(self, up=None):
+        up = self.UP if up is None else up
+        api = mock.MagicMock()
+        api.get_container.side_effect = lambda pid: {"data": [] if not up.get(pid) else [
+            {"operation": "mount", "created": "2026-07-01", "functional_position": up[pid][1],
+             "container": {"part_id": up[pid][0], "component_type": {"name": f"Type of {up[pid][0]}"}}}]}
+        return api
+
+    def test_chain_nearest_first_one_read_per_level(self):
+        api = self._api()
+        chain = parts.ancestors(api, "A")
+        self.assertEqual([(c["part_id"], c["functional_position"]) for c in chain],
+                         [("B", "pos in B"), ("C", "pos in C"), ("D", "")])
+        self.assertEqual(chain[0]["type_name"], "Type of B")
+        self.assertEqual([c.args[0] for c in api.get_container.call_args_list], ["A", "B", "C", "D"])
+
+    def test_ends_on_a_repeat_a_stop_and_the_cap(self):
+        loop = {"A": ("B", ""), "B": ("A", "")}
+        self.assertEqual([c["part_id"] for c in parts.ancestors(self._api(loop), "A")], ["B"])
+        # a cable's /container rows are its connections: the chain keeps the cable and goes no further
+        api = self._api()
+        self.assertEqual([c["part_id"] for c in parts.ancestors(api, "A", stop=lambda pid: pid == "C")], ["B", "C"])
+        self.assertEqual([c.args[0] for c in api.get_container.call_args_list], ["A", "B"])
+        long = {str(n): (str(n + 1), "") for n in range(40)}
+        self.assertEqual(len(parts.ancestors(self._api(long), "0")), parts._ANCESTOR_CAP)
+
+    def test_failed_read_ends_the_chain(self):
+        api = self._api()
+        api.get_container.side_effect = RuntimeError("502")
+        self.assertEqual(parts.ancestors(api, "A"), [])
+
+    def test_endpoint(self):
+        from explore.models import HierarchyNode
+        self.client.force_login(get_user_model().objects.create_user("a", "a@a.io", "pw"))
+        HierarchyNode.objects.create(instance="prod", level=HierarchyNode.LEVEL_TYPE, system_id=1, subsystem_id=1,
+                                     part_type_id="Z00100300080", name="A cable", category="cable")
+        up = {"D00100100001-00001": ("D00100100002-00001", "SC 3"), "D00100100002-00001": ("Z00100300080-00001", "Tray"),
+              "Z00100300080-00001": ("D00100100005-00001", "peer")}
+        with mock.patch("explore.views.mint_for", return_value="bearer"), \
+             mock.patch("explore.views.FnalDbApiClient", return_value=self._api(up)):
+            resp = self.client.get("/hw/ancestors/D00100100001-00001/")
+        chain = json.loads(resp.content)["ancestors"]
+        self.assertEqual([(c["part_id"], c["functional_position"], c["url"]) for c in chain],
+                         [("D00100100002-00001", "SC 3", "/hw/part/D00100100002-00001/"),
+                          ("Z00100300080-00001", "Tray", "/hw/part/Z00100300080-00001/")])   # nothing above the cable
+        with mock.patch("explore.views.mint_for", side_effect=FnalLinkRequired()):
+            self.assertEqual(self.client.get("/hw/ancestors/B1/").status_code, 409)
+
+
 class AssemblyViewTest(TestCase):
     """The lazy-expand endpoint /hw/assembly/<pid>/."""
 

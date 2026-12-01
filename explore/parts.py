@@ -223,7 +223,14 @@ def assembly_children(api, parent_pid: str) -> list[dict]:
     The manifest (``/subcomponents``) gives id / type / position; the per-child
     component record adds ``status``. The fetch is best-effort and capped
     (``_STATUS_FETCH_CAP``) — a child whose record fails or is skipped just
-    renders with no status (``None``)."""
+    renders with no status (``None``).
+
+    ``leaf`` (Anselmo 2026-12-01: a dot, not a triangle, on an item with no
+    subcomponents): a child whose TYPE defines none can never hold any, so
+    its row is known to be a leaf before anyone expands it — one type record
+    read per distinct child type, none per item. A child whose type does
+    define some may still hold none; that is only known by reading it, so
+    its row stays expandable. A type that cannot be read counts as unknown."""
     kids = current_manifest(_safe_data("subcomponents", lambda: api.get_subcomponents(parent_pid)))
     for i, k in enumerate(kids):
         status = None
@@ -234,6 +241,11 @@ def assembly_children(api, parent_pid: str) -> list[dict]:
             except Exception as e:
                 logger.warning("assembly: status for %s failed: %s", k["part_id"], e)
         k["status"] = status
+    types = fetch_map(api, lambda c, t: c.get_component_type(t).get("data"),
+                      [k["part_id"].rsplit("-", 1)[0] for k in kids if k.get("part_id") and not k.get("connection")])
+    for k in kids:
+        record = types.get((k.get("part_id") or "").rsplit("-", 1)[0])
+        k["leaf"] = isinstance(record, dict) and bool(record) and not record.get("connectors")
     return kids
 
 
@@ -515,6 +527,28 @@ def current_container(rows) -> dict | None:
     return {"part_id": c.get("part_id"),
             "type_name": _named(c.get("component_type")),
             "functional_position": top.get("functional_position")}
+
+
+_ANCESTOR_CAP = 10
+
+
+def ancestors(api, part_id: str, stop=lambda pid: False) -> list[dict]:
+    """The containers above ``part_id``, nearest first (Anselmo 2026-12-01:
+    all the ascendants, not the parent alone) — each the ``current_container``
+    of the one before, so the position it names is the one the item below
+    holds in it. Going up is one chain, not a fan-out: one ``/container``
+    read per level. It ends at an item with no container, at one already on
+    the chain, at one ``stop`` names — a cable, whose ``/container`` rows are
+    its connections and no parent (#72) — and after ``_ANCESTOR_CAP``."""
+    out, seen, pid = [], {part_id}, part_id
+    while len(out) < _ANCESTOR_CAP and not stop(pid):
+        up = current_container(_safe_data("container", lambda: api.get_container(pid)))
+        if not up or up["part_id"] in seen:
+            break
+        out.append(up)
+        seen.add(up["part_id"])
+        pid = up["part_id"]
+    return out
 
 
 def part_detail(api, part_id: str, is_shipping: bool) -> dict:

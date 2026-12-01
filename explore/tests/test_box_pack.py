@@ -100,7 +100,8 @@ class PackingCardRenderTest(TestCase):
         with m1, m2:
             html = self.client.get("/hw/part/D08120200001-00001/").content.decode()
         self.assertNotIn("Packing", html)
-        api.get_component_type.assert_not_called()
+        # no packing card, so the box's own type is not read; its contents' types are, for the Assembly pane's dots
+        self.assertNotIn(mock.call("D08120200001"), api.get_component_type.call_args_list)
 
     def test_item_page_shows_which_box_holds_it(self):
         HwdbComponentEvent.objects.filter(part_id=GOOD).update(parent_part_id=BOX)
