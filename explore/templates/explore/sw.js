@@ -64,8 +64,25 @@ self.addEventListener("fetch", function (e) {
   }
   var d = req.destination;
   if (d !== "script" && d !== "style" && d !== "font" && d !== "image") return;
-  // assets (own static, htmx, fonts): the cached copy at once, refreshed in
-  // the background
+  if (url.origin === self.location.origin && (d === "script" || d === "style")) {
+    // our own scripts and styles change with a deploy and must be the ones
+    // the page was written for: the network first, asked past the HTTP
+    // cache (a 304 when nothing changed), the kept copy only when the
+    // network is gone. Chao 2026-12-02: served cache-first, a changed
+    // script reached the page one reload late — or only on a hard reload,
+    // which goes round the worker
+    e.respondWith(caches.open(CACHE).then(function (c) {
+      return fetch(req, {cache: "no-cache"}).then(function (res) {
+        if (res.ok) c.put(req, res.clone());
+        return res;
+      }).catch(function (err) {
+        return c.match(req).then(function (hit) { if (hit) return hit; throw err; });
+      });
+    }));
+    return;
+  }
+  // the rest (fonts, images, libraries off a CDN at a versioned address):
+  // the cached copy at once, refreshed in the background
   e.respondWith(caches.open(CACHE).then(function (c) {
     return c.match(req).then(function (hit) {
       var net = fetch(req).then(function (res) {

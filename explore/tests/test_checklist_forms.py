@@ -4229,6 +4229,10 @@ class OfflineTest(TestCase):
         self.assertLess(img_at, nav_at)
         self.assertIn("return hit || fetch(req).then(function (res) {", js)
         self.assertIn("if (res.ok) c.put(url.href, res.clone());", js)
+        # our own scripts and styles: the network first and past the HTTP cache, before the cache-first rule for the rest
+        own_at, rest_at = js.index('url.origin === self.location.origin && (d === "script" || d === "style")'), js.index("if (hit) { net.catch(")
+        self.assertLess(own_at, rest_at)
+        self.assertIn('fetch(req, {cache: "no-cache"})', js)
 
     def test_fill_page_registers_it_and_carries_the_offline_banner(self):
         m1, m2 = _mocked(_api())
