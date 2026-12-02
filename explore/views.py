@@ -988,7 +988,8 @@ def _installation_resolve(api, inst, steps: list[dict], plan_type: str = "") -> 
     """#217: the plan's steps with each part resolved live — ``used`` (the
     checklist the part names, as the type spells it), ``test_type`` (that
     checklist's test type, "" when the type has no such checklist or it
-    sets none), ``own_plan`` (the part's type carries a plan of its own)
+    sets none), ``places`` (#248: that checklist has a detector position
+    field), ``own_plan`` (the part's type carries a plan of its own)
     and the type's ``procedures``. One image listing per distinct part
     type and one read per named checklist, in parallel. ``plan_type`` is
     the type the plan sits on: its own-type parts are the plan's own
@@ -1005,14 +1006,16 @@ def _installation_resolve(api, inst, steps: list[dict], plan_type: str = "") -> 
         out = {}
         for name in want[tid] - {""}:
             c = acts.get(name.lower())
-            tt = ""
+            tt, places = "", False
             if c:
                 try:
                     cfg = json.loads(cli.get_image_response(c["image_id"]).content)
-                    tt = checklistforms.normalize(cfg, c["name"])["test_type_name"] if isinstance(cfg, dict) else ""
+                    sch = checklistforms.normalize(cfg, c["name"]) if isinstance(cfg, dict) else None
+                    tt = sch["test_type_name"] if sch else ""
+                    places = bool(sch and checklistforms.position_field(sch))   # #248
                 except Exception:
                     pass
-            out[name] = {"test_type": tt, "used": c["name"] if c else name}
+            out[name] = {"test_type": tt, "used": c["name"] if c else name, "places": places}
         return {"by": out, "own_plan": tid != plan_type and bool(production.versions(listing, installation.plan_name(tid))),
                 "procedures": [c["name"] for c in avail if c["procedure"]]}
 
@@ -1028,13 +1031,32 @@ def _installation_resolve(api, inst, steps: list[dict], plan_type: str = "") -> 
 
 
 def _installation_rows(request, inst, steps: list[dict], plan_type: str = "") -> list[dict]:
-    """The steps table of a plan whose parts are resolved, off the mirror."""
+    """The steps table of a plan whose parts are resolved, off the mirror.
+    #248: on a type with a catalogue of Detector Positions a part whose
+    type a family takes carries ``positions`` — the family's places filled
+    and in all, off the who-is-where table, no HWDB call — and, when the
+    plan names no checklist for it, counts those as installed."""
     ids = [p["type"] for s in steps for p in s["parts"]]
-    rows = installation.table(steps, installation.installed(inst, steps), production.names(inst, ids))
+    cat = positions.cached(inst, plan_type) if plan_type and ids else None
+    held = set(positions.state(cat, inst, plan_type)["held"]) if cat else set()
+    pos_url = _rev(request, "explore:installation_positions", args=[plan_type]) if cat else ""
+    fams: dict[str, dict] = {}
+
+    def _family(key):
+        if key not in fams:
+            nm = positions.names(cat, key)
+            fams[key] = {"key": key, "name": cat["families"][key]["name"], "total": len(nm),
+                         "filled": len(held.intersection(nm)), "url": pos_url + f"?fam={key}"}
+        return fams[key]
+
+    of = {t: [_family(k) for k in positions.families_of(cat, t)] for t in set(ids)} if cat else {}
+    rows = installation.table(steps, installation.installed(inst, steps), production.names(inst, ids),
+                              {t: sum(f["filled"] for f in fs) for t, fs in of.items() if fs})
     for r in rows:
         if r["kind"] == "part":
+            r["positions"] = of.get(r["type"]) or []
             r["type_url"] = _rev(request, "explore:home") + f"?node={r['type']}"
-            r["items_url"] = _rev(request, "explore:type_items", args=[r["type"]])
+            r["items_url"] = r["positions"][0]["url"] if r["by_position"] else _rev(request, "explore:type_items", args=[r["type"]])
             r["plan_url"] = _rev(request, "explore:installation_plan", args=[r["type"]]) if r["own_plan"] else ""
             r["units_url"] = _rev(request, "explore:installation_units_of", args=[plan_type, r["key"]]) if plan_type else ""
             r["checklist_url"] = _rev(request, "explore:type_checklist", args=[r["type"], r["checklist"]]) if r["checklist"] and r["n"] is not None else ""
@@ -1064,7 +1086,7 @@ def explore_installation_overview_view(request):
         "side_hidden": True,   # the tree starts folded here — the table wants the width; ☰ shows it (Chao 2026-11-13)
         "plans": [{"part_type_id": p.part_type_id, "name": nm.get(p.part_type_id) or p.part_type_id,
                    "url": _rev(request, "explore:installation_plan", args=[p.part_type_id]),
-                   "read_at": p.read_at, **installation.summary(_installation_rows(request, inst, p.steps))}
+                   "read_at": p.read_at, **installation.summary(_installation_rows(request, inst, p.steps, p.part_type_id))}
                   for p in plans],
         "can_edit": inst in settings.HWDB_WRITE_INSTANCES,
     })
@@ -1118,7 +1140,7 @@ def explore_installation_plan_view(request, part_type_id):
     })
 
 
-def _installation_units(request, api, inst, part: dict, cols: list[dict], page: int) -> dict:
+def _installation_units(request, api, inst, part: dict, cols: list[dict], page: int, plan_type: str = "") -> dict:
     """#218: one page of a component's items for a units table — the
     type's live listing, ``installation.UNITS_PAGE`` items a call (status,
     location, specifications), and the mirror's records of the columns'
@@ -1134,7 +1156,15 @@ def _installation_units(request, api, inst, part: dict, cols: list[dict], page: 
         .filter(part_id__in=[r.get("part_id") for r in listing], test_type_name__in=tts)
         .order_by("created").values_list("part_id", "test_type_name", "created", "created_by"))} if tts else {}
     rows = installation.units(cols, listing, records)
+    # #248: a type a family of the plan's catalogue takes — the position leads to the positions page, an empty cell to its picker for the item
+    cat = positions.cached(inst, plan_type) if plan_type else None
+    pos_url = _rev(request, "explore:installation_positions", args=[plan_type]) if cat and positions.families_of(cat, part["type"]) else ""
     for r in rows:
+        if pos_url and r["position"]:
+            r["position_url"] = pos_url + "?" + urlencode({"pos": r["position"]})
+            r["placed"] = not part["checklist"]   # no checklist named: the position is what says installed
+        elif pos_url and inst in settings.HWDB_WRITE_INSTANCES:
+            r["set_url"] = pos_url + "?" + urlencode({"item": r["pid"]})
         r["url"] = _rev(request, "explore:part", args=[r["pid"]])
         r["status"] = parts.normalize_status(r["status"]) or ""
         r["location"] = _location_label(r["location"])
@@ -1197,7 +1227,7 @@ def explore_installation_units_view(request, part_type_id, group=""):
         except ValueError:
             page = 1
         try:
-            data = _installation_units(request, api, inst, part, cols, page)
+            data = _installation_units(request, api, inst, part, cols, page, part_type_id)
         except Exception:
             logger.exception("installation units: listing of %s failed", part["type"])
             data = {"failed": True, "rows": [], "page": 1, "pages": 1, "total": None}
@@ -1229,6 +1259,41 @@ def explore_installation_units_view(request, part_type_id, group=""):
 
 _POS_PID_RX = re.compile(r"^[A-Z]\d{11}-\d{5}$")
 _POS_ITEMS = 50   # items the Install dialog lists at a time
+
+
+def _positions_checklists(inst, part_type_id) -> dict[str, str]:
+    """#248: ``{component type: checklist}`` — for each type the
+    detector's installation plan lists, the checklist it names for it when
+    that checklist has a detector position field (the first such, in step
+    order). Off the plan as last read: no HWDB call, and a checklist that
+    gained the field since shows after the plan page is next opened."""
+    plan = InstallationPlan.for_instance(inst).filter(part_type_id=part_type_id).first()
+    out: dict[str, str] = {}
+    for s in (plan.steps if plan else None) or []:
+        for p in s.get("parts") or []:
+            if p.get("places") and p.get("type"):
+                out.setdefault(p["type"], p.get("used") or p.get("checklist") or "")
+    return out
+
+
+def _checklist_position(request, inst, part_id) -> dict | None:
+    """#248: what a checklist's detector position field needs for an item
+    — ``detector`` (the type whose catalogue takes the item's type),
+    ``cat``, the positions it may take (``free``: the families of its
+    type, less those another item holds), where it is now (``at``) and
+    the positions page's ``url``. None when no catalogue takes the type.
+    Off the local copy and the who-is-where table."""
+    ptid = part_id.rsplit("-", 1)[0]
+    detector = positions.detector_of(inst, ptid)
+    cat = positions.cached(inst, detector) if detector else None
+    if not cat:
+        return None
+    held = positions.state(cat, inst, detector)["held"]
+    return {"detector": detector, "cat": cat,
+            "free": [n for k in positions.families_of(cat, ptid) for n in positions.names(cat, k)
+                     if held.get(n, part_id) == part_id],
+            "at": next((n for n, pid in held.items() if pid == part_id), ""),
+            "url": _rev(request, "explore:installation_positions", args=[detector])}
 
 
 def _positions_seed(request, api, inst, part_type_id) -> None:
@@ -1457,6 +1522,9 @@ def explore_installation_positions_view(request, part_type_id):
             "page_url": page_url, "search": _rev(request, "explore:search_api"),
             "type_url": _rev(request, "explore:home") + "?node=",
             "part_url": _rev(request, "explore:part", args=["X00000000000-00000"]),
+            # #248: Install hands an item of these types to the checklist the plan names for it, the position filled in
+            "checklists": _positions_checklists(inst, part_type_id) if writable else {},
+            "checklist_url": _rev(request, "explore:checklist", args=["X00000000000-00000", "NAME"]),
         },
         "n_families": len(cat["families"]) if cat else 0,
         "n_positions": sum(len(positions.names(cat, k)) for k in cat["families"]) if cat else 0,
@@ -6074,6 +6142,25 @@ def _checklist_submit(request, api, part_id, name, schema, prev_td,
     unpicked = checklistforms.exclusive_hidden(schema, request.POST)
     for title in unpicked:
         data.pop(title, None)
+    # #248: a detector position is checked before anything is written — a
+    # name of the catalogue, of a family taking this item's type, that no
+    # other item holds; a blank one leaves the item where it is
+    spot = None
+    pf = checklistforms.position_field(schema)
+    name_at = (data.get(pf[0]) or {}).get(pf[1]["label"]) if pf else None
+    if name_at:
+        lab = f"“{pf[1]['label']}”"
+        spot = _checklist_position(request, inst, part_id)
+        if not spot:
+            return f"{lab}: no detector position takes this item’s type"
+        fam, at, perr = positions.parse(spot["cat"], str(name_at))   # as tolerant as the positions page: spaces, a missing underscore
+        if perr or not fam:
+            return f"{lab}: {perr or 'not a detector position'}"
+        name_at = positions.name_of(spot["cat"], fam, at)
+        if name_at not in spot["free"]:
+            who = positions.state(spot["cat"], inst, spot["detector"])["held"].get(name_at)
+            return f"{lab}: {name_at} " + (f"is held by {who}" if who else "is not a position of this item’s type")
+        data[pf[0]][pf[1]["label"]] = name_at
     # #103: the Item card — one PATCH for the changed standard fields, a
     # location post only when the institution changed (iPad order: item,
     # then location, then the test)
@@ -6155,6 +6242,13 @@ def _checklist_submit(request, api, part_id, name, schema, prev_td,
                 or _patch_spec_data(api, part_id, sv, owned))
         if serr:
             return _mark(f"item specifications not updated — {serr}", serr)
+    if spot:   # #248: the key went into the Specs just above with the other → Specs values — the who-is-where table follows it, whatever the record's post does next
+        was = spot["at"]
+        positions.place(inst, spot["detector"], part_id, name_at, activity.actor_of(request))
+        if was != name_at:
+            activity.log(inst, ActivityEvent.KIND_SPEC,
+                         f"{part_id} moved from {was} to {name_at}" if was else f"{part_id} installed at {name_at}",
+                         part_id=part_id, part_type_id=part_id.rsplit("-", 1)[0], actor=activity.actor_of(request))
     err = _ensure_test_type(
         api, part_id.rsplit("-", 1)[0], schema["test_type_name"],
         "Consortium checklist records (auto-created by HWDB Explorer)")
@@ -6377,6 +6471,15 @@ def explore_checklist_view(request, part_id, name):
     # as scanned, and the table's type / serial pattern so the phone refuses
     # a code of another type (or off the pattern) before it is sent
     bound = checklistforms.bind(schema, display_td)
+    pf = checklistforms.position_field(bound)
+    if pf:
+        # #248: the box lists the free positions of the item's type; it shows
+        # the position the positions page sent (?pos=), else where the item
+        # is — not the last record's, which a Remove or a Move has outdated
+        spot = _checklist_position(request, inst, part_id)
+        want = (request.GET.get("pos") or "").replace(" ", "").upper()
+        pf[1].update(free=spot["free"] if spot else [], positions_url=spot["url"] if spot else "", no_family=not spot,
+                     want=want if spot else "", value=(want or spot["at"]) if spot else pf[1].get("value", ""))
     for _t, f in checklistforms.leaf_fields(bound):
         if (f["type"] == "table" and f.get("link")) or f["type"] in ("qr", "link") \
                 or (f["type"] == "text" and f.get("pattern")):   # #171: single fields too; #188: a text field with a pattern

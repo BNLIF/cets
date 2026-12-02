@@ -133,7 +133,7 @@ class PagesTest(TestCase):
         self.assertIn('title="No checklist named for this component"', html)
         self.assertIn(f'href="{self.EDIT}">&#9998; Edit plan</a>', html)
         cached = InstallationPlan.objects.get(instance="dev", part_type_id=DET).steps
-        self.assertEqual(cached[1]["parts"][0], {"type": CRP, "count": 2, "checklist": "installation", "before": "", "after": "", "test_type": "CRP installed",
+        self.assertEqual(cached[1]["parts"][0], {"type": CRP, "count": 2, "checklist": "installation", "before": "", "after": "", "test_type": "CRP installed", "places": False,
                                                  "used": "Installation", "before_tt": "", "after_tt": "", "own_plan": True, "procedures": ["Drawings"]})
         self.assertIn(f'<a href="/hw/dev/checklist/{CRP}/Installation/" title="Choose an item and record it">Installation</a></td>', html)
         html = self.client.get("/hw/dev/installation/").content.decode()   # the overview: the cache and the mirror alone

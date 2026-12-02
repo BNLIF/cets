@@ -48,7 +48,7 @@ PTID_RX = production.PTID_RX
 _PART_RX = re.compile(r"^([A-Za-z]\d{11})\s*[x×]\s*([\d,]+)$")
 _STEP_RX = re.compile(r"^(\d+)\s*\*?$")   # a trailing * was the "installed" mark of the first drafts: read, ignored
 _STATUS_RX = re.compile(r"^status\s*:\s*(.*)$", re.I)
-RESOLVED = ("test_type", "own_plan", "used", "procedures", "before_tt", "after_tt")   # what a live read adds to a part
+RESOLVED = ("test_type", "own_plan", "used", "procedures", "before_tt", "after_tt", "places")   # what a live read adds to a part
 STATUSES = {"todo": "Not started", "prog": "In progress", "done": "Done", "hold": "On hold"}
 _STATUS_OF = {v.lower(): k for k, v in STATUSES.items()} | {k: k for k in STATUSES}
 
@@ -235,23 +235,28 @@ def installed(inst: str, steps: list[dict]) -> dict[tuple[str, str], int]:
     return out
 
 
-def table(steps: list[dict], done: dict, names: dict[str, str]) -> list[dict]:
+def table(steps: list[dict], done: dict, names: dict[str, str], placed: dict[str, int] | None = None) -> list[dict]:
     """The steps table's rows — zone (level 0), step (1), part (2) — with
     each part's installed count, each step's sum, its P6 start and status
     (``state``: the hand-set one, else from the counts — ``auto``), and a
-    warning on a started step that comes after an unfinished one."""
+    warning on a started step that comes after an unfinished one.
+    ``placed`` (#248, Chao 2026-12-02): ``{type: Detector Positions
+    filled}`` for the types a family of the plan's catalogue takes — a
+    part that names no checklist counts those (``by_position``)."""
+    placed = placed or {}
     acts = p6.lookup({s["p6"] for s in steps})
     state, rows, zone = {}, [], None
     for s in steps:
         parts = []
         for p in s["parts"]:
-            n = done.get((p["type"], p.get("test_type") or ""), 0) if p.get("test_type") else None
+            by_position = not p["checklist"] and p["type"] in placed
+            n = placed[p["type"]] if by_position else done.get((p["type"], p.get("test_type") or ""), 0) if p.get("test_type") else None
             pst = "todo" if not n else ("done" if p["count"] and n >= p["count"] else "prog")
             parts.append({"kind": "part", "level": 2, "key": f"{s['n']}-{p['type']}", "type": p["type"],
                           "label": names.get(p["type"]) or p["type"], "count": p["count"], "n": n, "shown": min(n or 0, p["count"]),
                           "checklist": p.get("used") or p["checklist"], "own_plan": bool(p.get("own_plan")),
-                          "procedures": p.get("procedures") or [], "state": pst, "state_label": STATUSES[pst],
-                          "problem": "" if p.get("test_type") else (
+                          "procedures": p.get("procedures") or [], "state": pst, "state_label": STATUSES[pst], "by_position": by_position,
+                          "problem": "" if p.get("test_type") or by_position else (
                               f"No checklist “{p['checklist']}” with a test type on this type" if p["checklist"]
                               else "No checklist named for this component")})
         total = sum(p["count"] for p in parts)

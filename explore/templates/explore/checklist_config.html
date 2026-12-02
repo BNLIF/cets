@@ -383,6 +383,7 @@
         <option value="plot">plot</option>
         <option value="assembly">assembly</option>
         <option value="sum">sum</option>
+        <option value="position">detector position</option>
       </select>
       <input class="ff-label" placeholder="label">
       <select class="ff-place" style="flex:0 0 108px;"
@@ -1942,7 +1943,7 @@
   var WB = document.querySelector(".clc-wb") !== null;
   var TYPE_GLYPH = { check: "\u2713", number: "#", table: "\u25A6", text: "T", textarea: "\u00B6", datetime: "\u25F7",
     select: "\u25BE", photo: "\u25EB", qr: "\u2317", link: "\u21C4", steps: "\u2261", static: "i", imagemap: "\u25CE",
-    plot: "\u223F", assembly: "\u229E", sum: "\u03A3" };
+    plot: "\u223F", assembly: "\u229E", sum: "\u03A3", position: "\u2316" };
   var PANE_LABEL = { outline: "Outline", checklist: "Checklist", section: "Section", field: "Field", json: "Schema JSON" };
   function selSec() { return $("#clc-sections > .clc-sec.sel"); }
   function selFld() { return $("#clc-sections .clc-fld.sel"); }

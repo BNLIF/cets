@@ -33,6 +33,8 @@
   .un-tick { color: var(--good); font-weight: 600; }
   .un-when { font-size: 11.5px; color: var(--dim); margin-left: 5px; }
   .un-none { color: var(--faint); }
+  .un-posn { margin-left: 14px; font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--accent-ink); text-decoration: none; }
+  .un-posn:hover { text-decoration: underline; }
   .un-open { float: right; font-size: 12px; font-weight: 400; color: var(--accent-ink); text-decoration: none; }
   .un-note td { color: var(--dim); font-style: italic; }
 </style>
@@ -56,7 +58,7 @@
     <thead><tr><th>Unit</th><th>Status</th><th>Location</th><th>QC before installation</th><th class="un-div">Installed</th><th>Position</th><th>Readout port</th><th>QC after installation</th></tr></thead>
     {% for s in steps %}{% for p in s.parts %}
     <tbody data-group="{{ p.key }}">
-      <tr class="un-group"><th colspan="8"><button type="button" class="un-tog" aria-expanded="false" aria-label="Show the items"></button>{{ p.label }}<span class="mono">{{ p.type }}</span><span class="un-step">step {{ s.step }} · {{ s.label }}</span><span class="in-bar"><i style="width:{% if p.count %}{% widthratio p.shown p.count 100 %}{% else %}0{% endif %}%"></i></span><span class="in-frac">{% if p.n is None %}—{% else %}{{ p.n }}{% endif %} / {{ p.count }}</span><a class="un-open" href="{{ p.units_url }}">open &#9656;</a></th></tr>
+      <tr class="un-group"><th colspan="8"><button type="button" class="un-tog" aria-expanded="false" aria-label="Show the items"></button>{{ p.label }}<span class="mono">{{ p.type }}</span><span class="un-step">step {{ s.step }} · {{ s.label }}</span><span class="in-bar"><i style="width:{% if p.count %}{% widthratio p.shown p.count 100 %}{% else %}0{% endif %}%"></i></span><span class="in-frac">{% if p.n is None %}—{% else %}{{ p.n }}{% endif %} / {{ p.count }}</span>{% for f in p.positions %}<a class="un-posn" href="{{ f.url }}" title="{{ f.name }} — Detector Positions filled, of all it has">positions {{ f.filled }} / {{ f.total }}</a>{% endfor %}<a class="un-open" href="{{ p.units_url }}">open &#9656;</a></th></tr>
     </tbody>
     {% endfor %}{% endfor %}
   </table></div>

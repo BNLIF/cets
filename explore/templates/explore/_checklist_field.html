@@ -147,6 +147,14 @@
     <a class="cl-plot-open" href="{% url 'explore:plot' part_type_id=f.plot_type %}{% if f.plot_hash %}#{{ f.plot_hash }}{% endif %}" target="_blank" rel="noopener" hidden>Open in Plots <span aria-hidden="true">&#x2197;</span></a>
     {% endif %}
   </div>
+{% elif f.type == "position" %}{# #248: the item's Detector Position — on an item's page the box lists the free positions of the item's type (f.free, from the view) and the behavior script holds a typed name to them; a blank form, the preview: a plain box, checked at submit #}
+  <label class="cl-lab" for="{{ f.key }}">{{ f.label|clmd }}{% if f.description %} <span class="cl-desc">{{ f.description|clmd }}</span>{% endif %}</label>
+  <span style="display:inline-flex; gap:8px; align-items:center; max-width:100%; flex-wrap:wrap;">
+    <input id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" class="cl-dpos" autocomplete="off" autocapitalize="characters" spellcheck="false"{% if f.positions_url %} list="{{ f.key }}-free"{% endif %}{% if f.want %} data-want="{{ f.want }}"{% endif %}>
+    {% if f.positions_url %}<a class="cl-hint" href="{{ f.positions_url }}{% if f.value %}?pos={{ f.value|urlencode }}{% else %}?item={{ part_id }}{% endif %}" target="_blank" rel="noopener">Detector Positions <span aria-hidden="true">&#x2197;</span></a>{% endif %}
+  </span>
+  {% if f.positions_url %}<datalist id="{{ f.key }}-free">{% for n in f.free %}<option value="{{ n }}">{% endfor %}</datalist>{% endif %}
+  {% if f.no_family %}<div class="cl-hint">No detector position takes this item&#8217;s type.</div>{% endif %}
 {% elif f.from_key %}{# #195: a read-only box showing a value stored on the item scanned into another field — the behavior script fills it through the #132 lookup #}
   <label class="cl-lab" for="{{ f.key }}">{{ f.label|clmd }}{% if f.description %} <span class="cl-desc">{{ f.description|clmd }}</span>{% endif %} <span class="cl-hint">{% if f.from_section %}{{ f.from_section }} › {% endif %}{{ f.from }} › {{ f.path }}</span></label>
   <input id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" readonly tabindex="-1" class="cl-lookup" data-lookup-key="{{ f.from_key }}" data-lookup-path="{{ f.path }}" data-lookup-url="{% url 'explore:lookup' part_id='PID' %}" title="read from the item in “{{ f.from }}”">

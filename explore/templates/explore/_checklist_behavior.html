@@ -848,3 +848,22 @@
   window.clPlots();
 })();
 </script>
+<script>
+// #248: a detector position box takes a name of its list — the free positions of the item's type; the view checks again at submit.
+// A position sent by the positions page (data-want) stands over a copy the browser kept: set again once the page's scripts have run.
+(function () {
+  Array.prototype.forEach.call(document.querySelectorAll("input.cl-dpos[list]"), function (el) {
+    var ok = {};
+    Array.prototype.forEach.call(document.getElementById(el.getAttribute("list")).options, function (o) { ok[o.value] = 1; });
+    function check() {
+      var v = el.value.replace(/\s/g, "").toUpperCase();
+      el.setCustomValidity(!v || ok[v] ? "" : "Not a free position of this item\u2019s type");
+    }
+    el.addEventListener("input", check); el.addEventListener("change", check); check();
+    var want = el.getAttribute("data-want");
+    if (want) window.addEventListener("load", function () {
+      if (el.value !== want) { el.value = want; el.dispatchEvent(new Event("input", { bubbles: true })); }
+    });
+  });
+})();
+</script>

@@ -4,7 +4,10 @@ name back, what keeps a catalogue from being saved, and the page that
 starts one on a type and keeps the local copy; and for the items at them
 (#243): a family's component types, Install / Remove / Move writing the
 item's Specs, the who-is-where table and its rebuild from HWDB, the item
-page's row. HWDB is mocked.
+page's row; for the 3D map's names (#247); and for the installation
+plan (#248): the positions counted per component, the Units table's
+Position column, the checklist field that records a position, Install
+handing over to the plan's checklist. HWDB is mocked.
 
     python manage.py test explore.tests.test_positions
 """
@@ -20,8 +23,8 @@ import requests
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
-from explore import positions
-from explore.models import DetectorPositionItem, DetectorPositions, HwdbComponentEvent
+from explore import checklistforms, positions
+from explore.models import ActivityEvent, DetectorPositionItem, DetectorPositions, HwdbComponentEvent, InstallationPlan
 
 DET = "Z00100600005"
 PAGE = f"/hw/dev/installation/{DET}/positions/"
@@ -558,3 +561,173 @@ class MapTest(TestCase):
         self.assertEqual((page["fam"], page["map_url"]), ("CAT", MAP))
         self.assertIn("TCRP", page["drawn"])
         self.assertNotIn("CEB", page["drawn"])
+
+
+# ---- the installation plan (#248) -----------------------------------------------
+
+INSTALL = {"name": "Installation", "test_type_name": "CEB installed", "sections": [{"title": "Where", "fields": [
+    {"type": "position", "label": "Position"}, {"type": "text", "label": "Note"}]}]}
+PLAN = {"steps": [{"n": 3, "name": "CE boxes", "zone": "Top", "parts": [{"type": CEB_T, "count": 1900, "checklist": "installation"},
+                                                                         {"type": OTHER_T, "count": 4, "checklist": ""}]}]}
+STEPS_URL, UNITS_URL = f"/hw/dev/installation/{DET}/", f"/hw/dev/installation/{DET}/units/"
+FORM = f"/hw/dev/part/{BOX1}/checklist/Installation/"
+
+
+def _plan_api(specs=None, checklist=INSTALL, plan=PLAN):
+    """``_items_api`` whose detector type also carries the plan, the CE box type the installation checklist."""
+    api = _items_api(specs)
+    files = {"img1": _linked(), "plan": plan, "chk": checklist}
+    listing = {DET: [{"image_id": "img1", "image_name": FILE, "created": "2026-12-01T10:00:00", "comments": "v"},
+                     {"image_id": "plan", "image_name": f"Installation_plan_{DET}.json", "created": "2026-12-01T11:00:00", "comments": "v"}],
+               CEB_T: [{"image_id": "chk", "image_name": f"Checklist_{CEB_T}_Installation.json", "created": "2026-12-01T00:00:00"}]}
+    api.get_component_type_images.side_effect = lambda t: {"data": listing.get(t, [])}
+    api.get_image_response.side_effect = lambda iid: mock.Mock(content=json.dumps(files[iid]).encode())
+    api.get_tests.return_value = {"data": []}
+    api.get_test_types.return_value = {"data": [{"id": 1, "name": "CEB installed"}]}
+    api.post_test.return_value = {"status": "OK"}
+    return api
+
+
+class PlanTest(TestCase):
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user("w", "w@w.io", "pw"))
+        positions.cache("dev", DET, _linked(), "img1")
+
+    def _go(self, api, url, post=None):
+        m1, m2 = _mocked(api)
+        with m1, m2, mock.patch("explore.views._my_roles", return_value=None):
+            return self.client.post(url, post) if post is not None else self.client.get(url)
+
+    def test_the_field_is_written_to_the_specs_under_the_key(self):
+        self.assertEqual(checklistforms.POSITION_KEY, positions.KEY)
+        schema = checklistforms.normalize({**INSTALL, "sections": [{"title": "Where", "fields": [
+            {"type": "position", "label": "Position"}, {"type": "position", "label": "Again"}]}]}, "Installation")
+        first, second = [f for _t, f in checklistforms.leaf_fields(schema)]
+        self.assertEqual((first["type"], first["to_spec"], first["spec"]), ("position", True, positions.KEY))
+        self.assertEqual((second["type"], second["to_spec"], "spec" in second), ("text", False, False))   # an item has one position
+        self.assertEqual(checklistforms.position_field(schema)[1]["label"], "Position")
+        self.assertEqual(checklistforms.spec_values(schema, {"Where": {"Position": P1, "Again": P2}}), {positions.KEY: P1})
+        self.assertIsNone(checklistforms.position_field(checklistforms.normalize({"sections": []}, "x")))
+
+    def test_steps_and_units_count_the_familys_positions(self):
+        positions.place("dev", DET, BOX1, P1)
+        api = _plan_api({BOX1: {positions.KEY: P1}, BOX2: {}})
+        html = self._go(api, STEPS_URL).content.decode()
+        link = f'<a href="{PAGE}?fam=CEB" title="CE box — Detector Positions filled, of all it has">'
+        self.assertIn(f'<br><span class="in-dim">positions {link}1 / 1920</a></span>', html)   # beside "0 of 1900 installed": the plan's count and the catalogue's
+        self.assertEqual(html.count('<span class="in-dim">positions '), 1)                      # the type no family takes has none
+        part = InstallationPlan.objects.get(part_type_id=DET).steps[0]["parts"][0]
+        self.assertEqual((part["used"], part["test_type"], part["places"]), ("Installation", "CEB installed", True))
+        html = self._go(api, UNITS_URL).content.decode()
+        self.assertIn(f'<a class="un-posn" href="{PAGE}?fam=CEB" title="CE box — Detector Positions filled, of all it has">positions 1 / 1920</a>', html)
+        # a group's rows: the position leads to the positions page, an empty cell to its picker for the item
+        html = self._go(api, UNITS_URL + f"?group=3-{CEB_T}").content.decode()
+        self.assertIn(f'<td><a href="{PAGE}?pos={P1}">{P1}</a></td>', html)
+        self.assertIn(f'<td><a href="{PAGE}?item={BOX2}">Set</a></td>', html)
+        api.specs[f"{OTHER_T}-00001"] = {}
+        html = self._go(api, UNITS_URL + f"?group=3-{OTHER_T}").content.decode()
+        self.assertIn('<td class="un-none">—</td>', html)
+        self.assertNotIn(">Set</a>", html)
+
+    def test_without_a_checklist_the_positions_filled_are_the_installed(self):
+        # Chao 2026-12-02: an item placed on the positions page, no checklist in the plan — "why is it not showing up … as installed?"
+        bare = {"steps": [{"n": 3, "name": "CE boxes", "zone": "Top", "parts": [{"type": CEB_T, "count": 2, "checklist": ""},
+                                                                                 {"type": OTHER_T, "count": 4, "checklist": ""}]}]}
+        positions.place("dev", DET, BOX1, P1)
+        api = _plan_api({BOX1: {positions.KEY: P1}, BOX2: {}}, plan=bare)
+        resp = self._go(api, STEPS_URL)
+        rows = {r["key"]: r for r in resp.context["rows"]}
+        box, other = rows[f"3-{CEB_T}"], rows[f"3-{OTHER_T}"]
+        self.assertEqual((box["n"], box["state"], box["problem"], box["by_position"]), (1, "prog", "", True))
+        self.assertEqual((other["n"], other["problem"], other["by_position"]), (None, "No checklist named for this component", False))
+        self.assertEqual((rows["3"]["n"], rows["3"]["state"]), (1, "prog"))
+        self.assertIn(f'<a href="{PAGE}?fam=CEB" title="Detector Positions filled — the plan names no checklist">1</a> / 2</span>', resp.content.decode())
+        self.assertIn('<td class="num">1</td><td class="num">0</td><td class="num">1</td>', self.client.get("/hw/dev/installation/").content.decode())   # the overview agrees: 1 step, 0 done, 1 in progress
+        html = self._go(api, UNITS_URL + f"?group=3-{CEB_T}").content.decode()
+        self.assertIn(f'<td class="un-div"><a href="{PAGE}?pos={P1}" title="At {P1}"><span class="un-tick">&#10003;</span></a></td>', html)
+        self.assertEqual(html.count("un-tick"), 1)                                  # the box without a position has none
+        # both filled: the step is done; a named checklist takes the count back to its records
+        positions.place("dev", DET, BOX2, P2)
+        self.assertEqual({r["key"]: r for r in self._go(api, STEPS_URL).context["rows"]}[f"3-{CEB_T}"]["state"], "done")
+        rows = {r["key"]: r for r in self._go(_plan_api(), STEPS_URL).context["rows"]}
+        self.assertEqual((rows[f"3-{CEB_T}"]["n"], rows[f"3-{CEB_T}"]["by_position"]), (0, False))
+
+    def test_a_plan_on_a_type_without_a_catalogue_is_as_before(self):
+        DetectorPositions.objects.all().delete()
+        api = _plan_api({BOX1: {positions.KEY: P1}})
+        self.assertNotIn("positions ", self._go(api, STEPS_URL).content.decode().split("<table")[1])
+        html = self._go(api, UNITS_URL + f"?group=3-{CEB_T}").content.decode()
+        self.assertIn(f"<td>{P1}</td>", html)
+
+    def test_install_hands_over_to_the_plans_checklist(self):
+        api = _plan_api()
+        page = self._go(api, PAGE).context["page"]
+        self.assertEqual(page["checklists"], {})                                    # the plan was never read here
+        self._go(api, STEPS_URL)
+        page = self._go(api, PAGE).context["page"]
+        self.assertEqual(page["checklists"], {CEB_T: "Installation"})
+        self.assertEqual(page["checklist_url"], "/hw/dev/part/X00000000000-00000/checklist/NAME/")
+        # a checklist without the field installs nothing: the page writes the key itself, as before
+        plain = {**INSTALL, "sections": [{"title": "Where", "fields": [{"type": "text", "label": "Note"}]}]}
+        self._go(_plan_api(checklist=plain), STEPS_URL)
+        self.assertEqual(self._go(api, PAGE).context["page"]["checklists"], {})
+
+    def test_the_form_lists_the_free_positions_of_the_items_type(self):
+        positions.place("dev", DET, BOX2, P2)
+        api = _plan_api()
+        html = self._go(api, FORM).content.decode()
+        self.assertIn(f'<option value="{P1}">', html)
+        self.assertNotIn(f'<option value="{P2}">', html)                            # another item holds it
+        self.assertEqual(html.count("<option value=\"CEB_"), 1919)
+        self.assertNotIn('<option value="CRP_', html)                               # a family of another type
+        self.assertIn('name="f0-0" value="" class="cl-dpos"', html)
+        self.assertIn(f'href="{PAGE}?item={BOX1}" target="_blank"', html)
+        self.assertIn("also saved to the item&#8217;s Specifications as &#8220;Detector Position&#8221;", html)
+        # sent by the positions page; and where the item is, whatever its last record said
+        html = self._go(api, FORM + "?pos=ceb_203ncb206").content.decode()
+        self.assertIn(f'name="f0-0" value="{P1}" class="cl-dpos"', html)
+        self.assertIn(f'data-want="{P1}"', html)
+        positions.place("dev", DET, BOX1, P1)
+        api.get_tests.return_value = {"data": [{"test_data": {"DATA": {"Where": {"Position": "CEB_203NCB101"}}}}]}
+        html = self._go(api, FORM).content.decode()
+        self.assertIn(f'name="f0-0" value="{P1}" class="cl-dpos"', html)
+        self.assertIn(f'href="{PAGE}?pos={P1}" target="_blank"', html)
+        # a type no family takes: a plain box that says so, and a submit that is refused
+        positions.cache("dev", DET, positions.seed("fd2_vd"), "img0")
+        html = self._go(api, FORM).content.decode()
+        self.assertIn("No detector position takes this item&#8217;s type.", html)
+        self.assertNotIn("<datalist", html)
+        resp = self._go(api, FORM, {"f0-0": P1})
+        self.assertEqual([str(m) for m in resp.wsgi_request._messages], ["“Position”: no detector position takes this item’s type"])
+        api.post_test.assert_not_called()
+
+    def test_submit_writes_the_key_the_table_and_the_record(self):
+        api = _plan_api({BOX1: {"Serial": "kept"}})
+        resp = self._go(api, FORM, {"f0-0": "ceb 203ncb206", "f0-1": "bolted"})   # read as loosely as the positions page reads
+        self.assertRedirects(resp, FORM + "?clear=1", fetch_redirect_response=False)
+        self.assertEqual(api.specs[BOX1], {"Serial": "kept", positions.KEY: P1})
+        row = DetectorPositionItem.objects.get()
+        self.assertEqual((row.detector, row.position, row.part_id, row.set_by), (DET, P1, BOX1, "w"))
+        self.assertEqual(api.post_test.call_args[0][1]["test_data"]["DATA"], {"Where": {"Position": P1, "Note": "bolted"}})
+        self.assertEqual(ActivityEvent.objects.get(kind=ActivityEvent.KIND_SPEC).summary, f"{BOX1} installed at {P1}")
+        # again at another position: a move; left blank: the item stays where it is
+        self._go(api, FORM, {"f0-0": P2})
+        self.assertEqual((api.specs[BOX1][positions.KEY], DetectorPositionItem.objects.get().position), (P2, P2))
+        self.assertTrue(ActivityEvent.objects.filter(summary=f"{BOX1} moved from {P1} to {P2}").exists())
+        self._go(api, FORM, {"f0-1": "looked at again"})
+        self.assertEqual((api.specs[BOX1][positions.KEY], DetectorPositionItem.objects.get().position), (P2, P2))
+        self.assertEqual(api.post_test.call_count, 3)
+
+    def test_submit_refuses_a_held_position_and_one_of_another_type(self):
+        positions.place("dev", DET, BOX2, P2)
+        api = _plan_api({BOX1: {}})
+        for typed, why in ((P2, f"“Position”: {P2} is held by {BOX2}"),
+                           ("CRP_203NCTP", "“Position”: CRP_203NCTP is not a position of this item’s type"),
+                           ("CEB_203NCB999", "“Position”: ")):
+            resp = self._go(api, FORM, {"f0-0": typed, "f0-1": "x"})
+            self.assertRedirects(resp, FORM, fetch_redirect_response=False)
+            said = [str(m) for m in resp.wsgi_request._messages]
+            self.assertTrue(said and said[-1].startswith(why), said)
+        api.patch_component.assert_not_called()
+        api.post_test.assert_not_called()
+        self.assertEqual(DetectorPositionItem.objects.count(), 1)

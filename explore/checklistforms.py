@@ -32,13 +32,14 @@ PTID_LITERAL_RX = re.compile(r"[A-Za-z]\d{11}")   # a component type id written 
 
 FIELD_TYPES = {"check", "number", "table", "text", "textarea", "datetime",
                "select", "photo", "qr", "steps", "static", "link", "imagemap",
-               "plot", "assembly", "sum"}
+               "plot", "assembly", "sum", "position"}
 
 # Field types whose value may ALSO be folded into the item's latest
 # specifications DATA (the ``to_spec`` flag, #96 — "sometimes they do store
 # in the Item Specifications as well", Hajime 2026-08-07).
 SPEC_CAPABLE = {"check", "number", "table", "text", "textarea", "datetime",
                 "select", "qr"}
+POSITION_KEY = "Detector Position"   # #248: positions.KEY, spelled here to keep this module free of the models (a test holds the two together)
 
 
 RETIRED_MARK = "[retired]"   # in the image's HWDB comment, so a listing knows without loading the schema
@@ -441,6 +442,11 @@ def _norm_field(f: dict) -> dict | None:
     # ("Number of items received") with a short key ("Received") for a sum field
     if out["to_spec"] and str(f.get("spec") or "").strip():
         out["spec"] = str(f["spec"]).strip()
+    if t == "position":
+        # #248: the item's Detector Position — a name of the detector's
+        # catalogue, free and of a family taking the item's type (the view
+        # checks it); always → Specs, under the key the positions pages read
+        out["to_spec"], out["spec"] = True, POSITION_KEY
     # #120: grid placement hints — only consumed in a section that declares
     # ``grid``; popped (or dropped) by normalize either way.
     for k in ("col", "span", "newline", "align"):   # align: #123
@@ -1094,6 +1100,13 @@ def normalize(cfg: dict, name: str) -> dict:
             schema["sections"].append(sec)
     _resolve_when(schema)
     _resolve_lookups(schema)
+    seen = False   # #248: an item has one Detector Position — a second field of the kind is a plain text
+    for _t, leaf in leaf_fields(schema):
+        if leaf["type"] == "position":
+            if seen:
+                leaf.update(type="text", to_spec=False)
+                leaf.pop("spec", None)
+            seen = True
     _nest(schema)
     return schema
 
@@ -1190,6 +1203,12 @@ def _resolve_when(schema: dict) -> None:
                 sec["when"]["section"] = ssec
             if sel.get("exclusive"):   # #216
                 sec["when"]["exclusive"] = True
+
+
+def position_field(schema: dict):
+    """#248: the checklist's detector position field as ``(section title,
+    leaf)``, None when it has none."""
+    return next(((t, f) for t, f in leaf_fields(schema) if f["type"] == "position"), None)
 
 
 def _by_label(schema: dict, types: tuple) -> dict:

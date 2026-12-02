@@ -113,6 +113,7 @@
     <tr><td>plot</td><td>a Plots page embedded for the items named in the form</td><td>nothing</td></tr>
     <tr><td>assembly</td><td>the item's positions and what sits in them, read live, with Unlink and Link items</td><td><code>{position: PID}</code></td></tr>
     <tr><td>sum</td><td>the total of a number field over every item of the type, read live</td><td>nothing</td></tr>
+    <tr><td>detector position</td><td>the place the item is installed at — a box listing the free Detector Positions of the item's type; always written to the item's Specifications as <code>Detector Position</code>, which the Detector Positions page, the 3D map and the Units table read. A position another item holds is refused; left blank, the item stays where it is. One per checklist. An installation plan that names the checklist for a component makes <span class="dd-ui">Install</span> on the Detector Positions page open it with the position filled in</td><td>the position's name</td></tr>
   </table>
   <p>Every field has a <b>label</b>; the label is the key under which the value is stored, inside its section's title
     (<code>{section: {label: value}}</code>). <span class="dd-ui">→ Specs</span> on a value field also writes the value into the item's

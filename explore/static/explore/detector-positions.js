@@ -416,7 +416,11 @@ function dlgRows() {
     }).catch(function () {});
   }, 200);
 }
-function unpend() { pend = ""; $("dp-dlg-ok").textContent = "Install"; tell("", ""); }
+/* the dialog's button: Install writes to HWDB; for a type whose checklist installs it opens that checklist, and is no write */
+function unpend() {
+  var b = $("dp-dlg-ok"), cl = (D.checklists || {})[$("dp-pid").value.trim().toUpperCase().slice(0, 12)];
+  pend = ""; b.textContent = cl ? "Open checklist" : "Install"; b.classList.toggle("btn-primary", !cl); tell("", "");
+}
 function openDlg() {
   var d = $("dp-dlg");
   $("dp-dlg-pos").textContent = nameOf(fk, sel); $("dp-dlg-say").textContent = say(fk, sel); $("dp-pid").value = item && AT[item] !== nameOf(fk, sel) ? item : "";
@@ -428,6 +432,9 @@ function doInstall() {
   if (busy) return;
   if (!PID.test(pid)) return tell("bad", "Not a PID");
   if (f.types.indexOf(pid.slice(0, 12)) < 0) return tell("bad", "Not of a type " + f.name + " takes");
+  /* the plan names an installation checklist for this type that records the position: the checklist installs, the position filled in */
+  var cl = (D.checklists || {})[pid.slice(0, 12)];
+  if (cl) { location.href = D.checklist_url.replace("X00000000000-00000", pid).replace("NAME", encodeURIComponent(cl)) + "?pos=" + encodeURIComponent(id); return; }
   busy = true; ok.disabled = true; tell("", "Writing to HWDB…");
   post({action: "install", part_id: pid, position: id, move: pend === pid ? "1" : ""}).then(function (j) {
     busy = false; ok.disabled = false;
