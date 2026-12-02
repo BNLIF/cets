@@ -240,20 +240,6 @@ def problems(cat: dict) -> list[str]:
     return out
 
 
-def summary(cat: dict) -> list[dict]:
-    """The catalogue for a first look: per group its families with how
-    many positions each has and the first of them."""
-    out = []
-    for label, keys in cat["groups"]:
-        rows = []
-        for k in keys:
-            got = names(cat, k)
-            rows.append({"key": k, "name": cat["families"][k]["name"], "prefix": cat["families"][k]["prefix"],
-                         "n": len(got), "first": got[0] if got else "", "types": cat["families"][k]["types"]})
-        out.append({"label": label, "families": rows})
-    return out
-
-
 # ---- HWDB and the local copy --------------------------------------------------
 
 def read(api, part_type_id: str, known: str = "") -> tuple[dict | None, list[dict]]:

@@ -192,9 +192,13 @@ class PageTest(TestCase):
         self.assertEqual((resp.context["n_positions"], resp.context["n_families"]), (4825, 21))
         html = resp.content.decode()
         self.assertIn("FD2-VD · 4825 positions in 21 families", html)
-        self.assertIn("CEB_201NNB101", html)
         self.assertIn("https://edms.cern.ch/document/3327126", html)
         self.assertNotIn("Start from", html)
+        # the page is drawn in the browser from the catalogue it carries
+        self.assertIn('id="dp-app"', html)
+        self.assertIn("explore/detector-positions.js", html)
+        self.assertEqual(resp.context["page"]["cat"], positions.cached("dev", DET))
+        self.assertEqual(resp.context["page"]["pos"], "")
         self.assertEqual(len(positions.names(positions.cached("dev", DET), "CEB")), 1920)   # other pages: no HWDB call
 
     def test_local_copy_is_reloaded_only_for_a_newer_version(self):
@@ -210,6 +214,23 @@ class PageTest(TestCase):
         api.get_image_response.assert_called_once_with("img2")
         self.assertIn("Cathode module, renamed", resp.content.decode())
         self.assertEqual(DetectorPositions.objects.get().image_id, "img2")
+
+    def test_pos_opens_the_page_at_a_position(self):
+        api = _api([("img1", positions.seed("fd2_vd"))])
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            resp = self.client.get(PAGE + "?pos=CEB_203NCB206")
+        self.assertEqual(resp.context["page"]["pos"], "CEB_203NCB206")
+        self.assertIn('"pos": "CEB_203NCB206"', resp.content.decode())
+
+    def test_page_script_follows_the_engine(self):
+        """The browser builds and reads names with the rule of positions.py; the script is checked in a headless
+        browser (.idea/spike/positions-page) — here, that it reads what normalize gives."""
+        from django.contrib.staticfiles import finders
+        js = open(finders.find("explore/detector-positions.js")).read()
+        for word in ("CAT.families", "CAT.tables", "CAT.groups", "CAT.detector.digit", ".prefix", ".short", ".alt", ".options",
+                     ".bay.at", ".bay.by", ".bay.table", ".draw.plan", ".draw.place", "D.pos"):
+            self.assertIn(word, js, word)
 
     def test_seed_is_refused_when_one_exists_or_hwdb_cannot_be_read(self):
         api = _api([("img1", positions.seed("fd2_vd"))])

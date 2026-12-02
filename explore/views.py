@@ -1183,14 +1183,15 @@ def explore_installation_units_view(request, part_type_id, group=""):
 @login_not_required
 @fnal_login_required
 def explore_installation_positions_view(request, part_type_id):
-    """#241 (Chao + Hajime 2026-12): a detector's catalogue of Detector
-    Positions — the type image ``Detector_positions_<type>.json``, listed
-    as its families with how many positions each names. The open looks at
-    the type's images and loads the catalogue only when a version newer
-    than the local copy (``DetectorPositions``) is there; the names are
-    worked out from the copy. A type without one is offered a seed — the
-    FD2-VD naming convention — whose POST writes the first version, gated
-    on the type's roles."""
+    """#241, #242 (Chao + Hajime 2026-12): a detector's Detector Positions
+    — the page draws them from the catalogue, the type image
+    ``Detector_positions_<type>.json``: families, the plan of the
+    detector, the picked place, the name built or typed (``?pos=<name>``
+    opens it at that position). The open looks at the type's images and
+    loads the catalogue only when a version newer than the local copy
+    (``DetectorPositions``) is there. A type without one is offered a
+    seed — the FD2-VD naming convention — whose POST writes the first
+    version, gated on the type's roles."""
     inst = instance_of(request)
     page_url = _rev(request, "explore:installation_positions", args=[part_type_id])
     try:
@@ -1242,7 +1243,6 @@ def explore_installation_positions_view(request, part_type_id):
     elif vs and not (row and row.image_id == vs[0]["image_id"]):
         messages.error(request, "The newest version in HWDB could not be read.")
     cat = positions.cached(inst, part_type_id)
-    groups = positions.summary(cat) if cat else []
     node = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
     return render(request, "explore/installation_positions.html", {
@@ -1258,9 +1258,9 @@ def explore_installation_positions_view(request, part_type_id):
         "can_edit": can_edit,
         "role_gate": role_gate,
         "cat": cat,
-        "groups": groups,
-        "n_families": sum(len(g["families"]) for g in groups),
-        "n_positions": sum(f["n"] for g in groups for f in g["families"]),
+        "page": {"cat": cat, "pos": request.GET.get("pos") or ""},
+        "n_families": len(cat["families"]) if cat else 0,
+        "n_positions": sum(len(positions.names(cat, k)) for k in cat["families"]) if cat else 0,
         "problems": positions.problems(cat) if cat else [],
         "last": vs[0] if vs else None,
         "n_versions": len(vs),
