@@ -159,6 +159,14 @@ def name_of(cat: dict, key: str, s: dict) -> str:
     return out + (f"-{bay_of(cat, fam, s)}" if b and b["at"] >= len(fam["fields"]) else "")
 
 
+def index(cat: dict, key: str) -> dict[str, str]:
+    """``{"03|NC|B2": "CRP_203NCB2"}`` — a family's names by their picks,
+    the codes joined in the fields' order: for a page that draws places
+    and knows their codes, not the rule (the 3D map, #247)."""
+    fam = cat["families"][key]
+    return {"|".join(s[f["key"]] for f in fam["fields"]): name_of(cat, key, s) for s in picks(fam)}
+
+
 def names(cat: dict, key: str) -> list[str]:
     return [name_of(cat, key, s) for s in picks(cat["families"][key])]
 

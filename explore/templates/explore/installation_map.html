@@ -4,14 +4,14 @@
 
 {% block content %}
 <style>
-  .es-page { padding: 22px 30px 24px; max-width: 1700px; --im-pick: #2f55d4; }
+  .es-page { padding: 22px 30px 24px; max-width: 1700px; --im-pick: #2f55d4; --im-part: #a9cdb0; }
   .es-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 14px; }
   .es-crumbs a { color: var(--accent-ink); text-decoration: none; }
   .es-crumbs a:hover { text-decoration: underline; }
   .es-crumbs .sep { color: var(--faint); margin: 0 7px; }
   .es-page h1 { font-size: 1.35rem; color: var(--ink); margin: 0 0 2px; }
   .mono { font-family: var(--font-mono); }
-  .in-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); margin: 10px 0 14px; align-items: center; }
+  .in-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); margin: 10px 0 14px; align-items: center; flex-wrap: wrap; }
   .in-tab { font-size: 14px; font-weight: 600; color: var(--dim); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 6px 14px 8px; }
   .in-tab:hover { color: var(--ink); }
   .in-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent-ink); }
@@ -66,12 +66,17 @@
   .im-plist button[aria-current="true"] { background: var(--accent-bg); }
   .im-dot { width: 8px; height: 8px; border-radius: 50%; }
   .im-sync { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .im-ids { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .im-ids li { display: flex; gap: 10px; justify-content: space-between; }
+  .im-rest { display: grid; border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; }
+  .im-rest a { display: flex; gap: 8px; justify-content: space-between; padding: 5px 10px; border-bottom: 1px solid var(--rule); color: var(--ink); text-decoration: none; }
+  .im-rest a:last-child { border-bottom: 0; } .im-rest a:hover { background: var(--surface); }
   @media (max-width: 900px) {
     .im-main { display: block; height: auto; } #im-stage { height: 56vh; min-height: 300px; }
     .im-panel { border-left: 0; border-top: 1px solid var(--rule); }
   }
 </style>
-{# #219 (Hajime + Anselmo 2026-11-12): the 3D installation map. Positions are the drawing's own names until HWDB has geographical locations; each kind of position is linked to a component type, and an item is at a position when its Specifications name it. Links are kept locally, Sync to HWDB posts them as a type image. #}
+{# #219 (Hajime + Anselmo 2026-11-12): the 3D installation map. Positions are the drawing's own names until HWDB has geographical locations; each kind of position is linked to a component type, and an item is at a position when its Specifications name it. Links are kept locally, Sync to HWDB posts them as a type image. #247: on a type with Detector Positions (map.dp) the kinds that are families take the catalogue's names, types and items; the rest of the families are listed under Not drawn. #}
 
 <div class="es-page">
   <div class="es-crumbs">
@@ -103,7 +108,8 @@
     <aside class="im-panel" aria-label="Positions">
       <div id="im-sel"></div>
       <h2>Displayed positions</h2>
-      <p class="im-note">An item is at a position when its Specifications name it (Position / Geographical location).</p>
+      {% if map.dp %}<div class="im-sync"><button type="button" class="btn btn-sm" id="im-refresh" title="Read the linked types’ items again: who is where, as HWDB has it">Refresh from HWDB</button></div>
+      {% else %}<p class="im-note">An item is at a position when its Specifications name it (Position / Geographical location).</p>{% endif %}
       {% if can_edit %}<div class="im-sync">
         <form method="post" id="im-sync"{% if synced or not has_row %} hidden{% endif %}>{% csrf_token %}<input type="hidden" name="action" value="sync">
           <button type="submit" class="btn btn-sm btn-primary" title="Post the links as {{ file_name }} on this type">Sync to HWDB</button> <span class="im-note">links changed</span></form>
@@ -111,6 +117,7 @@
       </div>{% elif role_gate %}<p class="im-note">&#9888; Linking needs one of this type’s HWDB roles. <a href="{% url 'explore:docs_permissions' %}" target="_blank" rel="noopener">Who may write what &#x2197;</a></p>{% endif %}
       <input id="im-q" type="search" placeholder="Find a position" aria-label="Find a position">
       <div class="im-kinds" id="im-kinds"></div>
+      {% if map.dp %}<h2>Not drawn</h2><div class="im-rest" id="im-rest"></div>{% endif %}
     </aside>
   </div>
 </div>

@@ -1,7 +1,13 @@
 /* #219: the 3D installation map — a schematic model of the FD-VD cryostat (to scale from the 2024 installation
    document), every drawn component a named position, each kind of position linked to an HWDB component type.
    Ported from the mock-up (.idea/spike/install-mock/map.html). The scene is built in code below; it becomes a
-   data file when a second drawing needs the viewer. Page data: #im-data (explore_installation_map_view). */
+   data file when a second drawing needs the viewer. Page data: #im-data (explore_installation_map_view).
+   #247: on a type with a catalogue of Detector Positions (D.dp) a kind that is one of its families (fam) calls its
+   drawn positions by the catalogue's names — looked up by the codes the drawing knows (row, column, wall…), never
+   built here — and takes the family's component types and the items of the who-is-where table (D.dp.held). A drawn
+   place may hold several positions (a bottom CRP its two halves, a PD string its eight modules). The kinds that
+   are no family (DAQ racks, the HV extender), and every kind on a type without a catalogue, keep names and links
+   of their own, as before. */
 (function(){
 "use strict";
 var D=JSON.parse(document.getElementById("im-data").textContent);
@@ -14,22 +20,30 @@ function stepName(i){ var s=D.steps[i+1]; return (s&&s.name)||STEPS[i]; }
 function stepDesc(i){ var s=D.steps[i+1]; return s?s.note:DESC[i]; }
 /* kinds of displayed position; a kind's type is its link (D.links) */
 var KINDS=[
- {id:"daq",name:"DAQ rack"},{id:"cross",name:"BDE/PD vacuum cross"},{id:"chim",name:"TDE chimney"},{id:"hv",name:"HV extender"},
- {id:"pds",name:"Membrane PD string"},{id:"sst",name:"CRP support structure"},{id:"tcrp",name:"Top CRP"},{id:"cath",name:"Cathode module"},
- {id:"fc",name:"Field cage module"},{id:"bcrp",name:"Bottom CRP"},{id:"bcru",name:"Bottom CRU (half CRP)"}
+ {id:"daq",name:"DAQ rack"},{id:"cross",name:"BDE/PD vacuum cross",fam:"BPP"},{id:"chim",name:"TDE chimney",fam:"TEP"},{id:"hv",name:"HV extender"},
+ {id:"pds",name:"Membrane PD string",fam:"PDW"},{id:"sst",name:"CRP support structure",fam:"SST"},{id:"tcrp",name:"Top CRP",fam:"TCRP"},{id:"cath",name:"Cathode module",fam:"CAT"},
+ {id:"fc",name:"Field cage module",fam:"FCM"},{id:"bcrp",name:"Bottom CRP",fam:"BCRU"},{id:"bcru",name:"Bottom CRU (half CRP)",fam:"BCRU"}
 ];
-var KBY={}; KINDS.forEach(function(k){ KBY[k.id]=k; k.pos=[]; k.type=D.links[k.id]||""; });
-var ITEMS={}, statusNote="reading HWDB…";   /* type id → {position name: part id}, the page's status read */
+var DP=D.dp, HELD=DP?DP.held:{};   /* #247: the catalogue's families and who is where; null on a type without one */
+var KBY={}; KINDS.forEach(function(k){ KBY[k.id]=k; k.pos=[]; k.dp=(DP&&k.fam&&DP.families[k.fam])||null; k.type=k.dp?"":(D.links[k.id]||""); });
+var ITEMS={}, statusNote="reading HWDB…";   /* type id → {position name: part id}, the page's status read for the kinds with a link of their own */
 function typeName(id){ return D.names[id]||""; }
+function typesOf(k){ return k.dp?k.dp.types:(k.type?[k.type]:[]); }
 
-var POS=[];
-function pos(kind,name,step,c){ var p={i:POS.length,name:name,kind:kind,step:step,c:c,n:KBY[kind].pos.length}; POS.push(p); KBY[kind].pos.push(p); return p.i; }
+var POS=[], COL=["NN","NC","SC","SS"];
+function common(a){ var s=a[0],i; a.forEach(function(x){ for(i=0;i<s.length&&s.charAt(i)===x.charAt(i);i++){} s=s.slice(0,i); }); return s; }
+/* a drawn position; picks are its codes in the family's field order — all of them, or the leading ones of a place holding several positions */
+function pos(kind,name,step,c,picks){ var k=KBY[kind], p={i:POS.length,name:name,kind:kind,step:step,c:c,n:k.pos.length,ids:null};
+  if(k.dp&&picks){ var pk=picks.join("|"), ids=[], key; for(key in k.dp.index) if(key===pk||key.indexOf(pk+"|")===0) ids.push(k.dp.index[key]);
+    if(ids.length){ p.ids=ids; p.name=ids.length===1?ids[0]:common(ids)+"…"; } }
+  POS.push(p); k.pos.push(p); return p.i; }
 function pad(n){ return (n<10?"0":"")+n; }
-function pidOf(p){ var t=KBY[p.kind].type; return (t&&ITEMS[t]&&ITEMS[t][p.name])||""; }
-function stOf(p){ return pidOf(p)?"inst":"pend"; }
-var STL={inst:"Installed",pend:"Pending"};
+/* the item at each of the position's names ("" for none) */
+function pidsOf(p){ if(p.ids) return p.ids.map(function(id){ return HELD[id]||""; }); var t=KBY[p.kind].type; return [(t&&ITEMS[t]&&ITEMS[t][p.name])||""]; }
+function stOf(p){ var a=pidsOf(p), n=a.filter(Boolean).length; return !n?"pend":n===a.length?"inst":"part"; }
+var STL={inst:"Installed",pend:"Pending",part:"Part installed"};
 
-var mode="status", sel=-1, T=0, cur=-1, playing=false, stopAt=END, dirty=true, openKind={}, pickKind="";
+var mode="status", sel=-1, T=0, cur=-1, playing=false, stopAt=END, dirty=true, openKind={}, pickKind="", pickType="";
 var reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* ---------- step bar ---------- */
@@ -47,8 +61,8 @@ $("prev").addEventListener("click",function(){ setMode("plan"); goStep(Math.max(
 $("next").addEventListener("click",function(){ setMode("plan"); goStep(Math.min(N-1,cur+1)); });
 function showCap(){
   if(mode==="status"){
-    var c={inst:0,pend:0}; POS.forEach(function(p){c[stOf(p)]++});
-    $("cap").innerHTML='<div class="im-legend"><span><i class="im-sw" style="background:var(--good)"></i>Installed '+c.inst+'</span><span><i class="im-sw" style="background:var(--surface-2)"></i>Pending '+c.pend+'</span><span><i class="im-sw" style="background:var(--im-pick)"></i>Selected</span>'+(statusNote?'<span class="im-none">'+esc(statusNote)+"</span>":"")+"</div>";
+    var c={inst:0,part:0,pend:0}; POS.forEach(function(p){c[stOf(p)]++});
+    $("cap").innerHTML='<div class="im-legend"><span><i class="im-sw" style="background:var(--good)"></i>Installed '+c.inst+'</span>'+(DP?'<span><i class="im-sw" style="background:var(--im-part)"></i>Part installed '+c.part+'</span>':"")+'<span><i class="im-sw" style="background:var(--surface-2)"></i>Pending '+c.pend+'</span><span><i class="im-sw" style="background:var(--im-pick)"></i>Selected</span>'+(statusNote?'<span class="im-none">'+esc(statusNote)+"</span>":"")+"</div>";
     chips.forEach(function(ch){ ch.classList.remove("done"); ch.removeAttribute("aria-current"); });
   } else {
     $("cap").innerHTML="<b>Step "+(cur+1)+" · "+esc(stepName(cur))+'</b> · <a href="'+D.plan_url+"#step-"+(cur+1)+'">steps table</a><div class="im-desc">'+esc(stepDesc(cur))+"</div>";
@@ -115,12 +129,12 @@ for(i=0;i<16;i++){ tt=seq(0,.1,.85,i,16,1.5); var dp=[35.7+(i%8)*1.0,1.05,i<8?-1
 for(i=0;i<30;i++){ k=i<18?1:2; tt=i<18?seq(1,.02,.14,i,18,2):seq(2,.02,.08,i-18,12,2);
   add(gRack,{p:[-20+i*1.4,H+2.05,-(hz+0.8+1.9)],s:[.8,2.1,.9],f:[0,2.5,0],t0:tt[0],t1:tt[1],step:k}); }
 for(i=0;i<20;i++)for(j=0;j<2;j++){ var sg=j?1:-1; tt=seq(1,.16,.92,i*2+j,40,1.6); var cp=[rowX(i),H+1.65,sg*7.0];
-  p=pos("cross","XC-"+(j?"S":"N")+pad(i+1),1,cp);
+  p=pos("cross","XC-"+(j?"S":"N")+pad(i+1),1,cp,[pad(i+1),j?"S":"N"]);
   add(gSteel,{p:cp,s:[.22,1.3,.22],f:[0,5,0],t0:tt[0],t1:tt[1],step:1,pos:p});
   add(gSteel,{p:[rowX(i),H+1.75,sg*7.0],s:[.18,1.15,.18],rz:90*DEG,f:[0,5,0],t0:tt[0],t1:tt[1],step:1,pos:p}); }
 for(k=0;k<21;k++)for(m=0;m<5;m++){ n=k*5+m; var cx=30-3*k,cz=-6.75+3.375*m,r=(m===0||m===4)?.2:.3;
   tt=seq(2,.09,.7,n,105,3);
-  add(gChim,{p:[cx,H+0.6,cz],s:[r,2.6,r],f:[0,6,0],t0:tt[0],t1:tt[1],step:2,pos:pos("chim","CH-"+pad(k+1)+"-"+(m+1),2,[cx,H+0.6,cz])});
+  add(gChim,{p:[cx,H+0.6,cz],s:[r,2.6,r],f:[0,6,0],t0:tt[0],t1:tt[1],step:2,pos:pos("chim","CH-"+pad(k+1)+"-"+(m+1),2,[cx,H+0.6,cz],[pad(k+1),["NN","NC","CC","SC","SS"][m]])});
   tt=seq(2,.72,.94,n,105,3);
   add(gCrate,{p:[cx+0.62,H+1.18,cz],s:[.5,.35,.4],f:[0,1.5,0],t0:tt[0],t1:tt[1],step:2});
   var tx=5.05+(30-cx)/60*0.78;
@@ -135,49 +149,51 @@ add(gHV,{p:[30.65,10.4,0],s:[.22,7,.22],f:[0,-7,0],t0:4.12,t1:4.55,step:4,pos:p}
 add(gHV,{p:[30.65,6.85,0],s:[.42,.3,.42],f:[0,-7,0],t0:4.12,t1:4.55,step:4,pos:p});
 add(gHV,{p:[30.65,H+1.3,0],s:[.16,3.4,.16],f:[0,5,0],t0:4.6,t1:4.9,step:4,pos:p});
 var pdY=[12.6,11.8,11.0,10.2,3.8,3.0,2.2,1.4];
-function pdString(x,z,ry,t0,name){ var q=pos("pds",name,5,[x,7,z]);
+function pdString(x,z,ry,t0,name,picks){ var q=pos("pds",name,5,[x,7,z],picks);
   add(gRod,{p:[x,7,z],s:[.035,13.2,.035],f:[0,-1,0],t0:t0,t1:t0+.08,step:5,pos:q});
   pdY.forEach(function(y){ add(gPD,{p:[x-(ry?(x>0?.08:-.08):0),y,z-(ry?0:(z>0?.08:-.08))],s:[.62,.62,.07],ry:ry,f:[0,-1,0],t0:t0+.02,t1:t0+.1,step:5,pos:q}); }); }
-pdString(30.85,-3.4,90*DEG,5.02,"PDS-E1"); pdString(30.85,3.4,90*DEG,5.03,"PDS-E2");
+pdString(30.85,-3.4,90*DEG,5.02,"PDS-E1",["00","N"]); pdString(30.85,3.4,90*DEG,5.03,"PDS-E2",["00","S"]);
 for(i=0;i<20;i++)[-1,1].forEach(function(sg){ var x=rowX(i),tx=5.05+(30-x)/60*0.78;
-  pdString(x+0.9,sg*7.38,0,tx,"PDS-"+(sg>0?"S":"N")+pad(i+1));
+  pdString(x+0.9,sg*7.38,0,tx,"PDS-"+(sg>0?"S":"N")+pad(i+1),[pad(i+1),sg>0?"S":"N"]);
   add(gCable,{p:[x-0.9,6.85,sg*7.42],s:[.5,13.3,.05],grow:1,t0:tx+.02,t1:tx+.12,step:5});
   add(gCable,{p:[x-0.9,0.1,sg*3.9],s:[.4,.06,7.0],t0:tx+.1,t1:tx+.12,step:5}); });
-pdString(-30.85,-3.4,90*DEG,5.87,"PDS-W1"); pdString(-30.85,3.4,90*DEG,5.88,"PDS-W2");
+pdString(-30.85,-3.4,90*DEG,5.87,"PDS-W1",["21","N"]); pdString(-30.85,3.4,90*DEG,5.88,"PDS-W2",["21","S"]);
 var sx=[[28.5,3],[22.5,9],[13.5,9],[4.5,9],[-4.5,9],[-13.5,9],[-22.5,9],[-28.5,3]];
 sx.forEach(function(e,a){ [-1,1].forEach(function(sg,b){ n=a*2+b; var z=sg*3.375;
   [-1,1].forEach(function(u){[-1,1].forEach(function(v){ tt=seq(6,.02,.11,n,16,2);
     add(gCham,{p:[e[0]+u*e[1]*.33,H+1.35,z+v*2.2],s:[.28,.7,.28],f:[0,3,0],t0:tt[0],t1:tt[1],step:6}); });});
   tt=seq(6,.13,.93,n,16,1.7);
-  add(gSST,{p:[e[0],13.62,z],s:[e[1]-.2,.22,6.55],f:[0,-12.4,0],t0:tt[0],t1:tt[1],step:6,pos:pos("sst","SST-"+pad(n+1),6,[e[0],13.62,z])});
+  add(gSST,{p:[e[0],13.62,z],s:[e[1]-.2,.22,6.55],f:[0,-12.4,0],t0:tt[0],t1:tt[1],step:6,pos:pos("sst","SST-"+pad(n+1),6,[e[0],13.62,z],[pad(a+1),b?"S":"N"])});
 });});
 function rc(i,j){ return "R"+pad(i+1)+"-C"+(j+1); }
 for(i=0;i<20;i++)for(j=0;j<4;j++){ n=i*4+j;
   tt=seq(7,.03,.93,n,80,4);
-  add(gCRP,{p:[rowX(i),13.36,colZ(j)],s:[2.92,.12,3.3],f:[0,-12,0],t0:tt[0],t1:tt[1],step:7,pos:pos("tcrp","TCRP "+rc(i,j),7,[rowX(i),13.36,colZ(j)])});
+  add(gCRP,{p:[rowX(i),13.36,colZ(j)],s:[2.92,.12,3.3],f:[0,-12,0],t0:tt[0],t1:tt[1],step:7,pos:pos("tcrp","TCRP "+rc(i,j),7,[rowX(i),13.36,colZ(j)],[pad(i+1),COL[j],"TP"])});
   tt=seq(8,.03,.93,Math.floor(n/2),40,3);
-  add(gCath,{p:[rowX(i),6.75,colZ(j)],s:[2.92,.1,3.3],f:[0,-5.6,0],t0:tt[0],t1:tt[1],step:8,pos:pos("cath","CATH "+rc(i,j),8,[rowX(i),6.75,colZ(j)])});
+  add(gCath,{p:[rowX(i),6.75,colZ(j)],s:[2.92,.1,3.3],f:[0,-5.6,0],t0:tt[0],t1:tt[1],step:8,pos:pos("cath","CATH "+rc(i,j),8,[rowX(i),6.75,colZ(j)],[pad(i+1),COL[j]])});
 }
 var fcTop=11.65,fcH=3.2;
-function fcMod(g,x,z,ry,w,row,a,b,step,name){ var y=fcTop-fcH*row; add(g,{p:[x,y,z],s:[w,3.1,.07],ry:ry,t0:a,t1:b,step:step,hang:row,pos:pos("fc",name+"-"+(row+1),step,[x,y,z])}); }
-for(var e=0;e<2;e++)for(var c=0;c<2;c++)for(r=0;r<4;r++){ var a0=9.03+e*.055; fcMod(gFC.E,30.25,colZ(e*2+c),90*DEG,3.3,r,a0,a0+.055,9,"FC-E"+(e*2+c+1)); }
+function fcMod(g,x,z,ry,w,row,a,b,step,name,pk){ var y=fcTop-fcH*row; add(g,{p:[x,y,z],s:[w,3.1,.07],ry:ry,t0:a,t1:b,step:step,hang:row,pos:pos("fc",name+"-"+(row+1),step,[x,y,z],pk.concat(String(row+1)))}); }
+/* the catalogue's field cage: rows 01 to 10 along the long walls, two panels (E, W) each; 00 and 11 the short walls, a north and a south half of two columns (N, S) */
+function fcShort(row,col){ return [row,col<2?"N":"S",col%2?"S":"N"]; }
+for(var e=0;e<2;e++)for(var c=0;c<2;c++)for(r=0;r<4;r++){ var a0=9.03+e*.055; fcMod(gFC.E,30.25,colZ(e*2+c),90*DEG,3.3,r,a0,a0+.055,9,"FC-E"+(e*2+c+1),fcShort("00",e*2+c)); }
 for(i=0;i<10;i++)for(c=0;c<2;c++)for(r=0;r<4;r++){ var a1=9.15+i*.078;
-  fcMod(gFC.N,rowX(2*i+c),-6.95,0,2.92,r,a1,a1+.075,9,"FC-N"+pad(2*i+c+1)); fcMod(gFC.S,rowX(2*i+c),6.95,0,2.92,r,a1,a1+.075,9,"FC-S"+pad(2*i+c+1)); }
+  fcMod(gFC.N,rowX(2*i+c),-6.95,0,2.92,r,a1,a1+.075,9,"FC-N"+pad(2*i+c+1),[pad(i+1),"N",c?"W":"E"]); fcMod(gFC.S,rowX(2*i+c),6.95,0,2.92,r,a1,a1+.075,9,"FC-S"+pad(2*i+c+1),[pad(i+1),"S",c?"W":"E"]); }
 for(c=0;c<4;c++){ var a2=11.2+(c<2?0:1)*.36;
-  for(r=0;r<3;r++) fcMod(gFC.W,-30.25,colZ(c),90*DEG,3.3,r,a2,a2+.34,11,"FC-W"+(c+1));
+  for(r=0;r<3;r++) fcMod(gFC.W,-30.25,colZ(c),90*DEG,3.3,r,a2,a2+.34,11,"FC-W"+(c+1),fcShort("11",c));
   tt=seq(13,.1,.9,c,4,1); var wp=[-30.25,fcTop-fcH*3,colZ(c)];
-  add(gFC.W,{p:wp,s:[3.3,3.1,.07],ry:90*DEG,f:[1.6,0,0],t0:tt[0],t1:tt[1],step:13,pos:pos("fc","FC-W"+(c+1)+"-4",13,wp)});
+  add(gFC.W,{p:wp,s:[3.3,3.1,.07],ry:90*DEG,f:[1.6,0,0],t0:tt[0],t1:tt[1],step:13,pos:pos("fc","FC-W"+(c+1)+"-4",13,wp,fcShort("11",c).concat("4"))});
 }
 var rowDur=.92/19; function rowT(r){ return 10.03+r*rowDur; }
 for(i=0;i<20;i++) add(gFloor,{p:[rowX(i),.46,0],s:[2.98,.08,13.3],out:i<19?rowT(i):12.05,floor:1});
 add(gFloor,{p:[30.5,.46,0],s:[1,.08,13.3],out:10.03,floor:1});
 add(gFloor,{p:[-30.5,.46,0],s:[1,.08,13.3],out:14.05,floor:1});
 for(i=0;i<19;i++)for(j=0;j<4;j++){ var b0=rowT(i)+rowDur*(.15+.2*j), bp=[rowX(i),.3,colZ(j)];
-  add(gCRP,{p:bp,s:[2.92,.12,3.3],f:[-4,1.6,0],t0:b0,t1:b0+rowDur*.25,step:10,pos:pos("bcrp","BCRP "+rc(i,j),10,bp)}); }
+  add(gCRP,{p:bp,s:[2.92,.12,3.3],f:[-4,1.6,0],t0:b0,t1:b0+rowDur*.25,step:10,pos:pos("bcrp","BCRP "+rc(i,j),10,bp,[pad(i+1),COL[j]])}); }
 [[0,12.2],[3,12.38]].forEach(function(q){ var bp=[rowX(19),.3,colZ(q[0])];
-  add(gCRP,{p:bp,s:[2.92,.12,3.3],f:[-5,3,-colZ(q[0])*.8],t0:q[1],t1:q[1]+.22,step:12,pos:pos("bcrp","BCRP "+rc(19,q[0]),12,bp)}); });
+  add(gCRP,{p:bp,s:[2.92,.12,3.3],f:[-5,3,-colZ(q[0])*.8],t0:q[1],t1:q[1]+.22,step:12,pos:pos("bcrp","BCRP "+rc(19,q[0]),12,bp,[pad(20),COL[q[0]]])}); });
 n=0; [1,2].forEach(function(jj){ [-.73,.73].forEach(function(dx,h){ var c0=12.62+n*.08; n++; var bp=[rowX(19)+dx,.3,colZ(jj)];
-  add(gCRP,{p:bp,s:[1.44,.12,3.3],f:[-5,3,-colZ(jj)*.8],t0:c0,t1:c0+.1,step:12,pos:pos("bcru","BCRU "+rc(19,jj)+(h?"b":"a"),12,bp)}); }); });
+  add(gCRP,{p:bp,s:[1.44,.12,3.3],f:[-5,3,-colZ(jj)*.8],t0:c0,t1:c0+.1,step:12,pos:pos("bcru","BCRU "+rc(19,jj)+(h?"b":"a"),12,bp,[pad(20),COL[jj],h?"B1":"B2"])}); }); });   /* B1 is the east half */
 
 var meshes=[];
 groups.forEach(function(g){ g.mesh=new THREE.InstancedMesh(g.geo,g.mat,g.specs.length); g.mesh.frustumCulled=false; g.mesh.userData.g=g;
@@ -217,7 +233,7 @@ canvas.addEventListener("wheel",function(e){ e.preventDefault(); goal=null; cam.
 function clamp(v,a,b){ return v<a?a:(v>b?b:v); } function ease(q){ return q*q*(3-2*q); } function lerp(a,b,q){ return a+(b-a)*clamp(q,0,1); }
 function liftX(t){ return t<3.6?lerp(-35,-22,(t-3.1)/.5):t<4.05?-22:t<4.35?lerp(-22,26,(t-4.05)/.3):t<5.03?26:lerp(26,-26,(t-5.03)/.87); }
 function liftZ(t){ return t<3.35?.9:lerp(.9,5.4,(t-3.35)/.25); }
-var cWork=new THREE.Color(0xc9560f), cSel=new THREE.Color(0x2f55d4), cSt={inst:new THREE.Color(0x4a8a5a),pend:new THREE.Color(0xe2dccb)};
+var cWork=new THREE.Color(0xc9560f), cSel=new THREE.Color(0x2f55d4), cSt={inst:new THREE.Color(0x4a8a5a),part:new THREE.Color(0xa9cdb0),pend:new THREE.Color(0xe2dccb)};
 var M=new THREE.Matrix4(),P=new THREE.Vector3(),Q=new THREE.Quaternion(),S=new THREE.Vector3(),E=new THREE.Euler(),ZERO=new THREE.Matrix4().makeScale(0,0,0);
 function apply(){
   T=clamp(T,0,N-1+END);
@@ -259,7 +275,7 @@ var roofUser=null, roofSee=null;
 $("roof").addEventListener("click",function(){ roofUser=!roofSee; });
 var cw=0,ch=0;
 function resize(){ var w=stage.clientWidth,h=stage.clientHeight; if(!w||!h||(w===cw&&h===ch))return; var first=!cw; cw=w; ch=h;
-  renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); if(first){ goal=view(SVIEW); applyGoal(1); goal=null; } }
+  renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); if(first){ goal=view(SVIEW); applyGoal(1); goal=null; if(startSel>=0) select(startSel,true); } }
 var last=null;
 function frame(now){ var dt=last===null?0:Math.min(.1,(now-last)/1000); last=now; resize();
   if(playing){ T+=dt/STEP_SEC; if(T>=stopAt){ T=stopAt; playing=false; syncPlay(); } dirty=true; }
@@ -273,36 +289,51 @@ function select(i,fly){ sel=i; dirty=true;
   renderSel(); renderKinds();
   if(i>=0&&!fly){ var el=document.querySelector('.im-plist button[aria-current="true"]'); if(el&&el.scrollIntoView) el.scrollIntoView({block:"nearest"}); } }
 function typeLink(t){ return '<a class="im-tid" href="'+D.type_url+t+'">'+t+"</a> "+esc(typeName(t)); }
+function itemLink(pid){ return '<a class="im-tid" href="'+D.part_url.replace("X00000000000-00000",pid)+'">'+esc(pid)+"</a>"; }
+function posUrl(id){ return DP.url+"?pos="+encodeURIComponent(id); }
 function renderSel(){
   if(sel<0){ $("sel").innerHTML=""; return; }
-  var p=POS[sel],k=KBY[p.kind],pid=pidOf(p);
+  var p=POS[sel],k=KBY[p.kind],pids=pidsOf(p),ts=typesOf(k),n=pids.filter(Boolean).length,many=pids.length>1;
   $("sel").innerHTML='<div class="im-card"><div class="im-nm">'+esc(p.name)+'</div><dl class="im-kv">'+
     "<dt>Kind</dt><dd>"+esc(k.name)+"</dd>"+
-    "<dt>Type</dt><dd>"+(k.type?typeLink(k.type):'<span class="im-none">not linked</span>')+"</dd>"+
+    "<dt>Type</dt><dd>"+(ts.length?ts.map(typeLink).join("<br>"):'<span class="im-none">not linked</span>')+"</dd>"+
     '<dt>Step</dt><dd><a href="'+D.plan_url+"#step-"+(p.step+1)+'">'+(p.step+1)+" · "+esc(stepName(p.step))+"</a></dd>"+
-    "<dt>Status</dt><dd>"+STL[stOf(p)]+"</dd>"+
-    "<dt>Item</dt><dd>"+(pid?'<a class="im-tid" href="'+D.part_url.replace("X00000000000-00000",pid)+'">'+esc(pid)+"</a>":'<span class="im-none">'+(k.type?"none yet":"link a type first")+"</span>")+"</dd></dl>"+
-    (k.type&&D.plans.indexOf(k.type)>=0?'<a href="'+D.plan_of.replace("X00000000000",k.type)+'">'+esc(k.name)+" plan ▸</a>":"")+"</div>";
+    "<dt>Status</dt><dd>"+STL[stOf(p)]+(many?" · "+n+" of "+pids.length:"")+"</dd>"+
+    (many?"":"<dt>Item</dt><dd>"+(pids[0]?itemLink(pids[0]):'<span class="im-none">'+(ts.length?"none yet":"link a type first")+"</span>")+"</dd>")+"</dl>"+
+    (many?'<ul class="im-ids">'+p.ids.map(function(id,q){ return '<li><a class="im-tid" href="'+posUrl(id)+'">'+id+"</a>"+(pids[q]?itemLink(pids[q]):'<span class="im-none">—</span>')+"</li>"; }).join("")+"</ul>":"")+
+    (p.ids?'<a href="'+posUrl(p.ids[0])+'">Open in Detector Positions ▸</a>':"")+
+    ts.filter(function(t){ return D.plans.indexOf(t)>=0; }).map(function(t){ return '<a href="'+D.plan_of.replace("X00000000000",t)+'">'+esc(typeName(t)||k.name)+" plan ▸</a>"; }).join("")+"</div>";
 }
 function renderKinds(){
   var q=$("q").value.trim().toLowerCase(), h="";
+  function hit(p){ return p.name.toLowerCase().indexOf(q)>=0||(p.ids||[]).some(function(id){ return id.toLowerCase().indexOf(q)>=0; }); }
   KINDS.forEach(function(k){
-    var list=q?k.pos.filter(function(p){return p.name.toLowerCase().indexOf(q)>=0}):k.pos;
+    var list=q?k.pos.filter(hit):k.pos;
     if(q&&!list.length&&k.name.toLowerCase().indexOf(q)<0)return;
     if(q&&!list.length)list=k.pos;
-    var op=!!openKind[k.id]||(!!q&&list.length<k.pos.length), inst=k.pos.filter(function(p){return pidOf(p)}).length;
-    h+='<div class="im-kind"><div class="im-krow"><button class="im-tog" type="button" data-open="'+k.id+'" aria-expanded="'+op+'" aria-label="Show positions of '+esc(k.name)+'">'+(op?"▾":"▸")+'</button><span class="im-kname">'+esc(k.name)+'</span><span class="im-kcount">'+inst+" / "+k.pos.length+'</span><div class="im-klink">'+
-      (k.type?(D.can_edit?'<button class="im-tchip" type="button" data-pick="'+k.id+'" title="Change the linked type">'+k.type+"</button>":'<span class="im-tid">'+k.type+"</span>")+"<span>"+esc(typeName(k.type))+"</span>"
-             :'<span class="im-none">no HWDB type</span>'+(D.can_edit?'<button class="btn btn-sm" type="button" data-pick="'+k.id+'">Link type</button>':""))+"</div>";
+    var op=!!openKind[k.id]||(!!q&&list.length<k.pos.length), inst=0, tot=0, ts=typesOf(k);
+    k.pos.forEach(function(p){ var a=pidsOf(p); tot+=a.length; inst+=a.filter(Boolean).length; });   /* counted in positions: a place of several counts each */
+    h+='<div class="im-kind"><div class="im-krow"><button class="im-tog" type="button" data-open="'+k.id+'" aria-expanded="'+op+'" aria-label="Show positions of '+esc(k.name)+'">'+(op?"▾":"▸")+'</button><span class="im-kname">'+esc(k.name)+'</span><span class="im-kcount">'+inst+" / "+tot+'</span><div class="im-klink">'+
+      (ts.length?ts.map(function(t){ return (D.can_edit?'<button class="im-tchip" type="button" data-pick="'+k.id+'" data-t="'+t+'" title="'+(k.dp?"Remove this type, or add another":"Change the linked type")+'">'+t+"</button>":'<span class="im-tid">'+t+"</span>")+"<span>"+esc(typeName(t))+"</span>"; }).join("")
+               :'<span class="im-none">no HWDB type</span>'+(D.can_edit?'<button class="btn btn-sm" type="button" data-pick="'+k.id+'">Link type</button>':""))+"</div>";
     if(pickKind===k.id){
-      h+='<div class="im-pick"><input type="search" id="im-tq" placeholder="Type name or ID" aria-label="Find a component type"><ul id="im-tlist"></ul>'+(k.type?'<button class="btn btn-sm" type="button" data-unlink="'+k.id+'" style="justify-self:start">Remove link</button>':"")+"</div>";
+      h+='<div class="im-pick"><input type="search" id="im-tq" placeholder="Type name or ID" aria-label="Find a component type"><ul id="im-tlist"></ul>'+(pickType?'<button class="btn btn-sm" type="button" data-unlink="'+k.id+'" data-t="'+pickType+'" style="justify-self:start">Remove link</button>':"")+"</div>";
     }
     h+="</div>";
-    if(op){ h+='<ul class="im-plist">'+list.map(function(p){ var st=stOf(p);
-      return '<li><button type="button" data-pos="'+p.i+'" aria-current="'+(p.i===sel)+'"><i class="im-dot" style="background:var(--'+(st==="inst"?"good":"surface-2")+')"></i><span>'+esc(p.name)+'</span><span class="im-none">'+(st==="inst"?"installed":"")+"</span></button></li>"; }).join("")+"</ul>"; }
+    if(op){ h+='<ul class="im-plist">'+list.map(function(p){ var st=stOf(p), a=pidsOf(p);
+      return '<li><button type="button" data-pos="'+p.i+'" aria-current="'+(p.i===sel)+'"><i class="im-dot" style="background:var(--'+(st==="inst"?"good":st==="part"?"im-part":"surface-2")+')"></i><span>'+esc(p.name)+'</span><span class="im-none">'+(st==="inst"?"installed":st==="part"?a.filter(Boolean).length+" of "+a.length:"")+"</span></button></li>"; }).join("")+"</ul>"; }
     h+="</div>";
   });
   $("kinds").innerHTML=h||'<p class="im-note" style="padding:8px">No position matches.</p>';
+}
+/* the families the drawing does not draw: how many of their positions are filled, the way to them */
+function renderRest(){
+  if(!DP)return; var used={}, h="";
+  KINDS.forEach(function(k){ if(k.dp) used[k.fam]=1; });
+  DP.order.forEach(function(key){ var f=DP.families[key], n=0, tot=0, c; if(used[key])return;
+    for(c in f.index){ tot++; if(HELD[f.index[c]]) n++; }
+    h+='<a href="'+DP.url+"?fam="+key+'"><span>'+esc(f.name)+'</span><span class="im-kcount">'+n+" / "+tot+"</span></a>"; });
+  $("rest").innerHTML=h;
 }
 /* the type picker: the instant search's types, off the mirror */
 var ID=/^[A-Z]\d{11}$/, timer=null;
@@ -315,34 +346,56 @@ function fillTypes(){ var el=$("tlist"); if(!el)return; var v=$("tq").value.trim
       $("tlist").innerHTML=ts.map(function(t){ return '<li><button type="button" data-type="'+t.part_type_id+'" data-n="'+esc(t.name)+'"><span>'+esc(t.name||t.part_type_id)+'</span><span class="im-tid">'+t.part_type_id+"</span></button></li>"; }).join("");
     }).catch(function(){});
   },200); }
-function link(kind,type,name){
-  var fd=new FormData(); fd.append("action","link"); fd.append("kind",kind); fd.append("type",type);
-  fetch(D.page_url,{method:"POST",body:fd,credentials:"same-origin",headers:{"X-CSRFToken":document.querySelector("#im-sync input[name=csrfmiddlewaretoken]").value}}).then(function(r){
-    if(!r.ok) throw new Error(r.status);
-    KBY[kind].type=type; if(type&&name) D.names[type]=name; pickKind="";
+function post(url,o){ var fd=new FormData(), key; for(key in o) fd.append(key,o[key]);
+  return fetch(url,{method:"POST",body:fd,credentials:"same-origin",headers:{"X-CSRFToken":D.csrf}})
+    .then(function(r){ return r.json().catch(function(){ return r.ok?{ok:true}:{error:"The server answered "+r.status}; }); })
+    .catch(function(){ return {error:"No answer from the server"}; }); }
+/* a kind's type: a family's is the catalogue's (a new version of it, by the Detector Positions page's own action; on adds, off removes),
+   another kind's is the map's own link (type "" removes it) */
+function link(kind,type,name,on){ var k=KBY[kind];
+  if(k.dp){ post(DP.url,{action:"link",family:k.fam,type:type,on:on?"1":"0"}).then(function(j){
+      if(!j.types){ alert(j.error||"The link was not saved."); return; }
+      k.dp.types=j.types; if(j.name) D.names[type]=j.name; pickKind=""; renderKinds(); renderSel(); refreshTable(); });
+    return; }
+  post(D.page_url,{action:"link",kind:kind,type:type}).then(function(j){
+    if(!j.ok){ alert("The link was not saved."); return; }
+    k.type=type; if(type&&name) D.names[type]=name; pickKind="";
     $("sync").hidden=false; $("synced").hidden=true;
     renderKinds(); renderSel(); readStatus();
-  }).catch(function(){ alert("The link was not saved."); });
+  });
 }
 $("kinds").addEventListener("click",function(e){
   var t=e.target.closest("button"); if(!t)return;
   if(t.dataset.open){ openKind[t.dataset.open]=t.getAttribute("aria-expanded")!=="true"; renderKinds(); }
-  else if(t.dataset.pick){ pickKind=pickKind===t.dataset.pick?"":t.dataset.pick; renderKinds(); var f=$("tq"); if(f)f.focus(); }
-  else if(t.dataset.type){ link(pickKind,t.dataset.type,t.dataset.n); }
-  else if(t.dataset.unlink){ link(t.dataset.unlink,"",""); }
+  else if(t.dataset.pick){ var same=pickKind===t.dataset.pick&&pickType===(t.dataset.t||""); pickKind=same?"":t.dataset.pick; pickType=t.dataset.t||""; renderKinds(); var f=$("tq"); if(f)f.focus(); }
+  else if(t.dataset.type){ link(pickKind,t.dataset.type,t.dataset.n,true); }
+  else if(t.dataset.unlink){ var uk=KBY[t.dataset.unlink]; link(uk.id,uk.dp?t.dataset.t:"","",false); }
   else if(t.dataset.pos){ select(+t.dataset.pos,true); }
 });
 $("kinds").addEventListener("input",function(e){ if(e.target.id==="im-tq") fillTypes(); });
 $("q").addEventListener("input",renderKinds);
 
-/* which linked type's items name which position: one read after the page is up, again after a link changes */
+function redraw(){ dirty=true; showCap(); renderKinds(); renderSel(); renderRest(); }
+/* the kinds with a link of their own: which linked type's items name which position — one read after the page is up, again after a link changes */
 function readStatus(){
-  if(!KINDS.some(function(k){return k.type})){ ITEMS={}; statusNote="no kind is linked to a type yet"; dirty=true; showCap(); renderKinds(); return; }
+  if(!KINDS.some(function(k){return k.type})){ ITEMS={}; statusNote=DP?"":"no kind is linked to a type yet"; return redraw(); }
   statusNote="reading HWDB…"; showCap();
-  fetch(D.page_url+"?status=1",{credentials:"same-origin"}).then(function(r){return r.json()}).then(function(j){
+  fetch(D.page_url+"?status=1&kinds="+KINDS.filter(function(k){return k.type}).map(function(k){return k.id}).join(","),{credentials:"same-origin"}).then(function(r){return r.json()}).then(function(j){
     ITEMS=j.types||{}; statusNote=(j.failed||[]).length?"not read: "+j.failed.join(", "):"";
-  }).catch(function(){ statusNote="HWDB could not be read"; }).then(function(){ dirty=true; showCap(); renderKinds(); renderSel(); });
+  }).catch(function(){ statusNote="HWDB could not be read"; }).then(redraw);
 }
+/* the families' items: the who-is-where table read again from HWDB, by the Detector Positions page's own action */
+function refreshTable(){
+  if(!DP)return; var b=$("refresh"); if(b)b.disabled=true; statusNote="reading HWDB…"; showCap();
+  post(DP.url,{action:"refresh"}).then(function(j){
+    if(b)b.disabled=false;
+    if(j.held) HELD=j.held;
+    statusNote=j.held?((j.failed||[]).length?"not read: "+j.failed.join(", "):""):(j.error||"HWDB could not be read"); redraw(); });
+}
+if($("refresh")) $("refresh").addEventListener("click",refreshTable);
 
-showCap(); renderKinds(); apply(); requestAnimationFrame(frame); readStatus();
+/* ?pos=<name>: the drawn position of that name, or the place holding it */
+var startSel=-1;
+if(D.pos) POS.forEach(function(p){ if(startSel<0&&(p.name===D.pos||(p.ids||[]).indexOf(D.pos)>=0)) startSel=p.i; });
+showCap(); renderKinds(); renderRest(); apply(); requestAnimationFrame(frame); readStatus();
 })();

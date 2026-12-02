@@ -280,7 +280,7 @@ function problems() {
 }
 /* the picked position: free with Install, or its item with Remove — asked once more before it is written; no "next free":
    which position comes next is the installer's to say (Chao 2026-12-02) */
-function stateBox() {
+function stateOf() {
   var f = FAM[fk], id = err ? "" : nameOf(fk, sel), who = id ? HELD[id] : "", h = "";
   if (rm !== id) rm = "";
   if (item && AT[item] !== id) h += '<div class="dp-held"><span class="dp-lbl">To install</span>' + pidLink(item) + "</div>";
@@ -291,6 +291,11 @@ function stateBox() {
     (D.can_place ? '<div class="dp-btns"><button type="button" class="btn btn-sm" id="dp-remove">Remove</button></div>' : "");
   if (!f.types.length) return h;
   return h + '<div><span class="dp-pill">Free</span></div>' + (D.can_place ? '<div class="dp-btns"><button type="button" class="btn btn-sm" id="dp-install">Install</button></div>' : "");
+}
+/* with the way to the picked position on the 3D map, for a family the map draws */
+function stateBox() {
+  var h = stateOf(), id = err ? "" : nameOf(fk, sel);
+  return h + (id && (D.drawn || []).indexOf(fk) >= 0 ? '<a class="dp-map" href="' + D.map_url + "?pos=" + encodeURIComponent(id) + '">Show on 3D map</a>' : "");
 }
 /* the positions of the picked place — of the picked row, for a family with one position to a place */
 function scope() {
@@ -495,6 +500,7 @@ app.addEventListener("change", function (e) {
 setFam(fk);
 if (D.pos) { $("dp-id").value = D.pos; typed(D.pos, "type"); if (!err && nameOf(fk, sel)) $("dp-id").value = nameOf(fk, sel); }
 else if (item && AT[item]) typed(AT[item]);
+else if (FAM[D.fam]) { setFam(D.fam); refresh(); }
 else if (item && famOf(item.slice(0, 12))) { setFam(famOf(item.slice(0, 12))); refresh(); }   /* an item to install: its family, the position to be picked */
 else refresh();
 })();

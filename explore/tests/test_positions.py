@@ -486,3 +486,75 @@ class MapKeyTest(TestCase):
     def test_the_maps_position_keys_read_the_new_key_first(self):
         from explore import installation
         self.assertEqual(installation.POSITION_KEYS[0], positions.KEY.lower())
+
+
+# ---- the 3D map (#247) ----------------------------------------------------------
+
+MAP = f"/hw/dev/installation/{DET}/map/"
+
+
+class MapTest(TestCase):
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user("w", "w@w.io", "pw"))
+
+    def _map(self, get=""):
+        m1, m2 = _mocked(_items_api())
+        with m1, m2:
+            return self.client.get(MAP + get)
+
+    def test_index_gives_a_familys_names_by_their_codes(self):
+        cat = positions.normalize(_linked())
+        self.assertEqual(positions.index(cat, "BCRU")["03|NC|B2"], "CRP_203NCB2")
+        self.assertEqual(positions.index(cat, "TEP")["03|SC"], "TEP_203SC-D06")          # the line and bay are the name's, not a code
+        self.assertEqual(positions.index(cat, "FCM")["00|N|N|1"], "FCM_200NN1")          # a short wall's own codes
+        for key in cat["families"]:
+            self.assertEqual(list(positions.index(cat, key).values()), positions.names(cat, key))
+
+    def test_map_without_a_catalogue_is_as_before(self):
+        self.assertIsNone(self._map().context["map"]["dp"])
+
+    def test_map_carries_the_catalogues_names_types_and_items(self):
+        positions.cache("dev", DET, _linked(), "img1")
+        positions.place("dev", DET, BOX1, P1)
+        api = _items_api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            resp = self.client.get(MAP + "?pos=CRP_205NNTP")
+        data = resp.context["map"]
+        dp = data["dp"]
+        self.assertEqual((data["pos"], dp["url"], dp["held"]), ("CRP_205NNTP", PAGE, {P1: BOX1}))
+        self.assertEqual(dp["families"]["CEB"]["types"], [CEB_T])
+        self.assertEqual(dp["families"]["TCRP"]["index"]["05|NN|TP"], "CRP_205NNTP")
+        self.assertEqual(sum(len(f["index"]) for f in dp["families"].values()), 4825)
+        self.assertEqual(dp["order"][:2], ["TCRP", "BCRU"])
+        api.get_component_type_images.assert_called_once()          # the map's own links file; nothing read for the positions
+        api._make_request.assert_not_called()
+        # the map's own status read leaves out a kind that is a family now, whatever link it once had
+        from explore.models import InstallationMap
+        InstallationMap.objects.update_or_create(instance="dev", part_type_id=DET, defaults={"links": {"tcrp": CEB_T, "hv": OTHER_T}})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self.assertEqual(list(self.client.get(MAP + "?status=1&kinds=hv").json()["types"]), [OTHER_T])
+        html = resp.content.decode()
+        self.assertIn('id="im-refresh"', html)
+        self.assertIn('id="im-rest"', html)
+
+    def test_map_script_draws_the_families_the_server_names(self):
+        """A kind's family and the codes of its positions are the drawing's, in installation-map.js; the names
+        come from the catalogue. The script is checked in a headless browser (.idea/spike/positions-map)."""
+        import re
+        from django.contrib.staticfiles import finders
+        from explore import installation
+        js = open(finders.find("explore/installation-map.js")).read()
+        self.assertEqual(set(re.findall(r'fam:"([A-Z]+)"', js)), set(installation.MAP_FAMILIES))
+        cat = positions.normalize(positions.seed("fd2_vd"))
+        self.assertLessEqual(set(installation.MAP_FAMILIES), set(cat["families"]))
+
+    def test_positions_page_knows_the_drawn_families(self):
+        positions.cache("dev", DET, _linked(), "img1")
+        m1, m2 = _mocked(_items_api())
+        with m1, m2:
+            page = self.client.get(PAGE + "?fam=CAT").context["page"]
+        self.assertEqual((page["fam"], page["map_url"]), ("CAT", MAP))
+        self.assertIn("TCRP", page["drawn"])
+        self.assertNotIn("CEB", page["drawn"])

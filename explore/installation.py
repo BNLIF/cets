@@ -348,6 +348,8 @@ def summary(rows: list[dict]) -> dict:
 # ---- the 3D map (#219) ------------------------------------------------------
 
 MAP_PAGES = 4   # listing calls (500 items each) a linked type's positions are read from
+# #247: the families of a Detector Positions catalogue the drawing draws — installation-map.js, KINDS' fam
+MAP_FAMILIES = ("BPP", "TEP", "PDW", "SST", "TCRP", "CAT", "FCM", "BCRU")
 
 
 def map_name(part_type_id: str) -> str:

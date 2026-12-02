@@ -1316,8 +1316,9 @@ def explore_installation_positions_view(request, part_type_id):
     — the page draws them from the catalogue, the type image
     ``Detector_positions_<type>.json``: families, the plan of the
     detector, the picked place, the name built or typed (``?pos=<name>``
-    opens it at that position, ``?item=<pid>`` with that item ready to
-    install), each position with the item at it. The open looks at the
+    opens it at that position, ``?fam=<family>`` at that family,
+    ``?item=<pid>`` with that item ready to install), each position with
+    the item at it. The open looks at the
     type's images and loads the catalogue only when a version newer than
     the local copy (``DetectorPositions``) is there; who is where comes
     from the local table. A type without a catalogue is offered a seed.
@@ -1402,6 +1403,8 @@ def explore_installation_positions_view(request, part_type_id):
         "cat": cat,
         "page": cat and {
             "cat": cat, "pos": request.GET.get("pos") or "", "item": (request.GET.get("item") or "").strip().upper(),
+            "fam": request.GET.get("fam") or "", "drawn": list(installation.MAP_FAMILIES),
+            "map_url": _rev(request, "explore:installation_map", args=[part_type_id]),
             **positions.state(cat, inst, part_type_id),
             "names": production.names(inst, positions.types_of(cat)),
             "can_link": can_edit, "can_place": writable, "csrf": get_token(request),
@@ -1442,7 +1445,16 @@ def explore_installation_map_view(request, part_type_id):
     changes one, ``action=sync`` posts them to HWDB — both gated on the
     type's roles. ``?status=1`` is the page's status read, JSON: per
     linked type, the items whose Specifications name a position (one live
-    listing per type, in parallel). Step names come from the cached plan."""
+    listing per type, in parallel). Step names come from the cached plan.
+
+    #247: on a type with a catalogue of Detector Positions, a drawn kind
+    that is one of its families (``installation.MAP_FAMILIES``) takes the
+    family's names (``dp.families[key].index``, by the codes the drawing
+    knows), its component types and the items of the who-is-where table
+    (``dp.held``) — off the local copies, no HWDB call; the page changes a
+    family's types and refreshes the table through the Detector Positions
+    page's own actions (``dp.url``). The kinds that are no family keep
+    the links above. ``?pos=<name>`` opens it at that position."""
     inst = instance_of(request)
     page_url = _rev(request, "explore:installation_map", args=[part_type_id])
     try:
@@ -1456,8 +1468,9 @@ def explore_installation_map_view(request, part_type_id):
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
     row = InstallationMap.for_instance(inst).filter(part_type_id=part_type_id).first()
 
-    if request.GET.get("status"):
-        tids = sorted(set((row.links if row else {}).values()))
+    if request.GET.get("status"):   # ?kinds=: the kinds the page still links itself — a family's kind is not read (#247)
+        own = request.GET.get("kinds")
+        tids = sorted({t for k, t in (row.links if row else {}).items() if own is None or k in own.split(",")})
         got = parts.fetch_map(api, installation.positions, tids)
         return JsonResponse({"types": {t: got[t] for t in tids if got.get(t) is not None},
                              "failed": [t for t in tids if got.get(t) is None]})
@@ -1501,6 +1514,14 @@ def explore_installation_map_view(request, part_type_id):
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
     plan = InstallationPlan.for_instance(inst).filter(part_type_id=part_type_id).first()
     plan_url = _rev(request, "explore:installation_plan", args=[part_type_id])
+    positions_url = _rev(request, "explore:installation_positions", args=[part_type_id])
+    cat, dp = positions.cached(inst, part_type_id), None
+    if cat:
+        held = positions.state(cat, inst, part_type_id)["held"]
+        dp = {"url": positions_url, "held": held, "order": [k for g in cat["groups"] for k in g[1]], "families": {}}
+        for key, fam in cat["families"].items():   # every family's names, the undrawn ones' for their counts
+            dp["families"][key] = {"name": fam["name"], "types": fam["types"], "index": positions.index(cat, key)}
+    types = list(links.values()) + (positions.types_of(cat) if cat else [])
     return render(request, "explore/installation_map.html", {
         "active_nav": "installation",
         "sidebar": navigation.sidebar_tree(inst, {}),
@@ -1510,15 +1531,16 @@ def explore_installation_map_view(request, part_type_id):
         "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
         "plan_url": plan_url,
         "units_url": _rev(request, "explore:installation_units", args=[part_type_id]),
-        "positions_url": _rev(request, "explore:installation_positions", args=[part_type_id]),
+        "positions_url": positions_url,
         "can_edit": can_edit,
         "role_gate": role_gate,
         "synced": bool(row and row.synced),
         "has_row": row is not None,
         "file_name": installation.map_name(part_type_id),
-        "map": {"links": links, "names": production.names(inst, list(links.values())),
+        "map": {"links": links, "names": production.names(inst, types),
+                "dp": dp, "pos": request.GET.get("pos") or "", "csrf": get_token(request),
                 "steps": {str(s["n"]): {"name": s["name"], "note": s["note"]} for s in (plan.steps if plan else [])},
-                "plans": sorted(InstallationPlan.for_instance(inst).filter(part_type_id__in=list(links.values()))
+                "plans": sorted(InstallationPlan.for_instance(inst).filter(part_type_id__in=types)
                                 .values_list("part_type_id", flat=True)),
                 "plan_url": plan_url,
                 "plan_of": _rev(request, "explore:installation_plan", args=["X00000000000"]),
