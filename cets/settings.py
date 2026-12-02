@@ -258,6 +258,12 @@ USE_TZ = True
 STATIC_URL = config("STATIC_URL", default="static/")
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# Django refuses a form of more than 1,000 fields by default (a 400). The
+# pre-shipping packing list (#239) posts eight inputs per linked
+# sub-component, so a box of some 125 items reached it; 10,000 allows about
+# 1,250 rows.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 10000
+
 # Ops page (#194): the Django usernames that may open /hw/ops/, e.g.
 # "fnal:chaoz". Empty = nobody; everyone else gets a 404 there.
 OPS_USERS = config("CETS_OPS_USERS", default="", cast=Csv())
