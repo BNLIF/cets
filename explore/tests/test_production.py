@@ -18,7 +18,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from explore import checklistforms, navigation, production
-from explore.models import ConsortiumTypeOverride, HwdbComponentEvent, HwdbTestEvent, ProductionList, ProductionPlan
+from explore.models import ConsortiumTypeOverride, HwdbComponentEvent, HwdbTestEvent, ProductionCount, ProductionList, ProductionPlan
 from explore.tests.test_events import _node
 from hwdb.api_client import FnalDbApiClient
 
@@ -305,6 +305,60 @@ class EngineTest(TestCase):
         production.cache_list("dev", PTID, None)
         self.assertFalse(ProductionList.objects.exists())
 
+    def test_typed_counts(self):
+        # #251: spares, produced and passed QC typed by hand — a file of their own on the type, cached per type and consortium
+        t = production.normalize_typed({"spares": "40", "produced": 1200.0, "passed_qc": "many", "updated_by": " chaoz "})
+        self.assertEqual(t, {"spares": 40, "produced": 1200, "passed_qc": None, "updated_by": "chaoz", "updated": ""})
+        self.assertEqual((production.typed_words(t), production.typed_words({})), ("Spares 40 · Produced 1,200", ""))
+        self.assertEqual((production.typed_name(SIPM), production.typed_name(SIPM, PTID)),
+                         (f"Production_counts_{SIPM}.json", f"Production_counts_{SIPM}_{PTID}.json"))
+        api = _api(files={"c1": {"produced": 10}, "c2": {"spares": 5, "produced": 20, "passed_qc": 15}},
+                   images={SIPM: [{"image_id": "c1", "image_name": f"Production_counts_{SIPM}.json", "created": "2026-12-01T09:00:00", "comments": "Produced 10"},
+                                  {"image_id": "c2", "image_name": f"Production_counts_{SIPM}.json", "created": "2026-12-02T09:00:00"}]})
+        typed, vs = production.read_typed(api, SIPM)
+        self.assertEqual((typed["spares"], typed["produced"], typed["passed_qc"], [v["image_id"] for v in vs]), (5, 20, 15, ["c2", "c1"]))
+        self.assertEqual(production.read_typed(api, PDS), (None, []))
+        api.get_image_response.reset_mock()
+        production.read_typed(api, SIPM, consortium=PTID)
+        api.get_image_response.assert_not_called()   # no file of that name: nothing loaded
+        # the write: the numbers and who in the HWDB comment
+        production.write_typed(api, SIPM, {**typed, "updated_by": "chaoz", "updated": "2026-12-02"}, consortium=PTID)
+        a = api.post_component_type_image.call_args
+        self.assertEqual((a.args[0], a.args[2], a.kwargs["comments"]),
+                         (SIPM, f"Production_counts_{SIPM}_{PTID}.json", "Spares 5 · Produced 20 · Passed QC 15 — by chaoz"))
+        self.assertEqual(json.loads(a.args[1].getvalue()), {"spares": 5, "produced": 20, "passed_qc": 15, "updated_by": "chaoz", "updated": "2026-12-02"})
+        production.write_typed(api, SIPM, production.normalize_typed({}))
+        self.assertEqual(api.post_component_type_image.call_args.kwargs["comments"], "No numbers")
+        # the caches, by row: the table's own over the plain ones, a plan_of row that consortium's
+        other = "Z00100600003"
+        production.cache_typed("dev", SIPM, typed)
+        production.cache_typed("dev", SIPM, {**typed, "produced": 7}, consortium=PTID)
+        production.cache_typed("dev", PDS, {"produced": 3})
+        production.cache_typed("dev", PDS, {"produced": 9}, consortium=other)
+        production.cache_typed("dev", PDS, {"produced": 9}, consortium=other)
+        self.assertEqual(ProductionCount.objects.count(), 4)   # one row per type and consortium
+        rows = production.normalize_list({"rows": [{"type": SIPM}, {"type": PDS}, {"type": PDS, "plan_of": other}, {"type": PTID}]})
+        rt = production.row_typed("dev", rows, PTID)
+        self.assertEqual({k: v["produced"] for k, v in rt.items()}, {SIPM: 7, PDS: 3, f"{PDS}@{other}": 9})
+        production.cache_typed("dev", SIPM, None, consortium=PTID)
+        self.assertEqual(production.row_typed("dev", rows, PTID)[SIPM]["produced"], 20)
+        # the table: the three numbers per row, a folder's totals — a type twice under it once
+        rows = production.normalize_list({"rows": [{"folder": True, "label": "All"}, {"type": SIPM, "level": 1}, {"type": SIPM, "level": 1},
+                                                   {"type": PDS, "level": 1}, {"type": PTID, "level": 1}]})
+        t = production.table(rows, {}, {}, {}, typed={SIPM: {"spares": 5, "produced": 1200, "passed_qc": 0}, PDS: {"produced": 3}})
+        self.assertEqual([(r["spares"], r["produced"], r["passed_qc"]) for r in t],
+                         [("5", "1,203", "0"), ("5", "1,200", "0"), ("5", "1,200", "0"), ("", "3", ""), ("", "", "")])
+
+    def test_produced_among_the_items_in_hwdb(self):
+        # #251: a status that says fabrication is over — every status but In Fabrication, Unknown and none
+        for i, st in enumerate(("In Fabrication", "Unknown", "", "Waiting on QA/QC Tests", "QA/QC Tests - Passed All", "QA/QC Tests - Use As Is",
+                                "QA/QC Tests - Non-conforming", "In Rework", "In Repair", "Broken or Needs Repair", "Permanently Unavailable")):
+            HwdbComponentEvent.objects.create(instance="dev", part_type_id=SIPM, part_id=f"{SIPM}-{i}", status=st)
+        c = production.counts("dev", [SIPM, PDS])
+        self.assertEqual((c[SIPM]["n"], c[SIPM]["made"], c[SIPM]["ok"], c[PDS]["made"]), (11, 8, 2, 0))
+        rows = production.normalize_list({"rows": [{"folder": True, "label": "All"}, {"type": SIPM, "level": 1}, {"type": SIPM, "level": 1}]})
+        self.assertEqual([r["made"] for r in production.table(rows, {}, c, {})], ["8", "8", "8"])
+
     def test_write_plan_posts_the_json_with_the_reason(self):
         api = _api()
         production.write_plan(api, SIPM, {**PLAN, "needed": 100}, "orders placed")
@@ -338,7 +392,7 @@ class StatusPageTest(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("<h1>Test Production Status</h1>", html)
         self.assertIn(f'<table class="cl-table cl-gridlines ps-table" data-table="{PTID}">', html)   # the fill page's table look
-        self.assertIn('<th>Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="n">In HWDB</th><th data-col="ok" title="Of the items in HWDB, those whose status is Passed All or Use As Is">Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
+        self.assertIn('<th>Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="spares" title="Spares planned">Spares</th><th data-col="produced" title="Produced, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Produced</th><th data-col="passed_qc" title="Passed QC, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Passed QC</th><th data-col="n">In HWDB</th><th data-col="made" title="Of the items in HWDB, those whose status is not In Fabrication, Unknown or none"><span class="ps-by">in HWDB</span>Produced</th><th data-col="ok" title="Of the items in HWDB, those whose status is Passed All or Use As Is"><span class="ps-by">in HWDB</span>Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
         self.assertNotIn('class="ps-fold-btn"', html)   # a flat list: no fold controls, no toggles
         self.assertNotIn('class="ps-tog', html)
         self.assertIn(f'<tr data-level="0" data-t="{SIPM}">\n    <th scope="row" class="cl-rowlab"><a href="/hw/dev/?node={SIPM}" title="the type’s page">SiPM boards (6 SiPMs)</a>'
@@ -414,9 +468,37 @@ class StatusPageTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
-        self.assertIn('<input type="checkbox" data-col="ok" autocomplete="off" checked> Passed QC</label>', html)
+        self.assertIn('<input type="checkbox" data-col="ok" autocomplete="off" checked> Passed QC (HWDB)</label>', html)
         row = html.split(f'<tr data-level="0" data-t="{PDS}">')[1].split("</tr>")[0]
-        self.assertIn('">5</td>\n    <td data-col="ok" class="cl-const ps-num">3</td>', row)
+        self.assertIn('">5</td>\n    <td data-col="made" class="cl-const ps-num">4</td>\n    <td data-col="ok" class="cl-const ps-num">3</td>', row)
+
+    def test_typed_counts_columns(self):
+        # #251: the status page reads each type's counts file as it reads the plan, caches it, and the overview draws the same
+        other = "Z00100600003"
+        cname = f"Production_counts_{SIPM}.json"
+        api = _api(lst={"rows": [{"type": SIPM}, {"type": PDS}, {"type": SIPM, "plan_of": other, "label": "theirs"}]},
+                   files={"c-plain": {"spares": 100, "produced": 1200, "passed_qc": 1100}, "c-own": {"produced": 7}, "c-theirs": {"produced": 9}})
+        listing = api.get_component_type_images.side_effect(SIPM)["data"]
+        listing += [{"image_id": "c-plain", "image_name": cname, "created": "2026-12-01T09:00:00"},
+                    {"image_id": "c-theirs", "image_name": f"Production_counts_{SIPM}_{other}.json", "created": "2026-12-01T09:00:00"}]
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertIn('<input type="checkbox" data-col="produced" autocomplete="off" checked> Produced (by hand)</label>', html)
+        cells = lambda key: html.split(f'<tr data-level="0" data-t="{key}">')[1].split('<td data-col="n"')[0]   # noqa: E731
+        self.assertIn('<td data-col="spares" class="cl-const ps-num">100</td>\n    <td data-col="produced" class="cl-const ps-num">1,200</td>\n'
+                      '    <td data-col="passed_qc" class="cl-const ps-num">1,100</td>', cells(SIPM))
+        self.assertIn('<td data-col="produced" class="cl-const ps-num ps-none">—</td>', cells(PDS))
+        self.assertIn('<td data-col="produced" class="cl-const ps-num">9</td>', html.split("theirs</a>")[1].split("</tr>")[0])   # the plan_of row: that consortium's
+        self.assertEqual({(c.consortium, c.produced) for c in ProductionCount.for_instance("dev").filter(part_type_id=SIPM)}, {("", 1200), (other, 9)})
+        # this table's own counts of the type come before the plain ones
+        listing.append({"image_id": "c-own", "image_name": f"Production_counts_{SIPM}_{PTID}.json", "created": "2026-12-02T09:00:00"})
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+            self.assertIn('<td data-col="produced" class="cl-const ps-num">7</td>', cells(SIPM))
+            ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
+            html = self.client.get("/hw/dev/status/").content.decode()
+        self.assertIn('<td data-col="produced" class="cl-const ps-num">7</td>', cells(SIPM))
 
     def test_folder_row(self):
         # #232: a folder draws its name and totals, folds, and costs no HWDB call
@@ -426,9 +508,12 @@ class StatusPageTest(TestCase):
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
         self.assertIn('<tr data-level="0" data-t="f:Photon &lt;detectors&gt;" class="ps-folder">\n    <th scope="row" class="cl-rowlab"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button>'
-                      '<span title="Totals of the 2 types under it: needed and the counts summed, the earliest first dates, the latest last dates, the smallest float">Photon &lt;detectors&gt;</span></th>\n'
+                      '<span title="Totals of the 2 types under it: needed, spares and the counts summed, the earliest first dates, the latest last dates, the smallest float">Photon &lt;detectors&gt;</span></th>\n'
                       '    <td data-col="type" class="cl-const ps-types"></td>\n    <td data-col="needed" class="cl-const ps-num">48,000</td>\n'
-                      '    <td data-col="n" class="cl-const ps-num" title="3 available">3</td>\n    <td data-col="ok" class="cl-const ps-num">0</td>', html)
+                      '    <td data-col="spares" class="cl-const ps-num ps-none">—</td>\n    <td data-col="produced" class="cl-const ps-num ps-none">—</td>\n'
+                      '    <td data-col="passed_qc" class="cl-const ps-num ps-none">—</td>\n'
+                      '    <td data-col="n" class="cl-const ps-num" title="3 available">3</td>\n    <td data-col="made" class="cl-const ps-num">3</td>\n'
+                      '    <td data-col="ok" class="cl-const ps-num">0</td>', html)
         self.assertIn(f'<tr data-level="1" data-t="{SIPM}">', html)
         self.assertEqual(html.count('class="ps-plan"'), 2)   # the two types' pencils; the folder has no plan
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).rows[0],
@@ -512,6 +597,52 @@ class PlanPageTest(TestCase):
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
         self.assertIn("Plan saved — version 3 of", html)
+
+    def test_counts_form_history_and_save(self):
+        # #251: the page's second form — spares, produced, passed QC — saves Production_counts_<type>.json and leaves the plan alone
+        from explore.models import ActivityEvent
+        api = _api(files={"c1": {"spares": 100, "produced": 1200, "passed_qc": 1100}})
+        api.get_component_type_images.side_effect(SIPM)["data"].append(
+            {"image_id": "c1", "image_name": f"Production_counts_{SIPM}.json", "created": "2026-12-01T09:00:00",
+             "comments": "Spares 100 · Produced 1,200 · Passed QC 1,100 — by chaoz"})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+            loads = api.get_image_response.call_count
+            self.assertIn('<input type="hidden" name="form" value="counts">', html)
+            self.assertIn('<input type="number" id="pc-produced" name="produced" min="0" step="1" value="1200" placeholder="so far">', html)
+            self.assertIn(f'<span class="mono">Production_counts_{SIPM}.json</span> on the type in HWDB · 1 version</p>', html)
+            self.assertIn('<tr class="cur"><td class="num">1</td><td style="white-space:nowrap;">2026-12-01 09:00</td><td>Spares 100 · Produced 1,200 · Passed QC 1,100 — by chaoz</td></tr>', html)
+            self.assertEqual(loads, 4)   # the plan, its two history versions, the counts — the counts' history costs none
+            r = self.client.post(self.URL, {"form": "counts", "spares": "100", "produced": "1,350", "passed_qc": "",
+                                            "next": "/hw/dev/status/Z00100600001/"})
+            self.assertEqual(r["Location"], "/hw/dev/status/Z00100600001/")
+        a = api.post_component_type_image.call_args
+        self.assertEqual((a.args[0], a.args[2]), (SIPM, f"Production_counts_{SIPM}.json"))
+        self.assertTrue(a.kwargs["comments"].startswith("Spares 100 · Produced 1,350 — by "))
+        body = json.loads(a.args[1].getvalue())
+        self.assertEqual(body, {"spares": 100, "produced": 1350, "passed_qc": None, "updated_by": body["updated_by"], "updated": timezone.localdate().isoformat()})
+        c = ProductionCount.for_instance("dev").get(part_type_id=SIPM)
+        self.assertEqual((c.spares, c.produced, c.passed_qc), (100, 1350, None))
+        self.assertFalse(ProductionPlan.objects.exists())   # the plan is neither posted nor cached by it
+        self.assertEqual(ActivityEvent.objects.get(kind="curation").summary, f"Production counts of {SIPM}: produced 1200 → 1350, passed qc 1100 → —")
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+            self.assertIn(f"Counts saved — version 2 of Production_counts_{SIPM}.json.", html)
+            # not a number: said, nothing posted
+            api.post_component_type_image.reset_mock()
+            r = self.client.post(self.URL, {"form": "counts", "spares": "few", "produced": "1.5"})
+            self.assertIn("Spares, Produced must be whole numbers.", self.client.get(r["Location"]).content.decode())
+            api.post_component_type_image.assert_not_called()
+            # a type with neither file: both forms, no history
+            html = self.client.get(f"/hw/dev/plan/{PDS}/").content.decode()
+            self.assertIn('name="spares" min="0" step="1" value="" placeholder="planned">', html)
+            self.assertNotIn("Counts history", html)
+        # read-only: the values, no form
+        with self.settings(HWDB_WRITE_INSTANCES=["prod"]), m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertNotIn('name="form" value="counts"', html)
+        self.assertIn("<dt>Produced</dt><dd>1200</dd>", html)
 
     def test_validation_and_gates(self):
         api = _api()

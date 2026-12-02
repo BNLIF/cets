@@ -34,6 +34,16 @@ level, no type (``{"folder": true, "label", "level"}``; ``[Name]`` in the
 text form) — to group rows; the table shows on it the totals of the type
 rows under it. A subsystem or a system is added from the editor as
 folders with their types copied under them.
+
+#251 (Anselmo 2026-12-02): three numbers typed by hand per type — the
+spares planned, and how many are produced and have passed QC whatever
+HWDB holds yet — in a file of their own on the type,
+``Production_counts_<type>.json`` (``_<consortium>`` by the plan's rule),
+since they change far more often than the plan and would bury its
+history; each version's HWDB comment states the numbers and who typed
+them, so the history is the listing alone. Of the items in HWDB the
+table counts, besides all of them and those that passed, the produced:
+a status that says fabrication is over.
 """
 
 from __future__ import annotations
@@ -46,7 +56,7 @@ from collections import Counter
 from datetime import date
 
 from . import p6
-from .models import HwdbComponentEvent, HierarchyNode, ProductionList, ProductionPlan
+from .models import HwdbComponentEvent, HierarchyNode, ProductionCount, ProductionList, ProductionPlan
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +71,7 @@ P6_ID_KEYS = (("p6_completed_id", "completed_by", "completed_src", "prod"),
               ("p6_first_completed_id", "first_completed_by", "first_completed_src", "prod"),
               ("p6_first_needed_id", "first_needed_by", "first_needed_src", "install"))
 HISTORY_MAX = 12   # versions the plan page loads (one fetch each)
+TYPED_KEYS = (("spares", "Spares"), ("produced", "Produced"), ("passed_qc", "Passed QC"))   # #251: the numbers typed by hand
 _DATE_RX = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
 
@@ -72,6 +83,11 @@ def plan_name(part_type_id: str, consortium: str = "") -> str:
 
 def list_name(part_type_id: str) -> str:
     return f"Production_list_{part_type_id}.json"
+
+
+def typed_name(part_type_id: str, consortium: str = "") -> str:
+    """#251: ``Production_counts_<type>.json``, per consortium as the plan is."""
+    return f"Production_counts_{part_type_id}{'_' + consortium if consortium else ''}.json"
 
 
 # ---- HWDB: read / write -----------------------------------------------------
@@ -132,6 +148,21 @@ def normalize_plan(raw) -> dict:
             "comment": str(raw.get("comment") or "").strip(),
             "updated_by": str(raw.get("updated_by") or "").strip(),
             "updated": str(raw.get("updated") or "").strip()}
+
+
+def normalize_typed(raw) -> dict:
+    """#251: the numbers typed by hand, whatever the stored JSON holds —
+    a whole number or None each."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {**{k: _int(raw.get(k)) for k, _l in TYPED_KEYS},
+            "updated_by": str(raw.get("updated_by") or "").strip(),
+            "updated": str(raw.get("updated") or "").strip()}
+
+
+def typed_words(typed: dict) -> str:
+    """The typed numbers in words — ``Spares 40 · Produced 1,200`` — the
+    ones that are set; "" when none is."""
+    return " · ".join(f"{lbl} {typed[k]:,}" for k, lbl in TYPED_KEYS if typed.get(k) is not None)
 
 
 def normalize_list(raw) -> list[dict]:
@@ -262,6 +293,30 @@ def write_plan(api, part_type_id: str, plan: dict, reason: str, consortium: str 
         plan_name(part_type_id, consortium), comments=reason or "Production plan (Explorer)")
 
 
+def read_typed(api, part_type_id: str, rows=None, consortium: str = "") -> tuple[dict | None, list[dict]]:
+    """#251: ``(typed numbers, versions)`` off the type — the newest
+    ``Production_counts_<type>.json`` normalised, None when the type has
+    none (and then no fetch)."""
+    vs = versions(_listing(api, part_type_id) if rows is None else rows, typed_name(part_type_id, consortium))
+    if not vs:
+        return None, []
+    raw = _load(api, vs[0]["image_id"])
+    return (normalize_typed(raw) if raw is not None else None), vs
+
+
+def write_typed(api, part_type_id: str, typed: dict, consortium: str = "") -> dict:
+    """#251: post a version of the typed numbers onto the type. Its HWDB
+    comment says the numbers and who typed them: the type's image list
+    reads as a log, and the plan page shows the history without loading
+    a version."""
+    body = {k: typed.get(k) for k, _l in TYPED_KEYS} | {
+        "updated_by": typed.get("updated_by") or "", "updated": typed.get("updated") or ""}
+    words = (typed_words(typed) or "No numbers") + (f" — by {body['updated_by']}" if body["updated_by"] else "")
+    return api.post_component_type_image(
+        part_type_id, io.BytesIO(json.dumps(body, indent=2).encode()),
+        typed_name(part_type_id, consortium), comments=words)
+
+
 def write_list(api, part_type_id: str, rows: list[dict], reason: str) -> dict:
     return api.post_component_type_image(
         part_type_id, io.BytesIO(json.dumps({"rows": rows}, indent=2).encode()),
@@ -296,6 +351,33 @@ def cache_list(inst: str, part_type_id: str, rows: list[dict] | None) -> None:
     rows = normalize_list({"rows": rows})
     ProductionList.objects.update_or_create(instance=inst, part_type_id=part_type_id,
                                             defaults={"rows": rows})
+
+
+def cache_typed(inst: str, part_type_id: str, typed: dict | None, consortium: str = "") -> None:
+    """#251: one ``ProductionCount`` row per type and consortium, as ``cache_plan``."""
+    if typed is None:
+        ProductionCount.objects.filter(instance=inst, part_type_id=part_type_id, consortium=consortium).delete()
+        return
+    ProductionCount.objects.update_or_create(
+        instance=inst, part_type_id=part_type_id, consortium=consortium,
+        defaults={**{k: typed.get(k) for k, _l in TYPED_KEYS},
+                  "updated_by": (typed.get("updated_by") or "")[:150], "updated": (typed.get("updated") or "")[:40]})
+
+
+def row_typed(inst: str, rows: list[dict], consortium: str) -> dict[str, dict]:
+    """#251: the cached typed numbers a table's rows show, by ``plan_key`` —
+    whose they are follows the plan (``row_plans``): this consortium's
+    own over the plain ones, a ``plan_of`` row that consortium's."""
+    by = {}
+    for c in ProductionCount.for_instance(inst).filter(part_type_id__in=type_ids(rows)):
+        by[(c.part_type_id, c.consortium)] = {k: getattr(c, k) for k, _l in TYPED_KEYS}
+    out = {}
+    for r in rows:
+        if r.get("type"):
+            t = by.get((r["type"], r.get("plan_of") or consortium)) or by.get((r["type"], ""))
+            if t is not None:
+                out[plan_key(r)] = t
+    return out
 
 
 def _plan_dict(p: ProductionPlan) -> dict:
@@ -411,19 +493,22 @@ def apply_p6(plans: dict[str, dict]) -> dict[str, dict]:
 # ---- the mirror -------------------------------------------------------------
 
 PASSED = ("QA/QC Tests - Passed All", "QA/QC Tests - Use As Is")   # the statuses the Passed QC column counts (Anselmo + Hajime 2026-11-20)
+NOT_PRODUCED = ("In Fabrication", "Unknown", "no status")   # #251: every other status says fabrication is over (Chao 2026-12-02, Anselmo to confirm)
 
 
 def counts(inst: str, type_ids: list[str]) -> dict[str, dict]:
     """Per type: its items in the mirror, the breakdown by HWDB status
-    (most common first) and how many hold a ``PASSED`` status —
-    ``{tid: {n, ok, by_status: [(status, n)]}}``."""
+    (most common first), how many are produced (#251: a status outside
+    ``NOT_PRODUCED``) and how many hold a ``PASSED`` status —
+    ``{tid: {n, made, ok, by_status: [(status, n)]}}``."""
     c = Counter()
     for tid, st in (HwdbComponentEvent.for_instance(inst).filter(part_type_id__in=type_ids)
                     .values_list("part_type_id", "status")):
         c[(tid, st or "no status")] += 1
-    out = {tid: {"n": 0, "ok": 0, "by_status": []} for tid in type_ids}
+    out = {tid: {"n": 0, "made": 0, "ok": 0, "by_status": []} for tid in type_ids}
     for (tid, st), n in c.most_common():
         out[tid]["n"] += n
+        out[tid]["made"] += n if st not in NOT_PRODUCED else 0
         out[tid]["ok"] += n if st in PASSED else 0
         out[tid]["by_status"].append((st, n))
     return out
@@ -437,7 +522,7 @@ def names(inst: str, type_ids: list[str]) -> dict[str, str]:
 
 # ---- the table --------------------------------------------------------------
 
-COLUMNS = ["Type ID", "Needed", "In HWDB", "Passed QC", "First completed by", "First needed by", "Last completed by", "Last needed by",
+COLUMNS = ["Type ID", "Needed", "Spares", "Produced", "Passed QC", "In HWDB", "Produced", "Passed QC", "First completed by", "First needed by", "Last completed by", "Last needed by",
            "Float (months)", "Comment"]   # Anselmo 2026-10-26: the first batch's two dates before the last batch's
 
 
@@ -466,23 +551,28 @@ def months_between(a, b) -> int | None:
     return (y[0] - x[0]) * 12 + (y[1] - x[1])
 
 
-def _values(r: dict, plans: dict[str, dict], cnt: dict[str, dict]) -> dict:
-    """A type row's values before they are formatted: its plan's and its count."""
+def _values(r: dict, plans: dict[str, dict], cnt: dict[str, dict], typed: dict[str, dict]) -> dict:
+    """A type row's values before they are formatted: its plan's, its
+    numbers typed by hand (#251) and its count."""
     p = plans.get(plan_key(r)) or {}
     c = cnt.get(r["type"]) or {"n": 0, "by_status": []}
+    t = typed.get(plan_key(r)) or {}
     done, need = p.get("completed_by") or "", p.get("needed_by") or ""
-    return {"p": p, "needed": p.get("needed"), "n": c["n"], "ok": c.get("ok", 0), "by_status": list(c["by_status"]),
+    return {"p": p, "needed": p.get("needed"), "n": c["n"], "made": c.get("made", 0), "ok": c.get("ok", 0), "by_status": list(c["by_status"]),
+            **{k: t.get(k) for k, _l in TYPED_KEYS},
             "fdone": p.get("first_completed_by") or "", "fneed": p.get("first_needed_by") or "",
             "done": done, "need": need, "float": months_between(done, need)}   # the float: the last batch's pair
 
 
 def _totals(rows: list[dict], vals: list, i: int) -> dict:
     """#232: a folder's values — the totals of the type rows under it, at
-    any depth: needed and the two counts summed, the first batch's dates the
-    earliest, the last batch's the latest, the float the smallest. A type
-    listed twice under it counts once (a plan once, by ``plan_key``)."""
+    any depth: needed, the numbers typed by hand (#251) and the counts
+    summed, the first batch's dates the earliest, the last batch's the
+    latest, the float the smallest. A type listed twice under it counts
+    once (a plan and its typed numbers once, by ``plan_key``)."""
     lv = rows[i].get("level") or 0
-    types, keys, st, floats, needed, ok = set(), set(), Counter(), [], None, 0
+    types, keys, st, floats, ok, made = set(), set(), Counter(), [], 0, 0
+    sums = {k: None for k in ("needed", *(k for k, _l in TYPED_KEYS))}
     dates = {k: [] for k in ("fdone", "fneed", "done", "need")}
     for j in range(i + 1, len(rows)):
         r, v = rows[j], vals[j]
@@ -494,31 +584,34 @@ def _totals(rows: list[dict], vals: list, i: int) -> dict:
             types.add(r["type"])
             st.update(dict(v["by_status"]))
             ok += v["ok"]
+            made += v["made"]
         if plan_key(r) in keys:
             continue
         keys.add(plan_key(r))
-        if v["needed"] is not None:
-            needed = (needed or 0) + v["needed"]
+        for k in sums:
+            if v[k] is not None:
+                sums[k] = (sums[k] or 0) + v[k]
         if v["float"] is not None:
             floats.append(v["float"])
         for k in dates:
             if v[k]:
                 dates[k].append(v[k])
-    return {"p": {}, "needed": needed, "n": sum(st.values()), "ok": ok, "by_status": st.most_common(), "n_types": len(types),
+    return {"p": {}, **sums, "n": sum(st.values()), "made": made, "ok": ok, "by_status": st.most_common(), "n_types": len(types),
             "fdone": min(dates["fdone"], default=""), "fneed": min(dates["fneed"], default=""),
             "done": max(dates["done"], default=""), "need": max(dates["need"], default=""),
             "float": min(floats, default=None)}
 
 
 def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
-          nm: dict[str, str], today: date | None = None) -> list[dict]:
+          nm: dict[str, str], today: date | None = None, typed: dict[str, dict] | None = None) -> list[dict]:
     """The consortium's table: per listed type its label (or name), plan
     values and count, shaped for the partial — ``month`` cells carry
     ``past`` for the green tint, the count cell its status breakdown. A
-    folder row (#232) carries the totals of the type rows under it."""
+    folder row (#232) carries the totals of the type rows under it.
+    ``typed`` (#251) is the rows' numbers typed by hand, by ``plan_key``."""
     today = today or date.today()
     now = (today.year, today.month)
-    vals = [None if r.get("folder") else _values(r, plans, cnt) for r in rows]
+    vals = [None if r.get("folder") else _values(r, plans, cnt, typed or {}) for r in rows]
     for i, r in enumerate(rows):
         if r.get("folder"):
             vals[i] = _totals(rows, vals, i)
@@ -543,7 +636,9 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
             "first_dep_warn": "" if folder else _after_parent("First completed by", fdone, parent, "first_completed_by"),
             "has_plan": plan_key(r) in plans,
             "needed": "" if v["needed"] is None else f"{v['needed']:,}",
+            **{k: "" if v[k] is None else f"{v[k]:,}" for k, _l in TYPED_KEYS},   # #251: typed by hand
             "n": f"{v['n']:,}", "by_status": ", ".join(f"{n} {st}" for st, n in v["by_status"]),
+            "made": f"{v['made']:,}",   # #251: of them, the produced
             "ok": f"{v['ok']:,}",   # of them, Passed All or Use As Is
             "first_completed_by": month_label(fdone), "first_completed_past": bool(_ym(fdone)) and _ym(fdone) <= now,
             "first_completed_src": p.get("first_completed_src") or "",
@@ -606,7 +701,8 @@ def columns(table: list[dict]) -> dict[str, bool]:
             "ticks": [t for t in TICKS if t[0] != "comment" or any(r["comment"] for r in table)]}
 
 
-TICKS = [("type", "Type ID"), ("needed", "Needed"), ("n", "In HWDB"), ("ok", "Passed QC"), ("fdone", "First completed"), ("fneed", "First needed"),
+TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("produced", "Produced (by hand)"), ("passed_qc", "Passed QC (by hand)"),
+         ("n", "In HWDB"), ("made", "Produced (HWDB)"), ("ok", "Passed QC (HWDB)"), ("fdone", "First completed"), ("fneed", "First needed"),
          ("done", "Last completed"), ("need", "Last needed"), ("float", "Float"), ("comment", "Comment")]   # a tick per column (Chao 2026-11-04)
 
 

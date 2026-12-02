@@ -51,7 +51,7 @@
   .p6-or { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--faint); }
   .pl-grid dd .p6-id { font-family: var(--font-mono); font-size: 12px; color: var(--faint); }
 </style>
-{# #200 (Anselmo): a component type's production plan — kept as Production_plan_<type>.json on the type in HWDB, every version kept; architects edit, everyone sees the values and the history. #206: the two dates may name P6 activities (picked from the uploaded schedule) — the typed months are the fallback; Anselmo 2026-10-26: the first batch's two dates as well, the same way; a type two consortia list has one plan per consortium (?for=). #}
+{# #200 (Anselmo): a component type's production plan — kept as Production_plan_<type>.json on the type in HWDB, every version kept; architects edit, everyone sees the values and the history. #251 (Anselmo 2026-12-02): a second card, the numbers typed by hand — spares, produced, passed QC — kept apart in Production_counts_<type>.json since they change often; each version's HWDB comment says its numbers, so their history is the image listing, no version loaded. #206: the two dates may name P6 activities (picked from the uploaded schedule) — the typed months are the fallback; Anselmo 2026-10-26: the first batch's two dates as well, the same way; a type two consortia list has one plan per consortium (?for=). #}
 
 <div class="es-page">
   <div class="es-crumbs">
@@ -109,6 +109,33 @@
     <p class="pl-file"><span class="mono">{{ file_name }}</span> on the type in HWDB{% if n_versions %} · {{ n_versions }} version{{ n_versions|pluralize }}{% endif %}{% if plan.updated or plan.updated_by %} · last set {{ plan.updated }}{% if plan.updated_by %} by {{ plan.updated_by }}{% endif %}{% endif %}</p>
   </div>
 
+  <h2 style="font-size:1.05rem; margin:0 0 8px;">Counts typed by hand</h2>
+  <div class="es-card">
+  {% if can_edit %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="form" value="counts">
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+      {% if consortium %}<input type="hidden" name="for" value="{{ consortium }}">{% endif %}
+      <div class="pl-grid">
+        <label class="pl-lab" for="pc-spares">Spares</label><div><input type="number" id="pc-spares" name="spares" min="0" step="1" value="{{ typed.spares|default_if_none:'' }}" placeholder="planned"></div>
+        <label class="pl-lab" for="pc-produced">Produced</label><div><input type="number" id="pc-produced" name="produced" min="0" step="1" value="{{ typed.produced|default_if_none:'' }}" placeholder="so far"></div>
+        <label class="pl-lab" for="pc-passed">Passed QC</label><div><input type="number" id="pc-passed" name="passed_qc" min="0" step="1" value="{{ typed.passed_qc|default_if_none:'' }}" placeholder="so far"></div>
+      </div>
+      <div class="pl-actions"><button type="submit" class="es-btn primary">Save counts to HWDB</button></div>
+    </form>
+  {% elif typed %}
+    <dl class="pl-grid">
+      <dt>Spares</dt><dd>{{ typed.spares|default_if_none:"—" }}</dd>
+      <dt>Produced</dt><dd>{{ typed.produced|default_if_none:"—" }}</dd>
+      <dt>Passed QC</dt><dd>{{ typed.passed_qc|default_if_none:"—" }}</dd>
+    </dl>
+  {% else %}
+    <p style="margin:0; color:var(--dim); font-size:13.5px;">No counts on this type yet.</p>
+  {% endif %}
+    <p class="pl-file"><span class="mono">{{ typed_file }}</span> on the type in HWDB{% if typed_versions %} · {{ typed_versions }} version{{ typed_versions|pluralize }}{% endif %}</p>
+  </div>
+
   {% if history %}
   <h2 style="font-size:1.05rem; margin:0 0 8px;">History</h2>
   <table class="pl-hist">
@@ -131,6 +158,19 @@
     </tbody>
   </table>
   {% if n_versions > history|length %}<p class="pl-file">The newest {{ history|length }} of {{ n_versions }} versions.</p>{% endif %}
+  {% endif %}
+
+  {% if typed_history %}
+  <h2 style="font-size:1.05rem; margin:18px 0 8px;">Counts history</h2>
+  <table class="pl-hist">
+    <thead><tr><th>Version</th><th>When</th><th>Counts</th></tr></thead>
+    <tbody>
+    {% for h in typed_history %}
+    <tr{% if forloop.first %} class="cur"{% endif %}><td class="num">{{ h.version }}</td><td style="white-space:nowrap;">{{ h.when }}</td><td>{{ h.comments }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if typed_versions > typed_history|length %}<p class="pl-file">The newest {{ typed_history|length }} of {{ typed_versions }} versions.</p>{% endif %}
   {% endif %}
 </div>
 {% if can_edit and p6 %}

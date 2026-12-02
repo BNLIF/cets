@@ -829,6 +829,34 @@ class ProductionPlan(InstanceScoped):
         return f"{self.instance}:{self.part_type_id} plan"
 
 
+class ProductionCount(InstanceScoped):
+    """#251 (Anselmo 2026-12-02): a type's numbers typed by hand — the
+    spares planned, and how many are produced and have passed QC whatever
+    HWDB holds yet — as last read from the type's
+    ``Production_counts_<type>.json`` image in HWDB (the store; every
+    version kept there). One row per type and consortium, as
+    ``ProductionPlan``; what the overview's tables read without an HWDB
+    call. Rewritten by a save on the plan page and by a read of a
+    consortium's status page."""
+
+    part_type_id = models.CharField(max_length=20, db_index=True)
+    consortium = models.CharField(max_length=20, blank=True, default="")   # as ProductionPlan's
+    spares = models.IntegerField(null=True, blank=True)
+    produced = models.IntegerField(null=True, blank=True)
+    passed_qc = models.IntegerField(null=True, blank=True)
+    updated_by = models.CharField(max_length=150, blank=True, default="")
+    updated = models.CharField(max_length=40, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["part_type_id"]
+        constraints = [models.UniqueConstraint(
+            fields=["instance", "part_type_id", "consortium"], name="uniq_production_count")]
+
+    def __str__(self):
+        return f"{self.instance}:{self.part_type_id} counts"
+
+
 class ProductionList(InstanceScoped):
     """#200: a consortium type's component list — the ordered
     ``[{type, label}]`` rows of its ``Production_list_<type>.json`` image

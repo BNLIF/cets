@@ -534,7 +534,7 @@ def _production_status_list(request, inst) -> list[dict]:
         ids = production.type_ids(rows)
         plans = production.apply_p6(production.row_plans(inst, rows, tid))
         table = production.table(rows, plans, production.counts(inst, ids),
-                                 production.names(inst, ids), today) if lst else None
+                                 production.names(inst, ids), today, production.row_typed(inst, rows, tid)) if lst else None
         out.append({"part_type_id": tid, "name": (node.name if node else "") or tid,
                     "detector": production.detector_of(node.full_name) if node else "",   # HD / VD sub-tabs on the overview
                     "url": _rev(request, "explore:production_status", args=[tid]),
@@ -575,7 +575,7 @@ def explore_production_status_view(request, part_type_id):
     has_list = rows is not None
     rows = rows or []
     ids = production.type_ids(rows)
-    plans, listings = {}, {}
+    plans, typed, listings = {}, {}, {}   # typed (#251): the numbers typed by hand, read and cached as the plans are
     for r in rows:
         tid = r["type"]
         if not tid:   # #232: a folder row — nothing of its own in HWDB
@@ -592,6 +592,12 @@ def explore_production_status_view(request, part_type_id):
                 plans[tid] = own
             elif plan is not None:
                 plans[tid] = plan
+            own_t, _v = production.read_typed(api, tid, rows=listing, consortium=part_type_id)
+            production.cache_typed(inst, tid, own_t, consortium=part_type_id)
+            plain_t, _v = production.read_typed(api, tid, rows=listing)
+            production.cache_typed(inst, tid, plain_t)
+            if own_t is not None or plain_t is not None:
+                typed[tid] = own_t if own_t is not None else plain_t
         if r["plan_of"]:
             # #211: the row shows another consortium's plan of the type
             theirs, _v = production.read_plan(api, tid, rows=listings[tid], consortium=r["plan_of"])
@@ -600,10 +606,16 @@ def explore_production_status_view(request, part_type_id):
                 plans[production.plan_key(r)] = theirs
             elif tid in plans:
                 plans[production.plan_key(r)] = plans[tid]
+            theirs_t, _v = production.read_typed(api, tid, rows=listings[tid], consortium=r["plan_of"])
+            production.cache_typed(inst, tid, theirs_t, consortium=r["plan_of"])
+            if theirs_t is not None:
+                typed[production.plan_key(r)] = theirs_t
+            elif tid in typed:
+                typed[production.plan_key(r)] = typed[tid]
     production.cache_list(inst, part_type_id, rows if has_list else None)
     plans = production.apply_p6(plans)
     table = production.table(rows, plans, production.counts(inst, ids),
-                             production.names(inst, ids), timezone.localdate())
+                             production.names(inst, ids), timezone.localdate(), typed)
     return render(request, "explore/production_status.html", {
         "active_nav": "production",
         "sidebar": navigation.sidebar_tree(inst, {}),
@@ -632,7 +644,9 @@ def explore_production_plan_view(request, part_type_id):
     ``Production_plan_<type>.json`` image with its history (every version
     HWDB kept: when, who, the reason, the values). Architects on a write
     instance get the form; a save posts a new version (the reason is its
-    HWDB comment), rewrites the cache and logs what changed."""
+    HWDB comment), rewrites the cache and logs what changed. #251: the
+    page's second form is the type's numbers typed by hand — spares,
+    produced, passed QC — kept in ``Production_counts_<type>.json``."""
     inst = instance_of(request)
     page_url = _rev(request, "explore:production_plan", args=[part_type_id])
     nxt = request.POST.get("next") or request.GET.get("next") or ""
@@ -665,11 +679,39 @@ def explore_production_plan_view(request, part_type_id):
     fallback = None   # the type's plain plan, shown when the consortium has none of its own yet
     if consortium and current is None:
         fallback, _v = production.read_plan(api, part_type_id, rows=listing)
+    typed, tvs = production.read_typed(api, part_type_id, rows=listing, consortium=consortium)   # #251
+    if consortium and typed is None:
+        typed, _v = production.read_typed(api, part_type_id, rows=listing)   # the type's own, until the consortium has its numbers
 
     if request.method == "POST":
         if not can_edit:
             return HttpResponseForbidden("Editing a production plan needs one of the type’s HWDB roles, on a write instance.")
         g = lambda k: (request.POST.get(k) or "").strip()   # noqa: E731
+        if g("form") == "counts":   # #251: the numbers typed by hand, a file of their own
+            new = {k: production._int(g(k)) if g(k) else None for k, _l in production.TYPED_KEYS}
+            bad = [lbl for k, lbl in production.TYPED_KEYS if g(k) and new[k] is None]
+            if bad:
+                messages.error(request, f"{', '.join(bad)} must be {'a whole number' if len(bad) == 1 else 'whole numbers'}.")
+                return redirect(request.get_full_path())
+            actor = activity.actor_of(request)
+            new |= {"updated_by": actor, "updated": timezone.localdate().isoformat()}
+            try:
+                body = production.write_typed(api, part_type_id, new, consortium=consortium)
+            except requests.RequestException as e:
+                messages.error(request, f"HWDB rejected the counts — {_hwdb_error_detail(e)}")
+                return redirect(page_url)
+            if body.get("status") != "OK":
+                messages.error(request, f"HWDB rejected the counts — {body.get('data') or body}")
+                return redirect(page_url)
+            production.cache_typed(inst, part_type_id, new, consortium=consortium)
+            old = typed or {}
+            changed = [f"{lbl.lower()} {'—' if old.get(k) is None else old[k]} → {'—' if new[k] is None else new[k]}"
+                       for k, lbl in production.TYPED_KEYS if old.get(k) != new[k]]
+            activity.log(inst, ActivityEvent.KIND_CURATION,
+                         f"Production counts of {part_type_id}{' for ' + consortium if consortium else ''}: " + (", ".join(changed) or "saved unchanged"),
+                         part_type_id=part_type_id, actor=actor)
+            messages.success(request, f"Counts saved — version {len(tvs) + 1} of {production.typed_name(part_type_id, consortium)}.")
+            return redirect(nxt or (page_url + (f"?{urlencode({'for': consortium})}" if consortium else "")))
         errors = []
         needed = None
         if g("needed"):
@@ -735,6 +777,10 @@ def explore_production_plan_view(request, part_type_id):
         "role_gate": role_gate,
         "next": nxt,
         "file_name": production.plan_name(part_type_id, consortium),
+        "typed": typed,   # #251: the numbers typed by hand; their history is the listing's comments, no fetch
+        "typed_history": [{**v, "version": len(tvs) - i} for i, v in enumerate(tvs[:production.HISTORY_MAX])],
+        "typed_versions": len(tvs),
+        "typed_file": production.typed_name(part_type_id, consortium),
         "consortium": consortium,
         "consortium_name": (cons_node.name if cons_node else "") or consortium,
         "p6": p6.current(),
