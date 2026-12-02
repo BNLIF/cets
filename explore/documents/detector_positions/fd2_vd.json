@@ -1,0 +1,396 @@
+{
+  "format": 1,
+  "detector": {"name": "FD2-VD", "digit": "2"},
+  "document": {"name": "EDMS 3327126 v1.0", "url": "https://edms.cern.ch/document/3327126"},
+  "groups": [
+    ["CRP", ["TCRP", "BCRU", "CEB", "CPP"]],
+    ["Cathode", ["CAT", "PDC", "PDFC"]],
+    ["Walls", ["BCT", "BCB", "PDW", "RMB", "RMF", "FCSM", "FCM"]],
+    ["Roof", ["FCP", "TEP", "BPP", "BDEF", "PDSF", "TCP", "SST"]]
+  ],
+  "families": {
+    "TCRP": {
+      "name": "Top CRP",
+      "prefix": "CRP",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "SC": "South Center", "SS": "South"}
+        },
+        {"key": "unit", "label": "Unit", "options": {"TP": "Top CRP"}}
+      ],
+      "draw": {"plan": "grid"}
+    },
+    "BCRU": {
+      "name": "Bottom CRU",
+      "prefix": "CRP",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "SC": "South Center", "SS": "South"}
+        },
+        {"key": "unit", "label": "Half", "options": {"B1": "1st half", "B2": "2nd half"}}
+      ],
+      "draw": {"plan": "grid", "place": "crp", "placeNote": "B1 on the east side, read off Figure 1."}
+    },
+    "CEB": {
+      "name": "CE box",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "SC": "South Center", "SS": "South"}
+        },
+        {"key": "unit", "label": "Half", "options": {"B1": "1st half", "B2": "2nd half"}},
+        {"key": "box", "label": "Box", "options": "01-12"}
+      ],
+      "draw": {
+        "plan": "grid", "place": "ceb",
+        "placeNote": "Boxes as in Figure 2, seen from above. B1 on the east side, read off Figure 1."
+      }
+    },
+    "CPP": {
+      "name": "CRP patch panel",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "SC": "South Center", "SS": "South"}
+        },
+        {"key": "unit", "label": "Half", "options": {"B1": "1st half", "B2": "2nd half"}},
+        {"key": "pp", "label": "Panel", "options": "01-02"}
+      ],
+      "draw": {
+        "plan": "grid", "place": "cpp",
+        "placeNote": "Panels as in Figure 3, seen from above. B1 on the east side, read off Figure 1."
+      }
+    },
+    "CAT": {
+      "name": "Cathode module",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "SC": "South Center", "SS": "South"}
+        }
+      ],
+      "draw": {"plan": "grid"}
+    },
+    "PDC": {
+      "name": "Cathode PD module",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "SC": "South Center", "SS": "South"}
+        },
+        {
+          "key": "q",
+          "label": "Quadrant",
+          "options": {"NW": "North-West", "NE": "North-East", "SW": "South-West", "SE": "South-East"}
+        }
+      ],
+      "draw": {"plan": "grid", "place": "quad", "placeNote": "North up, as on the plan."}
+    },
+    "PDFC": {
+      "name": "Cathode PD fiber bundle",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "SC": "South Center", "SS": "South"}
+        },
+        {
+          "key": "q",
+          "label": "Quadrant",
+          "options": {"NW": "North-West", "NE": "North-East", "SW": "South-West", "SE": "South-East"}
+        }
+      ],
+      "draw": {"plan": "grid", "place": "quad", "placeNote": "North up, as on the plan."}
+    },
+    "BCT": {
+      "name": "BDE cable tray",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}},
+        {"key": "tray", "label": "Tray", "options": {"W": "West tray", "E": "East tray"}}
+      ],
+      "draw": {"plan": "walls", "place": "stack", "stack": {"col": "tray", "row": null}}
+    },
+    "BCB": {
+      "name": "BDE cable bundle",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}},
+        {"key": "tray", "label": "Tray", "options": {"W": "West tray", "E": "East tray"}},
+        {"key": "bun", "label": "Bundle", "options": "1-4", "note": "1 = furthest from the TCO"}
+      ],
+      "draw": {"plan": "walls", "place": "bundles"}
+    },
+    "PDW": {
+      "name": "Membrane PD module",
+      "types": [],
+      "short": ["00", "21"],
+      "fields": [
+        {
+          "key": "row",
+          "label": "Row",
+          "options": {
+            "00": "east short wall", "01": "row 1", "02": "row 2", "03": "row 3", "04": "row 4", "05": "row 5",
+            "06": "row 6", "07": "row 7", "08": "row 8", "09": "row 9", "10": "row 10", "11": "row 11", "12": "row 12",
+            "13": "row 13", "14": "row 14", "15": "row 15", "16": "row 16", "17": "row 17", "18": "row 18",
+            "19": "row 19", "20": "row 20", "21": "west short wall"
+          },
+          "note": "00 and 21 = short walls"
+        },
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}},
+        {"key": "mod", "label": "Module", "options": "1-8", "note": "1 = top"}
+      ],
+      "draw": {"plan": "walls", "place": "stack", "gapAfter": 4}
+    },
+    "RMB": {
+      "name": "Response monitor bracket",
+      "types": [],
+      "short": ["00", "21"],
+      "fields": [
+        {
+          "key": "row",
+          "label": "Row",
+          "options": {
+            "00": "east short wall", "01": "row 1", "02": "row 2", "03": "row 3", "04": "row 4", "05": "row 5",
+            "06": "row 6", "07": "row 7", "08": "row 8", "09": "row 9", "10": "row 10", "11": "row 11", "12": "row 12",
+            "13": "row 13", "14": "row 14", "15": "row 15", "16": "row 16", "17": "row 17", "18": "row 18",
+            "19": "row 19", "20": "row 20", "21": "west short wall"
+          },
+          "note": "00 and 21 = short walls"
+        },
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}},
+        {"key": "v", "label": "Bracket", "options": {"U": "upper", "L": "lower"}}
+      ],
+      "draw": {"plan": "walls", "place": "stack"}
+    },
+    "RMF": {
+      "name": "Response monitor fiber end",
+      "types": [],
+      "short": ["00", "21"],
+      "fields": [
+        {
+          "key": "row",
+          "label": "Row",
+          "options": {
+            "00": "east short wall", "01": "row 1", "02": "row 2", "03": "row 3", "04": "row 4", "05": "row 5",
+            "06": "row 6", "07": "row 7", "08": "row 8", "09": "row 9", "10": "row 10", "11": "row 11", "12": "row 12",
+            "13": "row 13", "14": "row 14", "15": "row 15", "16": "row 16", "17": "row 17", "18": "row 18",
+            "19": "row 19", "20": "row 20", "21": "west short wall"
+          },
+          "note": "00 and 21 = short walls"
+        },
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}},
+        {"key": "v", "label": "Bracket", "options": {"U": "upper", "L": "lower"}},
+        {"key": "d", "label": "End", "options": {"M": "towards membrane", "C": "towards cathode"}}
+      ],
+      "draw": {"plan": "walls", "place": "stack", "stack": {"row": "v", "col": "d", "both": true}}
+    },
+    "FCSM": {
+      "name": "Field cage super module",
+      "types": [],
+      "short": ["00", "11"],
+      "fields": [
+        {
+          "key": "row",
+          "label": "Row",
+          "options": {
+            "00": "east short wall", "01": "row 1", "02": "row 2", "03": "row 3", "04": "row 4", "05": "row 5",
+            "06": "row 6", "07": "row 7", "08": "row 8", "09": "row 9", "10": "row 10", "11": "west short wall"
+          },
+          "note": "00 and 11 = short walls"
+        },
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}}
+      ],
+      "draw": {"plan": "walls"}
+    },
+    "FCM": {
+      "name": "Field cage module",
+      "types": [],
+      "short": ["00", "11"],
+      "fields": [
+        {
+          "key": "row",
+          "label": "Row",
+          "options": {
+            "00": "east short wall", "01": "row 1", "02": "row 2", "03": "row 3", "04": "row 4", "05": "row 5",
+            "06": "row 6", "07": "row 7", "08": "row 8", "09": "row 9", "10": "row 10", "11": "west short wall"
+          },
+          "note": "00 and 11 = short walls"
+        },
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}},
+        {
+          "key": "panel",
+          "label": "Panel",
+          "options": {"W": "West panel", "E": "East panel"},
+          "alt": {"N": "North column", "S": "South column"}
+        },
+        {"key": "mod", "label": "Module", "options": "1-4", "note": "1 = top"}
+      ],
+      "draw": {"plan": "walls", "place": "stack", "stack": {"row": "mod", "col": "panel"}}
+    },
+    "FCP": {
+      "name": "Field cage penetration",
+      "types": [],
+      "short": ["00", "11"],
+      "bay": {"at": 3, "by": ["row", "wall", "side"], "table": "FCP"},
+      "fields": [
+        {
+          "key": "row",
+          "label": "Row",
+          "options": {
+            "00": "east short wall", "01": "row 1", "02": "row 2", "03": "row 3", "04": "row 4", "05": "row 5",
+            "06": "row 6", "07": "row 7", "08": "row 8", "09": "row 9", "10": "row 10", "11": "west short wall"
+          },
+          "note": "00 and 11 = short walls"
+        },
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}},
+        {
+          "key": "side",
+          "label": "Side",
+          "options": {"W": "West side", "E": "East side"},
+          "alt": {"N": "North side", "S": "South side"}
+        }
+      ],
+      "draw": {"plan": "walls", "place": "stack", "stack": {"col": "side", "row": null}}
+    },
+    "TEP": {
+      "name": "TDE penetration",
+      "types": [],
+      "bay": {"at": 2, "by": ["row", "col"], "table": "TEP"},
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-21", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "CC": "Center", "SC": "South Center", "SS": "South"}
+        }
+      ],
+      "draw": {"plan": "grid"}
+    },
+    "BPP": {
+      "name": "BDE/PDS penetration",
+      "types": [],
+      "bay": {"at": 2, "by": ["row", "wall"], "table": "BPP"},
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}}
+      ],
+      "draw": {"plan": "walls"}
+    },
+    "BDEF": {
+      "name": "BDE flange",
+      "types": [],
+      "bay": {"at": 2, "by": ["row", "wall"], "table": "BPP"},
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}},
+        {"key": "fl", "label": "Flange", "options": "1-2"}
+      ],
+      "draw": {"plan": "walls", "place": "cross", "placeNote": "Flanges as in Figure 23."}
+    },
+    "PDSF": {
+      "name": "PDS flange",
+      "types": [],
+      "bay": {"at": 2, "by": ["row", "wall"], "table": "BPP"},
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-20", "note": "01 = furthest from the TCO"},
+        {"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "South wall"}}
+      ],
+      "draw": {"plan": "walls"}
+    },
+    "TCP": {
+      "name": "Top CRP support penetration",
+      "types": [],
+      "bay": {"at": 2, "by": ["row", "col"], "table": "TCP"},
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-16", "note": "01 = furthest from the TCO"},
+        {
+          "key": "col",
+          "label": "Column",
+          "options": {"NN": "North", "NC": "North Center", "SC": "South Center", "SS": "South"}
+        }
+      ],
+      "draw": {"plan": "grid"}
+    },
+    "SST": {
+      "name": "Top CRP super structure",
+      "types": [],
+      "fields": [
+        {"key": "row", "label": "Row", "options": "01-08", "note": "01 at the east end"},
+        {"key": "wall", "label": "Side", "options": {"N": "North", "S": "South"}}
+      ],
+      "draw": {"plan": "grid", "spanW": [1, 3, 3, 3, 3, 3, 3, 1]}
+    }
+  },
+  "tables": {
+    "BPP": {
+      "01N": "O03", "01S": "A03", "02N": "O05", "02S": "A05", "03N": "O07", "03S": "A07", "04N": "O09", "04S": "A09",
+      "05N": "O10", "05S": "A10", "06N": "O12", "06S": "A12", "07N": "O14", "07S": "A14", "08N": "O16", "08S": "A16",
+      "09N": "O18", "09S": "A18", "10N": "O20", "10S": "A20", "11N": "O22", "11S": "A22", "12N": "O24", "12S": "A24",
+      "13N": "O25", "13S": "A25", "14N": "O27", "14S": "A27", "15N": "O29", "15S": "A29", "16N": "O31", "16S": "A31",
+      "17N": "O33", "17S": "A33", "18N": "O35", "18S": "A35", "19N": "O37", "19S": "A37", "20N": "O39", "20S": "A39"
+    },
+    "TEP": {
+      "01NN": "O02", "01NC": "L02", "01CC": "H02", "01SC": "D02", "01SS": "A02", "02NN": "O04", "02NC": "L04",
+      "02CC": "H04", "02SC": "D04", "02SS": "A04", "03NN": "O06", "03NC": "L06", "03CC": "H06", "03SC": "D06",
+      "03SS": "A06", "04NN": "O08", "04NC": "L08", "04CC": "H08", "04SC": "D08", "04SS": "A08", "05NN": "O09",
+      "05NC": "L09", "05CC": "H09", "05SC": "D09", "05SS": "A09", "06NN": "O11", "06NC": "L11", "06CC": "H11",
+      "06SC": "D11", "06SS": "A11", "07NN": "O13", "07NC": "L13", "07CC": "H13", "07SC": "D13", "07SS": "A13",
+      "08NN": "O15", "08NC": "L15", "08CC": "H15", "08SC": "D15", "08SS": "A15", "09NN": "O17", "09NC": "L17",
+      "09CC": "H17", "09SC": "D17", "09SS": "A17", "10NN": "O19", "10NC": "L19", "10CC": "H19", "10SC": "D19",
+      "10SS": "A19", "11NN": "O21", "11NC": "L21", "11CC": "H21", "11SC": "D21", "11SS": "A21", "12NN": "O23",
+      "12NC": "L23", "12CC": "H23", "12SC": "D23", "12SS": "A23", "13NN": "O24", "13NC": "L24", "13CC": "H24",
+      "13SC": "D24", "13SS": "A24", "14NN": "O26", "14NC": "L26", "14CC": "H26", "14SC": "D26", "14SS": "A26",
+      "15NN": "O28", "15NC": "L28", "15CC": "H28", "15SC": "D28", "15SS": "A28", "16NN": "O30", "16NC": "L30",
+      "16CC": "H30", "16SC": "D30", "16SS": "A30", "17NN": "O32", "17NC": "L32", "17CC": "H32", "17SC": "D32",
+      "17SS": "A32", "18NN": "O34", "18NC": "L34", "18CC": "H34", "18SC": "D34", "18SS": "A34", "19NN": "O36",
+      "19NC": "L36", "19CC": "H36", "19SC": "D36", "19SS": "A36", "20NN": "O38", "20NC": "L38", "20CC": "H38",
+      "20SC": "D38", "20SS": "A38", "21NN": "O39", "21NC": "L39", "21CC": "H39", "21SC": "D39", "21SS": "A39"
+    },
+    "TCP": {
+      "01NN": "N02", "01NC": "J02", "01SC": "F02", "01SS": "B02", "02NN": "N03", "02NC": "J03", "02SC": "F03",
+      "02SS": "B03", "03NN": "N05", "03NC": "J05", "03SC": "F05", "03SS": "B05", "04NN": "N08", "04NC": "J08",
+      "04SC": "F08", "04SS": "B08", "05NN": "N11", "05NC": "J11", "05SC": "F11", "05SS": "B11", "06NN": "N14",
+      "06NC": "J14", "06SC": "F14", "06SS": "B14", "07NN": "N16", "07NC": "J16", "07SC": "F16", "07SS": "B16",
+      "08NN": "N19", "08NC": "J19", "08SC": "F19", "08SS": "B19", "09NN": "N22", "09NC": "J22", "09SC": "F22",
+      "09SS": "B22", "10NN": "N25", "10NC": "J25", "10SC": "F25", "10SS": "B25", "11NN": "N28", "11NC": "J28",
+      "11SC": "F28", "11SS": "B28", "12NN": "N31", "12NC": "J31", "12SC": "F31", "12SS": "B31", "13NN": "N33",
+      "13NC": "J33", "13SC": "F33", "13SS": "B33", "14NN": "N36", "14NC": "J36", "14SC": "F36", "14SS": "B36",
+      "15NN": "N38", "15NC": "J38", "15SC": "F38", "15SS": "B38", "16NN": "N39", "16NC": "J39", "16SC": "F39",
+      "16SS": "B39"
+    },
+    "FCP": {
+      "00NN": "N02", "00NS": "K02", "00SN": "E02", "00SS": "B02", "01NW": "O05", "01NE": "O03", "01SW": "A05",
+      "01SE": "A03", "02NW": "O08", "02NE": "O07", "02SW": "A08", "02SE": "A07", "03NW": "O12", "03NE": "O10",
+      "03SW": "A12", "03SE": "A10", "04NW": "O16", "04NE": "O14", "04SW": "A16", "04SE": "A14", "05NW": "O20",
+      "05NE": "O18", "05SW": "A20", "05SE": "A18", "06NW": "O23", "06NE": "O22", "06SW": "A23", "06SE": "A22",
+      "07NW": "O27", "07NE": "O25", "07SW": "A27", "07SE": "A25", "08NW": "O31", "08NE": "O29", "08SW": "A31",
+      "08SE": "A29", "09NW": "O35", "09NE": "O33", "09SW": "A35", "09SE": "A33", "10NW": "O38", "10NE": "O37",
+      "10SW": "A38", "10SE": "A37", "11NN": "N39", "11NS": "K39", "11SN": "E39", "11SS": "B39"
+    }
+  }
+}

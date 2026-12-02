@@ -39,14 +39,14 @@ from hwdb.fnal import session as fnal_session
 from hwdb.fnal.bearer import FnalLinkRequired, FnalUnavailable, mint_for, verify_link
 
 from . import (activity, cabling, charts, checklistforms, checklists, curation, events, p6,
-               execsummary, installation, itemsedit, labels, navigation, ops, parts, plotting, production,
+               execsummary, installation, itemsedit, labels, navigation, ops, parts, plotting, positions, production,
                scanning, sheetupload, shipdocs, watches)
 from .auth import fnal_login_required, provision_and_login
 from .events import physics_date_field, refresh_component_row, sync_test_events
 from .hierarchy import sync_hierarchy, sync_system
 from .instances import instance_of, namespace_of
 from .models import (ChildMintSetting, ConsortiumTypeOverride, 
-    ActivityEvent, BoxChecklist, ChecklistBookmark, ChecklistDraft, HierarchyNode,
+    ActivityEvent, BoxChecklist, ChecklistBookmark, ChecklistDraft, DetectorPositions, HierarchyNode,
     InstallationMap, InstallationPlan, InstitutionPref, P6Activity, ProductionList, ProductionPlan, SheetJob, ShippingTypeOverride,
     HierarchySyncState, HwdbComponentEvent, HwdbTestEvent, PackScan, ShipmentItem, TestDateSetting,
 )
@@ -1064,6 +1064,7 @@ def explore_installation_plan_view(request, part_type_id):
         "edit_url": _rev(request, "explore:installation_edit", args=[part_type_id]),
         "units_url": _rev(request, "explore:installation_units", args=[part_type_id]),
         "map_url": _installation_map_url(request, part_type_id, steps),
+        "positions_url": _rev(request, "explore:installation_positions", args=[part_type_id]),
         "can_edit": can_edit,   # the edit page applies the type's roles itself
         "file_name": installation.plan_name(part_type_id),
         **installation.summary(rows),
@@ -1175,6 +1176,96 @@ def explore_installation_units_view(request, part_type_id, group=""):
         "steps": [r for r in rows if r["kind"] == "step" and r["parts"]],
         "has_plan": steps is not None,
         "map_url": _installation_map_url(request, part_type_id, steps),
+        "positions_url": _rev(request, "explore:installation_positions", args=[part_type_id]),
+    })
+
+
+@login_not_required
+@fnal_login_required
+def explore_installation_positions_view(request, part_type_id):
+    """#241 (Chao + Hajime 2026-12): a detector's catalogue of Detector
+    Positions — the type image ``Detector_positions_<type>.json``, listed
+    as its families with how many positions each names. The open looks at
+    the type's images and loads the catalogue only when a version newer
+    than the local copy (``DetectorPositions``) is there; the names are
+    worked out from the copy. A type without one is offered a seed — the
+    FD2-VD naming convention — whose POST writes the first version, gated
+    on the type's roles."""
+    inst = instance_of(request)
+    page_url = _rev(request, "explore:installation_positions", args=[part_type_id])
+    try:
+        bearer = mint_for(request)
+    except FnalLinkRequired:
+        link = reverse("hwdb:link")
+        return redirect(f"{link}?{urlencode({'next': page_url, 'reason': 'expired'})}")
+    except FnalUnavailable:
+        messages.error(request, FNAL_UNAVAILABLE)
+        return redirect(_rev(request, "explore:installation_overview"))
+    api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    row = DetectorPositions.for_instance(inst).filter(part_type_id=part_type_id).first()
+    role_gate = _type_role_gate(request, inst, api, part_type_id) if inst in settings.HWDB_WRITE_INSTANCES else None
+    can_edit = inst in settings.HWDB_WRITE_INSTANCES and role_gate is None
+
+    if request.method == "POST":
+        name = request.POST.get("seed") or ""
+        if not can_edit:
+            return HttpResponseForbidden("Detector positions are written with one of the type’s HWDB roles, on a write instance.")
+        if name not in positions.SEEDS:
+            return HttpResponseBadRequest("No such seed.")
+        try:   # read strictly: a listing that failed must not pass for a type without a catalogue
+            images = api.get_component_type_images(part_type_id).get("data") or []
+        except requests.RequestException as e:
+            messages.error(request, f"HWDB could not be read — {_hwdb_error_detail(e)}")
+            return redirect(page_url)
+        if production.versions(images, positions.file_name(part_type_id)):
+            messages.error(request, "This type has detector positions already.")
+            return redirect(page_url)
+        actor = activity.actor_of(request)
+        try:
+            body = positions.write(api, part_type_id, positions.seed(name), f"Started from {positions.SEEDS[name]}",
+                                   actor, timezone.localdate().isoformat())
+            ok, why = body.get("status") == "OK", body.get("data") or body
+        except requests.RequestException as e:
+            ok, why = False, _hwdb_error_detail(e)
+        if ok:
+            activity.log(inst, ActivityEvent.KIND_CURATION,
+                         f"Detector positions of {part_type_id} started from {positions.SEEDS[name]}",
+                         part_type_id=part_type_id, actor=actor)
+            messages.success(request, f"Saved to HWDB — {positions.file_name(part_type_id)}.")
+        else:
+            messages.error(request, f"HWDB rejected the file — {why}")
+        return redirect(page_url)   # the open that follows reads the file back into the local copy
+
+    raw, vs = positions.read(api, part_type_id, known=row.image_id if row else "")
+    if raw is not None:
+        positions.cache(inst, part_type_id, raw, vs[0]["image_id"])
+    elif vs and not (row and row.image_id == vs[0]["image_id"]):
+        messages.error(request, "The newest version in HWDB could not be read.")
+    cat = positions.cached(inst, part_type_id)
+    groups = positions.summary(cat) if cat else []
+    node = HierarchyNode.for_instance(inst).filter(
+        level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
+    return render(request, "explore/installation_positions.html", {
+        "active_nav": "installation",
+        "sidebar": navigation.sidebar_tree(inst, {}),
+        "side_hidden": True,
+        "part_type_id": part_type_id,
+        "type_name": (node.name if node else "") or part_type_id,
+        "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
+        "plan_url": _rev(request, "explore:installation_plan", args=[part_type_id]),
+        "units_url": _rev(request, "explore:installation_units", args=[part_type_id]),
+        "map_url": _rev(request, "explore:installation_map", args=[part_type_id]),
+        "can_edit": can_edit,
+        "role_gate": role_gate,
+        "cat": cat,
+        "groups": groups,
+        "n_families": sum(len(g["families"]) for g in groups),
+        "n_positions": sum(f["n"] for g in groups for f in g["families"]),
+        "problems": positions.problems(cat) if cat else [],
+        "last": vs[0] if vs else None,
+        "n_versions": len(vs),
+        "file_name": positions.file_name(part_type_id),
+        "seeds": sorted(positions.SEEDS.items()),
     })
 
 
@@ -1269,6 +1360,7 @@ def explore_installation_map_view(request, part_type_id):
         "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
         "plan_url": plan_url,
         "units_url": _rev(request, "explore:installation_units", args=[part_type_id]),
+        "positions_url": _rev(request, "explore:installation_positions", args=[part_type_id]),
         "can_edit": can_edit,
         "role_gate": role_gate,
         "synced": bool(row and row.synced),

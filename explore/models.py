@@ -891,6 +891,27 @@ class InstallationMap(InstanceScoped):
         return f"{self.instance}:{self.part_type_id} installation map"
 
 
+class DetectorPositions(InstanceScoped):
+    """#241: a detector's catalogue of Detector Positions — its
+    ``Detector_positions_<type>.json`` image in HWDB as last read
+    (``data``, the file as stored; ``image_id``, which version) — so pages
+    list names without an HWDB call. Rewritten by a save and by a read of
+    the catalogue's page that finds a newer version (``positions.py``)."""
+
+    part_type_id = models.CharField(max_length=20, db_index=True)
+    data = models.JSONField(default=dict)
+    image_id = models.CharField(max_length=64, blank=True, default="")
+    read_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["part_type_id"]
+        constraints = [models.UniqueConstraint(
+            fields=["instance", "part_type_id"], name="uniq_detector_positions")]
+
+    def __str__(self):
+        return f"{self.instance}:{self.part_type_id} detector positions"
+
+
 class P6Upload(models.Model):
     """#206 (Anselmo 2026-10-20): the project's P6 schedule as last
     uploaded — the monthly ``Float_Chart_Activities_Combined.xlsx`` the
