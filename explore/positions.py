@@ -24,6 +24,19 @@ the fields ``by``, and the field index ``at`` which the value goes in
 On the rows a family lists as ``short`` (the short walls) a field's
 ``alt`` options stand in for its own. ``draw`` is the page's drawing
 hints, carried through untouched.
+
+Items (#243). A family lists the component ``types`` whose items go to
+its positions — one as a rule, alternatives where a place takes several,
+none where no HWDB item stands for the place. An item is at a position
+when its Item Specs say so: ``DATA["Detector Position"]`` (``KEY``), the
+name alone — HWDB is where it is true, and its Specs versions are the
+history. For the pages, ``DetectorPositionItem`` is who is where as the
+Explorer last knew: a row written with each Install / Remove / Move made
+here (``place`` / ``clear``), the whole of it rebuilt from HWDB on
+request (``held`` per linked type → ``rebuild``). One specific position,
+one item is the Explorer's rule alone — HWDB does not know it — so
+``state`` also says what breaks it: a position two items name, and a
+name the catalogue does not have.
 """
 
 from __future__ import annotations
@@ -34,11 +47,13 @@ import re
 from pathlib import Path
 
 from . import production
-from .models import DetectorPositions
+from .models import DetectorPositionItem, DetectorPositions
 
 PTID_RX = production.PTID_RX
 SEEDS = {"fd2_vd": "FD2-VD (EDMS 3327126 v1.0)"}   # seed file → what the offer calls it
 _SEED_DIR = Path(__file__).parent / "documents" / "detector_positions"
+KEY = "Detector Position"   # in an item's Item Specs DATA — the name is not yet agreed with Hajime
+HELD_PAGES = 40             # listing calls (500 items each) a linked type's items are read in, at most
 _RANGE_RX = re.compile(r"^(\d+)\s*-\s*(\d+)$")
 _HEAD_RX = re.compile(r"^([A-Z]+)(\d)")
 _BAY_RX = re.compile(r"^-?([A-Z]\d\d)-?")
@@ -269,3 +284,102 @@ def cached(inst: str, part_type_id: str) -> dict | None:
     own reads."""
     row = DetectorPositions.for_instance(inst).filter(part_type_id=part_type_id).first()
     return normalize(row.data) if row else None
+
+
+def latest(api, part_type_id: str, have: DetectorPositions | None) -> dict | None:
+    """The newest catalogue as stored, for a write that changes it: the
+    type's images are read strictly — a listing that fails raises, it
+    must not pass for the local copy being current — and the file is
+    loaded only when it is not the one the copy holds. None when the
+    type has none, or the newest could not be loaded."""
+    vs = production.versions(api.get_component_type_images(part_type_id).get("data") or [], file_name(part_type_id))
+    if not vs:
+        return None
+    return have.data if have and have.image_id == vs[0]["image_id"] else production._load(api, vs[0]["image_id"])
+
+
+# ---- items (#243) -------------------------------------------------------------
+
+def types_of(cat: dict) -> list[str]:
+    """Every component type some family takes, each once."""
+    return list(dict.fromkeys(t for f in cat["families"].values() for t in f["types"]))
+
+
+def families_of(cat: dict, part_type_id: str) -> list[str]:
+    return [k for g in cat["groups"] for k in g[1] if part_type_id in cat["families"][k]["types"]]
+
+
+def detector_of(inst: str, part_type_id: str) -> str:
+    """The detector type whose catalogue has a family taking this type,
+    "" for none — off the local copies, read as stored."""
+    for row in DetectorPositions.for_instance(inst).order_by("part_type_id"):
+        fams = row.data.get("families") if isinstance(row.data, dict) else None
+        if any(isinstance(f, dict) and part_type_id in (f.get("types") or [])
+               for f in (fams.values() if isinstance(fams, dict) else [])):
+            return row.part_type_id
+    return ""
+
+
+def position_of(comp: dict) -> str:
+    """The Detector Position an item record's latest Item Specs name; ""
+    for none. A listing row carries the same specifications."""
+    specs = comp.get("specifications")
+    specs = specs[-1] if isinstance(specs, list) and specs else specs
+    data = specs.get("DATA") if isinstance(specs, dict) else None
+    value = data.get(KEY) if isinstance(data, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def held(api, part_type_id: str) -> list[tuple[str, str]]:
+    """``[(part id, position)]`` — the type's items whose Specs name a
+    position, off its live listing, a page of 500 a call. Raises what the
+    client raises, and on a type with more than ``HELD_PAGES`` pages: half
+    a type must not pass for the whole."""
+    out = []
+    for page in range(1, HELD_PAGES + 1):
+        body = api._make_request("GET", f"component-types/{part_type_id}/components", params={"page": page, "size": 500})
+        rows = body.get("data") or []
+        out += [(r["part_id"], position_of(r)) for r in rows if isinstance(r, dict) and r.get("part_id") and position_of(r)]
+        if not rows or page >= ((body.get("pagination") or {}).get("pages") or 1):
+            return out
+    raise ValueError(f"{part_type_id} has more than {HELD_PAGES * 500} items")
+
+
+def place(inst: str, detector: str, part_id: str, name: str, who: str = "") -> None:
+    """The item is at ``name`` now — and nowhere else in this detector."""
+    DetectorPositionItem.objects.update_or_create(
+        instance=inst, detector=detector, part_id=part_id,
+        defaults={"position": name, "part_type_id": part_id.rsplit("-", 1)[0], "set_by": who})
+
+
+def clear(inst: str, detector: str, part_id: str) -> None:
+    DetectorPositionItem.objects.filter(instance=inst, detector=detector, part_id=part_id).delete()
+
+
+def rebuild(inst: str, detector: str, found: dict) -> None:
+    """The table as HWDB has it: ``found`` is ``{type id: held(...)}``; a
+    type that could not be read (None) keeps its rows. Rows of types no
+    family takes any more go."""
+    rows = DetectorPositionItem.objects.filter(instance=inst, detector=detector)
+    rows.exclude(part_type_id__in=[t for t, got in found.items() if got is None]).delete()
+    DetectorPositionItem.objects.bulk_create(
+        [DetectorPositionItem(instance=inst, detector=detector, part_id=pid, position=name, part_type_id=t)
+         for t, got in found.items() if got is not None for pid, name in dict(got).items()])
+
+
+def state(cat: dict, inst: str, detector: str) -> dict:
+    """Who is where, for the pages: ``held`` ``{position: part id}`` of
+    the catalogue's names; ``twice`` the positions more than one item
+    names (the first by part id holds it), ``unknown`` the items naming
+    what the catalogue does not have."""
+    known = {n for k in cat["families"] for n in names(cat, k)}
+    out = {"held": {}, "twice": {}, "unknown": []}
+    for pid, name in (DetectorPositionItem.for_instance(inst).filter(detector=detector)
+                      .order_by("part_id").values_list("part_id", "position")):
+        if name not in known:
+            out["unknown"].append({"part_id": pid, "position": name})
+        elif name in out["held"]:
+            out["twice"].setdefault(name, [out["held"][name]]).append(pid)
+        else:
+            out["held"][name] = pid
+    return out

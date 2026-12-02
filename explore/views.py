@@ -20,6 +20,7 @@ from django.contrib.auth.decorators import login_not_required
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db.models import Count, F, OuterRef, Q, Subquery
+from django.middleware.csrf import get_token
 from django.http import (
     Http404, HttpResponse, HttpResponseBadRequest, HttpResponseForbidden,
     JsonResponse,
@@ -46,7 +47,7 @@ from .events import physics_date_field, refresh_component_row, sync_test_events
 from .hierarchy import sync_hierarchy, sync_system
 from .instances import instance_of, namespace_of
 from .models import (ChildMintSetting, ConsortiumTypeOverride, 
-    ActivityEvent, BoxChecklist, ChecklistBookmark, ChecklistDraft, DetectorPositions, HierarchyNode,
+    ActivityEvent, BoxChecklist, ChecklistBookmark, ChecklistDraft, DetectorPositionItem, DetectorPositions, HierarchyNode,
     InstallationMap, InstallationPlan, InstitutionPref, P6Activity, ProductionList, ProductionPlan, SheetJob, ShippingTypeOverride,
     HierarchySyncState, HwdbComponentEvent, HwdbTestEvent, PackScan, ShipmentItem, TestDateSetting,
 )
@@ -1180,18 +1181,153 @@ def explore_installation_units_view(request, part_type_id, group=""):
     })
 
 
+_POS_PID_RX = re.compile(r"^[A-Z]\d{11}-\d{5}$")
+_POS_ITEMS = 50   # items the Install dialog lists at a time
+
+
+def _positions_seed(request, api, inst, part_type_id) -> None:
+    """``seed=<name>``: the first version of a type's catalogue, from a
+    seed file; its outcome flashed."""
+    name = request.POST.get("seed") or ""
+    try:   # read strictly: a listing that failed must not pass for a type without a catalogue
+        images = api.get_component_type_images(part_type_id).get("data") or []
+    except requests.RequestException as e:
+        messages.error(request, f"HWDB could not be read — {_hwdb_error_detail(e)}")
+        return
+    if production.versions(images, positions.file_name(part_type_id)):
+        messages.error(request, "This type has detector positions already.")
+        return
+    actor = activity.actor_of(request)
+    try:
+        body = positions.write(api, part_type_id, positions.seed(name), f"Started from {positions.SEEDS[name]}",
+                               actor, timezone.localdate().isoformat())
+        ok, why = body.get("status") == "OK", body.get("data") or body
+    except requests.RequestException as e:
+        ok, why = False, _hwdb_error_detail(e)
+    if ok:
+        activity.log(inst, ActivityEvent.KIND_CURATION,
+                     f"Detector positions of {part_type_id} started from {positions.SEEDS[name]}",
+                     part_type_id=part_type_id, actor=actor)
+        messages.success(request, f"Saved to HWDB — {positions.file_name(part_type_id)}.")
+    else:
+        messages.error(request, f"HWDB rejected the file — {why}")
+
+
+def _positions_link(request, api, inst, part_type_id, row):
+    """``action=link``: the family ``family`` takes the component type
+    ``type`` (``on=0``: no longer) — a new version of the catalogue, the
+    change its reason. The newest file in HWDB is what is changed, read
+    strictly, so a version saved elsewhere is not written over."""
+    key, tid, on = request.POST.get("family") or "", (request.POST.get("type") or "").strip().upper(), request.POST.get("on") != "0"
+    if not _PTID_RX.match(tid):
+        return JsonResponse({"error": "A type id is a letter and 11 digits."}, status=400)
+    try:
+        raw = positions.latest(api, part_type_id, row)
+    except requests.RequestException as e:
+        return JsonResponse({"error": f"HWDB could not be read — {_hwdb_error_detail(e)}"}, status=502)
+    fam = (raw.get("families") or {}).get(key) if isinstance(raw, dict) else None
+    if not isinstance(fam, dict):
+        return JsonResponse({"error": "The positions in HWDB have changed — reload the page."}, status=409)
+    old = [str(t) for t in fam.get("types") or []]
+    new = [t for t in old if t != tid] + ([tid] if on else [])
+    name = production.names(inst, [tid]).get(tid) or ""
+    if new != old:
+        raw = {**raw, "families": {**raw["families"], key: {**fam, "types": new}}}
+        reason = f"{key} linked to {tid} {name}".strip() if on else f"{key} no longer takes {tid}"
+        actor = activity.actor_of(request)
+        try:
+            body = positions.write(api, part_type_id, raw, reason, actor, timezone.localdate().isoformat())
+            ok, why = body.get("status") == "OK", body.get("data") or body
+        except requests.RequestException as e:
+            ok, why = False, _hwdb_error_detail(e)
+        if not ok:
+            return JsonResponse({"error": f"HWDB rejected the file — {why}"}, status=502)
+        positions.cache(inst, part_type_id, raw, str(body.get("image_id") or ""))
+        activity.log(inst, ActivityEvent.KIND_CURATION, f"Detector positions of {part_type_id}: {reason}",
+                     part_type_id=part_type_id, actor=actor)
+    return JsonResponse({"ok": True, "types": new, "name": name})
+
+
+def _positions_place(request, api, inst, part_type_id, cat):
+    """``action=install`` / ``action=remove``: the item ``part_id`` at the
+    position ``position`` — its Item Specs' ``DATA["Detector Position"]``
+    written or dropped, the rest as read, and the table told. Gated on the
+    item's type's roles, as any write of the item. Install is refused for
+    a type the family does not take and for a position another item
+    holds; an item that HWDB has at another position is asked about first
+    (``{"at": …}``) and moved with ``move=1``. Every answer past the
+    item's read carries ``positions.state``."""
+    pid, removing = (request.POST.get("part_id") or "").strip().upper(), request.POST.get("action") == "remove"
+    if not _POS_PID_RX.match(pid):
+        return JsonResponse({"error": "Not a PID"}, status=400)
+    key, picks, err = positions.parse(cat, request.POST.get("position") or "")
+    if err:
+        return JsonResponse({"error": err}, status=400)
+    name, fam, ptid = positions.name_of(cat, key, picks), cat["families"][key], pid.rsplit("-", 1)[0]
+    if not removing and ptid not in fam["types"]:
+        return JsonResponse({"error": f"{pid} is not of a type {fam['name']} takes"}, status=400)
+    gate = _type_role_gate(request, inst, api, ptid)
+    if gate:
+        return JsonResponse({"error": "Writing this item needs one of its type’s HWDB roles: " + ", ".join(gate["required"])}, status=403)
+    try:
+        now = positions.position_of(api.get_component(pid).get("data") or {})   # where HWDB has the item
+    except requests.RequestException as e:
+        return JsonResponse({"error": f"{pid} could not be read — {_hwdb_error_detail(e)}"}, status=502)
+    actor = activity.actor_of(request)
+
+    def answer(status=200, **kw):   # with who is where as the table has it now: the page redraws from it
+        return JsonResponse({**kw, **positions.state(cat, inst, part_type_id)}, status=status)
+
+    if now:   # the table learns what HWDB says of the item, whatever follows
+        positions.place(inst, part_type_id, pid, now)
+    else:
+        positions.clear(inst, part_type_id, pid)
+    if removing:
+        if now != name:
+            return answer(409, error=f"{pid} is at {now}, not {name}" if now else f"{pid} has no position in HWDB")
+        err = _patch_spec_data(api, pid, {}, owned={positions.KEY})
+        if err:
+            return answer(502, error=f"HWDB did not take it — {err}")
+        positions.clear(inst, part_type_id, pid)
+        activity.log(inst, ActivityEvent.KIND_SPEC, f"{pid} removed from {name}", part_id=pid, part_type_id=ptid, actor=actor)
+        return answer(ok=True)
+    holder = (DetectorPositionItem.for_instance(inst).filter(detector=part_type_id, position=name)
+              .exclude(part_id=pid).values_list("part_id", flat=True).first())
+    if holder:
+        return answer(409, error=f"{name} is held by {holder}")
+    if now == name:   # HWDB has it there already: the table was behind
+        return answer(ok=True)
+    if now and request.POST.get("move") != "1":
+        return answer(at=now)
+    err = _ensure_spec_data(request, api, ptid) or _patch_spec_data(api, pid, {positions.KEY: name}, owned={positions.KEY})
+    if err:
+        return answer(502, error=f"HWDB did not take it — {err}")
+    positions.place(inst, part_type_id, pid, name, actor)
+    activity.log(inst, ActivityEvent.KIND_SPEC,
+                 f"{pid} moved from {now} to {name}" if now else f"{pid} installed at {name}",
+                 part_id=pid, part_type_id=ptid, actor=actor)
+    return answer(ok=True, moved=now)
+
+
 @login_not_required
 @fnal_login_required
 def explore_installation_positions_view(request, part_type_id):
-    """#241, #242 (Chao + Hajime 2026-12): a detector's Detector Positions
+    """#241–#243 (Chao + Hajime 2026-12): a detector's Detector Positions
     — the page draws them from the catalogue, the type image
     ``Detector_positions_<type>.json``: families, the plan of the
     detector, the picked place, the name built or typed (``?pos=<name>``
-    opens it at that position). The open looks at the type's images and
-    loads the catalogue only when a version newer than the local copy
-    (``DetectorPositions``) is there. A type without one is offered a
-    seed — the FD2-VD naming convention — whose POST writes the first
-    version, gated on the type's roles."""
+    opens it at that position, ``?item=<pid>`` with that item ready to
+    install), each position with the item at it. The open looks at the
+    type's images and loads the catalogue only when a version newer than
+    the local copy (``DetectorPositions``) is there; who is where comes
+    from the local table. A type without a catalogue is offered a seed.
+
+    POST: ``seed`` writes the first version; ``action=link`` gives a
+    family a component type — both gated on the type's roles;
+    ``action=install`` / ``remove`` write an item's position, gated on
+    the item's type's roles; ``action=refresh`` rebuilds the table from
+    HWDB, one listing per linked type. ``?items=<family>`` is the Install
+    dialog's list: the family's types' mirrored items without a position."""
     inst = instance_of(request)
     page_url = _rev(request, "explore:installation_positions", args=[part_type_id])
     try:
@@ -1204,45 +1340,51 @@ def explore_installation_positions_view(request, part_type_id):
         return redirect(_rev(request, "explore:installation_overview"))
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
     row = DetectorPositions.for_instance(inst).filter(part_type_id=part_type_id).first()
-    role_gate = _type_role_gate(request, inst, api, part_type_id) if inst in settings.HWDB_WRITE_INSTANCES else None
-    can_edit = inst in settings.HWDB_WRITE_INSTANCES and role_gate is None
+    cat = positions.normalize(row.data) if row else None
+    writable = inst in settings.HWDB_WRITE_INSTANCES
 
+    if cat and request.GET.get("items"):
+        fam = cat["families"].get(request.GET["items"])
+        if not fam:
+            return HttpResponseBadRequest("No such family.")
+        q = (request.GET.get("q") or "").strip()
+        qs = (HwdbComponentEvent.for_instance(inst).filter(part_type_id__in=fam["types"])
+              .exclude(part_id__in=DetectorPositionItem.for_instance(inst).filter(detector=part_type_id).values("part_id")))
+        if q:
+            qs = qs.filter(Q(part_id__icontains=q) | Q(serial_number__icontains=q))
+        items = list(qs.order_by("part_id").values("part_id", "status", "institution", "serial_number")[:_POS_ITEMS + 1])
+        return JsonResponse({"items": items[:_POS_ITEMS], "more": len(items) > _POS_ITEMS})
+
+    action = request.POST.get("action") or ""
+    if request.method == "POST" and cat and action in ("install", "remove", "refresh"):
+        if action == "refresh":   # a read of HWDB into the local table: anyone signed in
+            tids = positions.types_of(cat)
+            got = parts.fetch_map(api, positions.held, tids)
+            positions.rebuild(inst, part_type_id, {t: got.get(t) for t in tids})
+            return JsonResponse({"ok": True, **positions.state(cat, inst, part_type_id),
+                                 "failed": [t for t in tids if got.get(t) is None]})
+        if not writable:
+            return JsonResponse({"error": "This HWDB is read-only here."}, status=403)
+        return _positions_place(request, api, inst, part_type_id, cat)
+
+    role_gate = _type_role_gate(request, inst, api, part_type_id) if writable else None
+    can_edit = writable and role_gate is None
     if request.method == "POST":
-        name = request.POST.get("seed") or ""
         if not can_edit:
             return HttpResponseForbidden("Detector positions are written with one of the type’s HWDB roles, on a write instance.")
-        if name not in positions.SEEDS:
+        if action == "link" and cat:
+            return _positions_link(request, api, inst, part_type_id, row)
+        if (request.POST.get("seed") or "") not in positions.SEEDS:
             return HttpResponseBadRequest("No such seed.")
-        try:   # read strictly: a listing that failed must not pass for a type without a catalogue
-            images = api.get_component_type_images(part_type_id).get("data") or []
-        except requests.RequestException as e:
-            messages.error(request, f"HWDB could not be read — {_hwdb_error_detail(e)}")
-            return redirect(page_url)
-        if production.versions(images, positions.file_name(part_type_id)):
-            messages.error(request, "This type has detector positions already.")
-            return redirect(page_url)
-        actor = activity.actor_of(request)
-        try:
-            body = positions.write(api, part_type_id, positions.seed(name), f"Started from {positions.SEEDS[name]}",
-                                   actor, timezone.localdate().isoformat())
-            ok, why = body.get("status") == "OK", body.get("data") or body
-        except requests.RequestException as e:
-            ok, why = False, _hwdb_error_detail(e)
-        if ok:
-            activity.log(inst, ActivityEvent.KIND_CURATION,
-                         f"Detector positions of {part_type_id} started from {positions.SEEDS[name]}",
-                         part_type_id=part_type_id, actor=actor)
-            messages.success(request, f"Saved to HWDB — {positions.file_name(part_type_id)}.")
-        else:
-            messages.error(request, f"HWDB rejected the file — {why}")
+        _positions_seed(request, api, inst, part_type_id)
         return redirect(page_url)   # the open that follows reads the file back into the local copy
 
     raw, vs = positions.read(api, part_type_id, known=row.image_id if row else "")
     if raw is not None:
         positions.cache(inst, part_type_id, raw, vs[0]["image_id"])
+        cat = positions.normalize(raw)
     elif vs and not (row and row.image_id == vs[0]["image_id"]):
         messages.error(request, "The newest version in HWDB could not be read.")
-    cat = positions.cached(inst, part_type_id)
     node = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
     return render(request, "explore/installation_positions.html", {
@@ -1258,7 +1400,15 @@ def explore_installation_positions_view(request, part_type_id):
         "can_edit": can_edit,
         "role_gate": role_gate,
         "cat": cat,
-        "page": {"cat": cat, "pos": request.GET.get("pos") or ""},
+        "page": cat and {
+            "cat": cat, "pos": request.GET.get("pos") or "", "item": (request.GET.get("item") or "").strip().upper(),
+            **positions.state(cat, inst, part_type_id),
+            "names": production.names(inst, positions.types_of(cat)),
+            "can_link": can_edit, "can_place": writable, "csrf": get_token(request),
+            "page_url": page_url, "search": _rev(request, "explore:search_api"),
+            "type_url": _rev(request, "explore:home") + "?node=",
+            "part_url": _rev(request, "explore:part", args=["X00000000000-00000"]),
+        },
         "n_families": len(cat["families"]) if cat else 0,
         "n_positions": sum(len(positions.names(cat, k)) for k in cat["families"]) if cat else 0,
         "problems": positions.problems(cat) if cat else [],
@@ -3252,6 +3402,9 @@ def explore_part_view(request, part_id):
     # renders in ?edit=1 mode so the default render costs nothing extra.
     can_edit_item = inst in settings.HWDB_WRITE_INSTANCES
     editing = can_edit_item and request.GET.get("edit") == "1"
+    # #243: the Detector Positions page of the detector whose catalogue takes this item's type
+    detector = positions.detector_of(inst, ptid)
+    positions_url = _rev(request, "explore:installation_positions", args=[detector]) if detector else ""
     # single-item twins of the sheet uploader (Chao 2026-09-25): ?test=1 posts one
     # test record from a JSON file or pasted JSON, ?attach=1 attaches files
     adding_test = can_edit_item and request.GET.get("test") == "1"
@@ -3398,6 +3551,7 @@ def explore_part_view(request, part_id):
             inst, activity.actor_of(request),
             part_id=part_id, part_type_id=ptid),
         "detail": detail,
+        "positions_url": positions_url,
         "is_shipping": is_shipping,
         "other_attachments": other_attachments,
         "leaf": leaf,

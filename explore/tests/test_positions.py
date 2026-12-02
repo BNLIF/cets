@@ -1,7 +1,10 @@
 """Tests for the catalogue of Detector Positions (#241): the FD2-VD seed's
 names against the naming convention's own counts and examples, reading a
 name back, what keeps a catalogue from being saved, and the page that
-starts one on a type and keeps the local copy. HWDB is mocked.
+starts one on a type and keeps the local copy; and for the items at them
+(#243): a family's component types, Install / Remove / Move writing the
+item's Specs, the who-is-where table and its rebuild from HWDB, the item
+page's row. HWDB is mocked.
 
     python manage.py test explore.tests.test_positions
 """
@@ -18,7 +21,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 
 from explore import positions
-from explore.models import DetectorPositions
+from explore.models import DetectorPositionItem, DetectorPositions, HwdbComponentEvent
 
 DET = "Z00100600005"
 PAGE = f"/hw/dev/installation/{DET}/positions/"
@@ -257,3 +260,229 @@ class PageTest(TestCase):
         resp = self._go(_api())
         for name in ("Steps", "Units", "3D Map", "Detector Positions"):
             self.assertIn(f">{name}</a>", resp.content.decode())
+
+
+# ---- items (#243) -------------------------------------------------------------
+
+CEB_T, OTHER_T = "D08100100001", "D08100100002"
+BOX1, BOX2, BOX3 = f"{CEB_T}-00001", f"{CEB_T}-00002", f"{CEB_T}-00003"
+P1, P2 = "CEB_203NCB206", "CEB_203NCB104"
+
+
+def _linked():
+    seed = copy.deepcopy(positions.seed("fd2_vd"))
+    seed["families"]["CEB"]["types"] = [CEB_T]
+    return seed
+
+
+def _items_api(specs=None, stored=None):
+    """An HWDB with the linked catalogue and items whose Specs DATA are ``specs`` — ``{part id: DATA}``,
+    changed by the PATCHes the page makes."""
+    api = _api(stored or [("img1", _linked())])
+    specs = specs if specs is not None else {}
+    api.specs = specs
+    api.get_component_type.return_value = {"data": {"roles": None, "properties": {"specifications": [{"datasheet": {"DATA": {}}}]}}}
+    api.get_component.side_effect = lambda pid: {"data": {
+        "part_id": pid, "serial_number": "s", "comments": "", "manufacturer": None,
+        "specifications": [{"DATA": dict(specs.get(pid) or {})}]}}
+
+    def patch(pid, body):
+        specs[pid] = body["specifications"]["DATA"]
+        return {"status": "OK"}
+    api.patch_component.side_effect = patch
+
+    def listing(method, path, params=None):
+        tid = path.split("/")[1]
+        return {"data": [{"part_id": pid, "specifications": [{"DATA": data}]} for pid, data in sorted(specs.items())
+                         if pid.startswith(tid)], "pagination": {"pages": 1}}
+    api._make_request.side_effect = listing
+    return api
+
+
+class ItemsEngineTest(TestCase):
+    def test_types_and_families(self):
+        cat = positions.normalize(_linked())
+        self.assertEqual(positions.types_of(cat), [CEB_T])
+        self.assertEqual(positions.families_of(cat, CEB_T), ["CEB"])
+        self.assertEqual(positions.families_of(cat, OTHER_T), [])
+
+    def test_position_of_reads_the_latest_specs(self):
+        self.assertEqual(positions.position_of({"specifications": [{"DATA": {positions.KEY: "old"}}, {"DATA": {positions.KEY: f" {P1} "}}]}), P1)
+        self.assertEqual(positions.position_of({"specifications": {"DATA": {positions.KEY: P1}}}), P1)
+        for odd in ({}, {"specifications": []}, {"specifications": [{"DATA": None}]}, {"specifications": [{"DATA": {positions.KEY: 7}}]}):
+            self.assertEqual(positions.position_of(odd), "")
+
+    def test_held_lists_the_items_with_a_position(self):
+        api = _items_api({BOX1: {positions.KEY: P1}, BOX2: {"other": 1}})
+        self.assertEqual(positions.held(api, CEB_T), [(BOX1, P1)])
+
+    def test_held_refuses_half_a_type(self):
+        api = mock.MagicMock()
+        api._make_request.return_value = {"data": [{"part_id": BOX1}], "pagination": {"pages": positions.HELD_PAGES + 1}}
+        with self.assertRaises(ValueError):
+            positions.held(api, CEB_T)
+
+    def test_rebuild_keeps_the_rows_of_a_type_that_failed(self):
+        positions.place("dev", DET, BOX1, P1)
+        positions.place("dev", DET, f"{OTHER_T}-00001", "CEB_203NCB105")
+        positions.place("dev", DET, "D00000000009-00001", "CEB_203NCB106")       # a type no family takes any more
+        positions.rebuild("dev", DET, {CEB_T: [(BOX2, P2)], OTHER_T: None})
+        self.assertEqual(sorted(DetectorPositionItem.objects.values_list("part_id", "position")),
+                         [(BOX2, P2), (f"{OTHER_T}-00001", "CEB_203NCB105")])
+
+    def test_state_names_what_is_wrong(self):
+        cat = positions.normalize(_linked())
+        for pid, name in ((BOX1, P1), (BOX2, P1), (BOX3, "CEB_299XX")):
+            positions.place("dev", DET, pid, name)
+        self.assertEqual(positions.state(cat, "dev", DET), {
+            "held": {P1: BOX1}, "twice": {P1: [BOX1, BOX2]}, "unknown": [{"part_id": BOX3, "position": "CEB_299XX"}]})
+
+    def test_detector_of_a_linked_type(self):
+        positions.cache("dev", DET, _linked(), "img1")
+        self.assertEqual(positions.detector_of("dev", CEB_T), DET)
+        self.assertEqual(positions.detector_of("dev", OTHER_T), "")
+        self.assertEqual(positions.detector_of("prod", CEB_T), "")
+
+
+class ItemsPageTest(TestCase):
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user("w", "w@w.io", "pw"))
+        positions.cache("dev", DET, _linked(), "img1")
+
+    def _go(self, api, post=None, get="", roles=None):
+        m1, m2 = _mocked(api)
+        with m1, m2, mock.patch("explore.views._my_roles", return_value=roles):
+            return self.client.post(PAGE, post) if post is not None else self.client.get(PAGE + get)
+
+    def test_link_writes_a_new_version_with_its_reason(self):
+        api = _items_api(stored=[("img1", positions.seed("fd2_vd"))])
+        positions.cache("dev", DET, positions.seed("fd2_vd"), "img1")
+        resp = self._go(api, {"action": "link", "family": "CEB", "type": CEB_T})
+        self.assertEqual(resp.json()["types"], [CEB_T])
+        args, kw = api.post_component_type_image.call_args
+        self.assertEqual(json.loads(args[1].getvalue())["families"]["CEB"]["types"], [CEB_T])
+        self.assertEqual(kw["comments"], f"CEB linked to {CEB_T}")
+        row = DetectorPositions.objects.get()
+        self.assertEqual((row.image_id, row.data["families"]["CEB"]["types"]), ("new", [CEB_T]))
+        # and off again; a second "on" for a type already there writes nothing
+        api.post_component_type_image.reset_mock()
+        api.get_component_type_images.side_effect = lambda t: {"data": [{"image_id": "new", "image_name": FILE, "created": "2026-12-02T10:00:00"}]}
+        self.assertEqual(self._go(api, {"action": "link", "family": "CEB", "type": CEB_T}).json()["types"], [CEB_T])
+        api.post_component_type_image.assert_not_called()
+        self.assertEqual(self._go(api, {"action": "link", "family": "CEB", "type": CEB_T, "on": "0"}).json()["types"], [])
+        self.assertEqual(api.post_component_type_image.call_args[1]["comments"], f"CEB no longer takes {CEB_T}")
+
+    def test_link_changes_the_newest_version_in_hwdb(self):
+        newer = _linked()
+        newer["families"]["CAT"]["name"] = "Renamed elsewhere"
+        api = _items_api(stored=[("img1", _linked()), ("img2", newer)])
+        self._go(api, {"action": "link", "family": "CPP", "type": OTHER_T})
+        posted = json.loads(api.post_component_type_image.call_args[0][1].getvalue())
+        self.assertEqual((posted["families"]["CAT"]["name"], posted["families"]["CPP"]["types"]), ("Renamed elsewhere", [OTHER_T]))
+
+    def test_link_is_refused_without_the_role_a_bad_type_or_an_unread_hwdb(self):
+        api = _items_api()
+        api.get_component_type.return_value = {"data": {"roles": [{"id": 9, "name": "tester"}]}}
+        self.assertEqual(self._go(api, {"action": "link", "family": "CEB", "type": OTHER_T}, roles=[]).status_code, 403)
+        api = _items_api()
+        self.assertEqual(self._go(api, {"action": "link", "family": "CEB", "type": "nope"}).status_code, 400)
+        self.assertEqual(self._go(api, {"action": "link", "family": "NOPE", "type": OTHER_T}).status_code, 409)
+        api.get_component_type_images.side_effect = requests.ConnectionError("down")
+        self.assertEqual(self._go(api, {"action": "link", "family": "CEB", "type": OTHER_T}).status_code, 502)
+        api.post_component_type_image.assert_not_called()
+
+    def test_install_writes_the_specs_key_and_the_table(self):
+        api = _items_api({BOX1: {"Serial": "kept"}})
+        resp = self._go(api, {"action": "install", "part_id": BOX1, "position": "ceb 203ncb206"})   # read loosely
+        self.assertEqual(resp.json(), {"ok": True, "moved": "", "held": {P1: BOX1}, "twice": {}, "unknown": []})
+        self.assertEqual(api.specs[BOX1], {"Serial": "kept", positions.KEY: P1})
+        row = DetectorPositionItem.objects.get()
+        self.assertEqual((row.detector, row.position, row.part_id, row.part_type_id, row.set_by), (DET, P1, BOX1, CEB_T, "w"))
+
+    def test_install_refuses_a_wrong_type_a_held_position_and_a_bad_name(self):
+        api = _items_api({BOX1: {positions.KEY: P1}})
+        positions.place("dev", DET, BOX1, P1)
+        for post, status, word in (
+                ({"part_id": f"{OTHER_T}-00001", "position": P2}, 400, "is not of a type"),
+                ({"part_id": BOX2, "position": P1}, 409, f"{P1} is held by {BOX1}"),
+                ({"part_id": BOX2, "position": "CEB_203NCB299"}, 400, "Box 99"),
+                ({"part_id": "nope", "position": P2}, 400, "Not a PID")):
+            resp = self._go(api, {"action": "install", **post})
+            self.assertEqual(resp.status_code, status, post)
+            self.assertIn(word, resp.json()["error"])
+        api.patch_component.assert_not_called()
+
+    def test_an_item_with_a_position_is_asked_about_then_moved(self):
+        api = _items_api({BOX1: {positions.KEY: P1}})       # HWDB has it at P1; the table does not know yet
+        resp = self._go(api, {"action": "install", "part_id": BOX1, "position": P2})
+        self.assertEqual((resp.json()["at"], resp.json()["held"]), (P1, {P1: BOX1}))
+        api.patch_component.assert_not_called()
+        resp = self._go(api, {"action": "install", "part_id": BOX1, "position": P2, "move": "1"})
+        self.assertEqual((resp.json()["moved"], resp.json()["held"]), (P1, {P2: BOX1}))
+        self.assertEqual(api.specs[BOX1], {positions.KEY: P2})
+
+    def test_remove_clears_the_key_and_the_row(self):
+        api = _items_api({BOX1: {positions.KEY: P1, "Serial": "kept"}})
+        positions.place("dev", DET, BOX1, P1)
+        resp = self._go(api, {"action": "remove", "part_id": BOX1, "position": P1})
+        self.assertEqual(resp.json()["held"], {})
+        self.assertEqual(api.specs[BOX1], {"Serial": "kept"})
+        self.assertFalse(DetectorPositionItem.objects.exists())
+        # an item HWDB has elsewhere is not removed from here
+        api = _items_api({BOX1: {positions.KEY: P2}})
+        resp = self._go(api, {"action": "remove", "part_id": BOX1, "position": P1})
+        self.assertEqual((resp.status_code, resp.json()["held"]), (409, {P2: BOX1}))
+        api.patch_component.assert_not_called()
+
+    def test_writing_an_item_needs_its_types_role(self):
+        api = _items_api({BOX1: {}})
+        api.get_component_type.return_value = {"data": {"roles": [{"id": 9, "name": "tester"}]}}
+        resp = self._go(api, {"action": "install", "part_id": BOX1, "position": P1}, roles=[])
+        self.assertEqual(resp.status_code, 403)
+        self.assertIn("tester", resp.json()["error"])
+        api.patch_component.assert_not_called()
+
+    def test_refresh_rebuilds_the_table_from_hwdb(self):
+        api = _items_api({BOX1: {positions.KEY: P1}, BOX2: {positions.KEY: P1}, BOX3: {positions.KEY: "CEB_299XX"}})
+        positions.place("dev", DET, f"{CEB_T}-00009", P2)                        # gone in HWDB since
+        resp = self._go(api, {"action": "refresh"})
+        self.assertEqual(resp.json(), {"ok": True, "failed": [], "held": {P1: BOX1}, "twice": {P1: [BOX1, BOX2]},
+                                       "unknown": [{"part_id": BOX3, "position": "CEB_299XX"}]})
+        # a listing that fails keeps the type's rows and says so
+        api._make_request.side_effect = requests.ConnectionError("down")
+        resp = self._go(api, {"action": "refresh"})
+        self.assertEqual((resp.json()["failed"], resp.json()["held"]), ([CEB_T], {P1: BOX1}))
+
+    def test_install_list_is_the_familys_items_without_a_position(self):
+        for pid, serial in ((BOX1, "A1"), (BOX2, "B2"), (f"{OTHER_T}-00001", "C3")):
+            HwdbComponentEvent.objects.create(instance="dev", part_type_id=pid[:12], part_id=pid, serial_number=serial)
+        positions.place("dev", DET, BOX1, P1)
+        api = _items_api()
+        self.assertEqual([r["part_id"] for r in self._go(api, get="?items=CEB").json()["items"]], [BOX2])
+        self.assertEqual(self._go(api, get="?items=CEB&q=a1").json()["items"], [])
+        self.assertEqual([r["part_id"] for r in self._go(api, get="?items=CEB&q=b2").json()["items"]], [BOX2])
+        self.assertEqual(self._go(api, get="?items=NOPE").status_code, 400)
+        api.get_component_type_images.assert_not_called()                          # the mirror alone
+
+    def test_page_carries_who_is_where(self):
+        positions.place("dev", DET, BOX1, P1)
+        page = self._go(_items_api(), get=f"?item={BOX2.lower()}").context["page"]
+        self.assertEqual((page["held"], page["item"], page["can_link"], page["can_place"]), ({P1: BOX1}, BOX2, True, True))
+
+    def test_item_page_shows_the_position_and_links_the_page(self):
+        api = _items_api({BOX1: {positions.KEY: P1}})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(f"/hw/dev/part/{BOX1}/").content.decode()
+            html2 = self.client.get(f"/hw/dev/part/{BOX2}/").content.decode()
+            html3 = self.client.get(f"/hw/dev/part/{OTHER_T}-00001/").content.decode()
+        self.assertIn(f'href="{PAGE}?pos={P1}">{P1}</a>', html)
+        self.assertIn(f'href="{PAGE}?item={BOX1}">Change</a>', html)
+        self.assertIn(f'href="{PAGE}?item={BOX2}">Set</a>', html2)
+        self.assertNotIn("Detector Position", html3)                              # a type no family takes
+
+
+class MapKeyTest(TestCase):
+    def test_the_maps_position_keys_read_the_new_key_first(self):
+        from explore import installation
+        self.assertEqual(installation.POSITION_KEYS[0], positions.KEY.lower())

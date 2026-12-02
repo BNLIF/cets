@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from hwdb.api_client import FnalDbApiClient
 
+from . import positions
 from .shipments import (
     _DETAIL_SECTIONS, _is_image, _is_pdf, _spec_block, current_manifest,
     fold_entries, shipment_details, spec_field,
@@ -639,6 +640,7 @@ def part_detail(api, part_id: str, is_shipping: bool) -> dict:
         "tests": tests,
         "manifest": manifest,
         "planned": planned_rows(data_blob, manifest) if not is_cable else [],   # #185
+        "detector_position": positions.position_of({"specifications": spec_block}),   # #243
         "timeline": timeline,
         "sections": sections,
         "attachments": attachments,

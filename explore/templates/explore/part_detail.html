@@ -257,6 +257,9 @@
         {% else %}
         <table class="sd-kv sd-item">
           {% for f in detail.facts %}<tr><td class="k">{{ f.label }}</td><td>{{ f.value }}</td></tr>{% endfor %}
+          {# #243: the place the item occupies in the detector, from its Item Specs; Set / Change go to the Detector Positions page with the item ready #}
+          {% if detail.detector_position or positions_url %}<tr><td class="k">Detector Position</td>
+            <td>{% if not detail.detector_position %}&mdash;{% elif positions_url %}<a class="mono" href="{{ positions_url }}?pos={{ detail.detector_position|urlencode }}">{{ detail.detector_position }}</a>{% else %}<span class="mono">{{ detail.detector_position }}</span>{% endif %}{% if positions_url and can_edit_item %}<a class="sd-edit" href="{{ positions_url }}?item={{ part_id|urlencode }}">{% if detail.detector_position %}Change{% else %}Set{% endif %}</a>{% endif %}</td></tr>{% endif %}
           {% if detail.container %}<tr><td class="k">{% if cable_bundle %}Bundle / tray{% else %}Inside{% endif %}</td>
             {# Anselmo 2026-12-01: every container above the item, the outermost on top and the parent at the bottom — the parent is the page's own read, those above it are fetched after the render (one read per level) and put in over it #}
             <td id="pd-inside" data-up="{% url 'explore:ancestors' part_id=detail.container.part_id %}"><div class="pd-in"><a class="mono" href="{% url 'explore:part' part_id=detail.container.part_id %}">{{ detail.container.part_id }}</a>

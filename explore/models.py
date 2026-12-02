@@ -912,6 +912,33 @@ class DetectorPositions(InstanceScoped):
         return f"{self.instance}:{self.part_type_id} detector positions"
 
 
+class DetectorPositionItem(InstanceScoped):
+    """#243: who is where in a detector, as the Explorer last knew — the
+    item ``part_id`` names ``position`` in its Item Specs
+    (``DATA["Detector Position"]``). HWDB is where it is true; a row is
+    written with each Install / Remove / Move made in the Explorer and
+    the table of a detector is rebuilt from HWDB on request
+    (``positions.py``), so the pages show a family's positions filled or
+    free without reading its items. ``detector`` is the type that carries
+    the catalogue. An item is at one position; a position may, wrongly, be
+    named by two items — the page says so."""
+
+    detector = models.CharField(max_length=20, db_index=True)
+    position = models.CharField(max_length=80, db_index=True)
+    part_id = models.CharField(max_length=50)
+    part_type_id = models.CharField(max_length=20)
+    set_by = models.CharField(max_length=150, blank=True, default="")
+    set_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["position", "part_id"]
+        constraints = [models.UniqueConstraint(
+            fields=["instance", "detector", "part_id"], name="uniq_detector_position_item")]
+
+    def __str__(self):
+        return f"{self.instance}:{self.part_id} at {self.position}"
+
+
 class P6Upload(models.Model):
     """#206 (Anselmo 2026-10-20): the project's P6 schedule as last
     uploaded — the monthly ``Float_Chart_Activities_Combined.xlsx`` the

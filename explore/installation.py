@@ -280,7 +280,7 @@ def table(steps: list[dict], done: dict, names: dict[str, str]) -> list[dict]:
     return rows
 
 
-POSITION_KEYS, PORT_KEYS = ("position", "geographical location"), ("readout port",)
+POSITION_KEYS, PORT_KEYS = ("detector position", "position", "geographical location"), ("readout port",)   # the first is positions.KEY (#243)
 
 
 def spec_find(obj, names: tuple[str, ...]) -> str:

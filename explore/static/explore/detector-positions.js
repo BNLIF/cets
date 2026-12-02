@@ -1,12 +1,23 @@
-/* Detector Positions page (#242, of #240): a position is found on the plan of the detector or by its name.
-   Drawn from the catalogue the page carries (positions.normalize): a family's fields give the plan's cells (the
-   first two fields), the drawing of the picked place (draw.place) and the name; the naming rule is positions.py's
-   (name_of, parse), kept in step with it. No items yet — who is where arrives with the items ticket. */
+/* Detector Positions page (#242, #243, of #240): a position is found on the plan of the detector or by its name,
+   and an item is installed at it. Drawn from the catalogue the page carries (positions.normalize): a family's
+   fields give the plan's cells (the first two fields), the drawing of the picked place (draw.place) and the name;
+   the naming rule is positions.py's (name_of, parse), kept in step with it. Who is where is the server's table
+   (positions.state: held, twice, unknown), handed over with the page and again with every answer to Install,
+   Remove and Refresh from HWDB — the page keeps no count of its own. */
 (function () {
 "use strict";
 var app = document.getElementById("dp-app");
 if (!app) return;
 var D = JSON.parse(document.getElementById("dp-data").textContent), CAT = D.cat, FAM = CAT.families, DET = CAT.detector.digit;
+var HELD = {}, TWICE = {}, UNKNOWN = [], AT = {}, NAMES = D.names || {}, PID = /^[A-Z]\d{11}-\d{5}$/, TYPE = /^[A-Z]\d{11}$/;
+/* who is where, as the server's table has it: HELD position → item, AT item → position */
+function take(j) {
+  var n;
+  HELD = j.held || {}; TWICE = j.twice || {}; UNKNOWN = j.unknown || []; AT = {};
+  for (n in HELD) AT[HELD[n]] = n;
+  for (n in TWICE) TWICE[n].forEach(function (pid) { AT[pid] = n; });
+}
+take(D);
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]; }); }
 function pad(n, w) { n = String(n); while (n.length < w) n = "0" + n; return n; }
@@ -117,14 +128,15 @@ function parse(text) {
 /* ---------- the plan, seen from above: north up, TCO at the west end ---------- */
 function drawPlan(k, cur) {
   var f = FAM[k], fa = f.fields[0], fb = f.fields[1] || {key: "", label: "", options: [["", ""]]}, st = {}, W = 720, T = 24, h = "", H;
-  POS[k].forEach(function (p) { var key = p.sel[fa.key] + "|" + (p.sel[fb.key] || ""); st[key] = (st[key] || 0) + 1; });
+  POS[k].forEach(function (p) { var key = p.sel[fa.key] + "|" + (p.sel[fb.key] || ""), c = st[key] || (st[key] = {tot: 0, taken: 0}); c.tot++; if (HELD[p.id]) c.taken++; });
   function lab(v) { for (var i = 0; i < fb.options.length; i++) if (fb.options[i][0] === v) return fb.options[i][1]; return v; }
   function txt(x, y, s, c) { return '<text x="' + x.toFixed(1) + '" y="' + y + '"' + (c ? ' class="' + c + '"' : "") + ' text-anchor="middle">' + esc(s) + "</text>"; }
   function cell(x, y, w, hh, r, b) {
-    var n = st[r + "|" + b] || 0, on = cur[fa.key] === r && (cur[fb.key] || "") === b;
-    var tip = fa.label + " " + r + (b ? " · " + lab(b) : "") + " · " + n + (n === 1 ? " position" : " positions");
-    return '<g class="dp-pc' + (on ? " on" : "") + '" data-r="' + r + '" data-b="' + b + '" tabindex="0" role="button" aria-pressed="' + on + '" aria-label="' + esc(tip) + '"><title>' + esc(tip) + "</title>" +
-      '<rect x="' + x.toFixed(1) + '" y="' + y + '" width="' + (w - 2).toFixed(1) + '" height="' + (hh - 2) + '" rx="2"/></g>';
+    var c = st[r + "|" + b] || {tot: 0, taken: 0}, fr = c.tot ? c.taken / c.tot : 0, on = cur[fa.key] === r && (cur[fb.key] || "") === b;
+    var tip = fa.label + " " + r + (b ? " · " + lab(b) : "") + " · " + (c.tot > 1 ? c.taken + " of " + c.tot + " filled" : c.taken ? "filled" : "free");
+    return '<g class="dp-pc' + (fr === 0 ? "" : fr === 1 ? " full" : " part") + (on ? " on" : "") + '" data-r="' + r + '" data-b="' + b + '" tabindex="0" role="button" aria-pressed="' + on + '" aria-label="' + esc(tip) + '"><title>' + esc(tip) + "</title>" +
+      '<rect x="' + x.toFixed(1) + '" y="' + y + '" width="' + (w - 2).toFixed(1) + '" height="' + (hh - 2) + '" rx="2"/>' +
+      (fr > 0 && fr < 1 ? '<rect class="bar" x="' + (x + 2).toFixed(1) + '" y="' + (y + hh - 7) + '" width="' + ((w - 6) * fr).toFixed(1) + '" height="3"/>' : "") + "</g>";
   }
   function tco(yc) { return '<rect class="tco" x="2" y="' + (yc - 11) + '" width="36" height="22" rx="3"/>' + txt(20, yc + 4, "TCO"); }
   if (f.draw.plan === "walls") {
@@ -165,9 +177,9 @@ function drawPlace(k, cur) {
   }
   function slot(x, y, w, hh, o, label) {
     var p = find(o); if (!p) return "";
-    var on = p.id === curId;
+    var on = p.id === curId, who = HELD[p.id], tip = p.id + " · " + (who || "free");
     x = Math.round(x); y = Math.round(y);
-    return '<g class="dp-pc' + (on ? " on" : "") + '" data-id="' + p.id + '" tabindex="0" role="button" aria-pressed="' + on + '" aria-label="' + p.id + '"><title>' + p.id + "</title>" +
+    return '<g class="dp-pc' + (who ? " full" : "") + (on ? " on" : "") + '" data-id="' + p.id + '" tabindex="0" role="button" aria-pressed="' + on + '" aria-label="' + tip + '"><title>' + tip + "</title>" +
       '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + hh + '" rx="2"/>' + T(x + w / 2, y + hh / 2 + 4, label, "in") + "</g>";
   }
   function fld(key) { for (var i = 0; i < f.fields.length; i++) if (f.fields[i].key === key) return f.fields[i]; }
@@ -222,7 +234,9 @@ function showPicked() {
 }
 
 /* ---------- the page ---------- */
-var fk = ALL[0], sel = {}, err = "", refocus = "";
+var fk = ALL[0], sel = {}, err = "", refocus = "", item = PID.test(D.item || "") ? D.item : "", rm = "", pend = "", picking = false, busy = false;
+function pidLink(pid) { return '<a class="mono" href="' + D.part_url.replace("X00000000000-00000", pid) + '">' + pid + "</a>"; }
+function famOf(type) { for (var i = 0; i < ALL.length; i++) if (FAM[ALL[i]].types.indexOf(type) >= 0) return ALL[i]; return ""; }
 function readout() {
   var f = FAM[fk], h = '<div class="dp-rb fix"><b>' + f.prefix + '_</b><span>&nbsp;</span></div><div class="dp-rb"><b>' + DET + "</b><span>detector</span></div>";
   function bay() { var ok = bayDone(f, sel); return '<div class="dp-rb calc' + (ok ? "" : " unset") + '"><b>-' + (ok ? bayOf(f, sel) : "···") + "</b><span>line · bay</span></div>"; }
@@ -246,44 +260,82 @@ function groups() {
   });
   return h;
 }
+/* the component types the family takes, each linked to its page; the picker for those who may change them */
+function typesLine() {
+  var f = FAM[fk], h = f.types.map(function (t) {
+    return '<span class="dp-type"><a class="mono" href="' + D.type_url + t + '">' + t + "</a>" + (NAMES[t] ? " " + esc(NAMES[t]) : "") +
+      (D.can_link ? '<button type="button" class="dp-x" data-unlink="' + t + '" title="No longer takes this type" aria-label="Remove ' + t + '">×</button>' : "") + "</span>";
+  }).join("");
+  if (!f.types.length) h = '<span class="dp-hint">No component type</span>';
+  if (D.can_link) h += '<button type="button" class="btn btn-sm" id="dp-link" aria-expanded="' + picking + '">' + (f.types.length ? "Add type" : "Link type") + "</button>";
+  if (picking) h += '<div class="dp-pick"><input type="search" id="dp-tq" placeholder="Type name or ID" aria-label="Find a component type" autocomplete="off"><ul id="dp-tlist"></ul></div>';
+  return h;
+}
+/* what the table has wrong: a position two items name, an item naming what the catalogue does not have */
+function problems() {
+  var rows = [], n;
+  for (n in TWICE) rows.push('<button type="button" class="dp-go mono" data-go="' + n + '">' + n + "</button> is named by " + TWICE[n].map(pidLink).join(", "));
+  UNKNOWN.forEach(function (u) { rows.push(pidLink(u.part_id) + ' names <span class="mono">' + esc(u.position) + "</span>, which is not a position"); });
+  return rows.slice(0, 20).map(function (r) { return "<li>" + r + "</li>"; }).join("") + (rows.length > 20 ? "<li>and " + (rows.length - 20) + " more</li>" : "");
+}
+/* the picked position: free with Install, or its item with Remove — asked once more before it is written; no "next free":
+   which position comes next is the installer's to say (Chao 2026-12-02) */
+function stateBox() {
+  var f = FAM[fk], id = err ? "" : nameOf(fk, sel), who = id ? HELD[id] : "", h = "";
+  if (rm !== id) rm = "";
+  if (item && AT[item] !== id) h += '<div class="dp-held"><span class="dp-lbl">To install</span>' + pidLink(item) + "</div>";
+  if (!id) return h + (item && !AT[item] ? '<p class="dp-hint">Pick a free position.</p>' : "");
+  if (who && rm) return h + '<div class="dp-warn">Remove <span class="mono">' + who + '</span> from here?</div><div class="dp-btns"><button type="button" class="btn btn-sm btn-primary" id="dp-rm-yes">Remove</button><button type="button" class="btn btn-sm" id="dp-rm-no">Keep</button></div>';
+  if (who) return h + '<div class="dp-held"><span class="dp-lbl">Item</span>' + pidLink(who) + "</div>" +
+    (TWICE[id] ? '<div class="dp-warn">Also named by ' + TWICE[id].filter(function (x) { return x !== who; }).map(pidLink).join(", ") + "</div>" : "") +
+    (D.can_place ? '<div class="dp-btns"><button type="button" class="btn btn-sm" id="dp-remove">Remove</button></div>' : "");
+  if (!f.types.length) return h;
+  return h + '<div><span class="dp-pill">Free</span></div>' + (D.can_place ? '<div class="dp-btns"><button type="button" class="btn btn-sm" id="dp-install">Install</button></div>' : "");
+}
 /* the positions of the picked place — of the picked row, for a family with one position to a place */
 function scope() {
   var f = FAM[fk], a = f.fields[0].key, b = f.fields.length > 1 ? f.fields[1].key : "", sub = f.fields.length > cellN(f);
   return POS[fk].filter(function (p) { return p.sel[a] === sel[a] && (!sub || p.sel[b] === sel[b]); });
 }
 function placeRows() {
-  var f = FAM[fk], box = $("dp-place-list"), ok = cellDone(f, sel), sub = f.fields.length > cellN(f), cur = nameOf(fk, sel), list, c;
+  var f = FAM[fk], box = $("dp-place-list"), ok = cellDone(f, sel), sub = f.fields.length > cellN(f), cur = nameOf(fk, sel), n = 0, list, c;
   box.hidden = !ok; if (!ok) return;
-  list = scope(); c = cellOf(f, sel); if (!sub && f.fields.length > 1) delete c[f.fields[1].key];
-  $("dp-cap").textContent = say(fk, c) + " · " + list.length + (list.length === 1 ? " position" : " positions");
+  list = scope(); list.forEach(function (p) { if (HELD[p.id]) n++; });
+  c = cellOf(f, sel); if (!sub && f.fields.length > 1) delete c[f.fields[1].key];
+  $("dp-cap").textContent = say(fk, c) + " · " + n + " of " + list.length + " filled";
   $("dp-rows").innerHTML = list.map(function (p) {
-    var w = copy(p.sel); delete w[f.fields[0].key]; if (sub) delete w[f.fields[1].key];
-    return '<tr class="dp-row' + (p.id === cur ? " dp-tgt" : "") + '" data-id="' + p.id + '"><td class="mono">' + p.id + "</td><td>" + esc(say(fk, w, p.sel)) + "</td></tr>";
+    var w = copy(p.sel), who = HELD[p.id]; delete w[f.fields[0].key]; if (sub) delete w[f.fields[1].key];
+    return '<tr class="dp-row' + (p.id === cur ? " dp-tgt" : "") + '" data-id="' + p.id + '"><td class="mono">' + p.id + "</td><td>" + esc(say(fk, w, p.sel)) + "</td><td>" + (who ? pidLink(who) : "—") + "</td></tr>";
   }).join("");
 }
 function refresh(src) {
-  var f = FAM[fk], m = $("dp-msg"), svg, id;
+  var f = FAM[fk], m = $("dp-msg"), n = 0, svg, id, q, pr;
   f.fields.forEach(function (d, i) {
     var os = optsOf(f, d, sel), v = sel[d.key];
     if (v && !os.some(function (o) { return o[0] === v; })) delete sel[d.key];   /* a code the short walls do not have */
     if (!sel[d.key] && os.length === 1 && !err && i && sel[f.fields[i - 1].key]) sel[d.key] = os[0][0];
   });
   id = err ? "" : nameOf(fk, sel);
+  POS[fk].forEach(function (p) { if (HELD[p.id]) n++; });
   if (src !== "type") $("dp-id").value = nameOf(fk, sel, true);
   $("dp-id").placeholder = POS[fk][0].id;
-  $("dp-fam-line").innerHTML = '<b class="mono">' + f.prefix + "</b> " + esc(f.name) + " · " + POS[fk].length.toLocaleString("en-US") + " positions";
+  $("dp-fam-line").innerHTML = '<b class="mono">' + f.prefix + "</b> " + esc(f.name) + " · " + n.toLocaleString("en-US") + " of " + POS[fk].length.toLocaleString("en-US") + " filled";
+  if (src !== "type" || !picking) $("dp-types").innerHTML = typesLine();
+  pr = problems(); $("dp-probs").hidden = !pr; $("dp-probs").innerHTML = pr;
   $("dp-read").innerHTML = readout();
   m.className = "dp-msg" + (err ? " bad" : ""); m.textContent = err || say(fk, sel);
   $("dp-groups").innerHTML = groups();
+  $("dp-state").innerHTML = stateBox();
   $("dp-planbox").innerHTML = drawPlan(fk, sel); showPicked();
   svg = drawPlace(fk, sel); $("dp-place-box").hidden = !svg;
   if (svg) { $("dp-place").innerHTML = svg; $("dp-place-cap").textContent = say(fk, cellOf(f, sel)); $("dp-place-note").textContent = f.draw.placeNote || ""; }
   placeRows();
-  try { history.replaceState(null, "", id ? "?pos=" + encodeURIComponent(id) : location.pathname); } catch (e) { /* too many in a row: the address lags */ }
+  q = (id ? ["pos=" + encodeURIComponent(id)] : []).concat(item ? ["item=" + item] : []);
+  try { history.replaceState(null, "", q.length ? "?" + q.join("&") : location.pathname); } catch (e) { /* too many in a row: the address lags */ }
   if (refocus) { var el = app.querySelector(refocus); if (el) el.focus(); refocus = ""; }
 }
 function setFam(k) {
-  fk = k;
+  fk = k; picking = false;
   [].forEach.call(app.querySelectorAll("[data-fam]"), function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-fam") === k)); });
   $("dp-fam-sel").value = k;
 }
@@ -291,41 +343,158 @@ function label(k) { return esc(FAM[k].name) + ' <span class="code">' + FAM[k].pr
 app.innerHTML =
   '<aside class="dp-fams" aria-label="Family">' + CAT.groups.map(function (g) { return '<div class="dp-fgp"><div class="dp-lbl">' + esc(g[0]) + "</div>" + g[1].map(function (k) { return '<button type="button" data-fam="' + k + '" aria-pressed="false">' + label(k) + "</button>"; }).join("") + "</div>"; }).join("") + "</aside>" +
   '<div class="dp-main"><select class="dp-fam-sel" id="dp-fam-sel" aria-label="Family">' + CAT.groups.map(function (g) { return '<optgroup label="' + esc(g[0]) + '">' + g[1].map(function (k) { return '<option value="' + k + '">' + esc(FAM[k].name) + " — " + FAM[k].prefix + "</option>"; }).join("") + "</optgroup>"; }).join("") + "</select>" +
-  '<p class="dp-fam-line" id="dp-fam-line"></p>' +
+  '<div class="dp-head"><div class="dp-headl"><p class="dp-fam-line" id="dp-fam-line"></p><div class="dp-types" id="dp-types"></div></div>' +
+  '<button type="button" class="btn btn-sm" id="dp-refresh" title="Read the linked types’ items again: who is where, as HWDB has it">Refresh from HWDB</button></div>' +
+  '<ul class="dp-bad" id="dp-probs" hidden></ul>' +
   '<section class="dp-panel" aria-label="Positions"><div class="dp-pk">' +
-  '<div class="dp-planwrap"><div class="dp-planbox" id="dp-planbox"></div><div class="dp-planwrap" id="dp-place-box" hidden><div class="dp-lbl" id="dp-place-cap"></div><div class="dp-planbox" id="dp-place"></div><p class="dp-hint" id="dp-place-note"></p></div></div>' +
-  '<div class="dp-side"><div class="dp-field"><label class="dp-lbl" for="dp-id">Detector Position</label><input id="dp-id" class="dp-input" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>' +
-  '<div class="dp-readout" id="dp-read" aria-hidden="true"></div><div class="dp-msg" id="dp-msg" role="status"></div><div id="dp-groups"></div></div></div>' +
-  '<div class="dp-field" id="dp-place-list" hidden><div class="dp-lbl" id="dp-cap"></div><div class="dp-scroll"><table><thead><tr><th>Position</th><th>Where</th></tr></thead><tbody id="dp-rows"></tbody></table></div></div></section></div>';
+  '<div class="dp-planwrap"><div class="dp-planbox" id="dp-planbox"></div><div class="dp-legend"><span><i></i>Free</span><span><i class="part"></i>Part filled</span><span><i class="full"></i>Full</span><span><i class="on"></i>Picked</span></div>' +
+  '<div class="dp-planwrap" id="dp-place-box" hidden><div class="dp-lbl" id="dp-place-cap"></div><div class="dp-planbox" id="dp-place"></div><p class="dp-hint" id="dp-place-note"></p></div></div>' +
+  '<div class="dp-side"><div class="dp-field"><label class="dp-lbl" for="dp-id">Detector Position or item</label><input id="dp-id" class="dp-input" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>' +
+  '<div class="dp-readout" id="dp-read" aria-hidden="true"></div><div class="dp-msg" id="dp-msg" role="status"></div><div id="dp-groups"></div><div id="dp-state"></div><div class="dp-msg" id="dp-toast" role="status"></div></div></div>' +
+  '<div class="dp-field" id="dp-place-list" hidden><div class="dp-lbl" id="dp-cap"></div><div class="dp-scroll"><table><thead><tr><th>Position</th><th>Where</th><th>Item</th></tr></thead><tbody id="dp-rows"></tbody></table></div></div></section></div>' +
+  '<dialog class="dp-dlg" id="dp-dlg" aria-labelledby="dp-dlg-h"><div class="dp-dbody"><h2 id="dp-dlg-h">Install at <span class="mono" id="dp-dlg-pos"></span></h2><p class="dp-hint" id="dp-dlg-say"></p>' +
+  '<div class="dp-scan"><input id="dp-pid" class="dp-input" aria-label="Item" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Scan or type a PID">' +
+  '<button type="button" class="btn btn-sm cl-scan" data-target="dp-pid">Scan</button></div><div class="dp-msg" id="dp-dlg-msg" role="status"></div>' +
+  '<div class="dp-field"><div class="dp-lbl" id="dp-dlg-cap"></div><div class="dp-scroll short"><table><thead><tr><th>Item</th><th>Serial number</th><th>Status</th><th>Location</th></tr></thead><tbody id="dp-dlg-rows"></tbody></table></div></div>' +
+  '<div class="dp-btns"><button type="button" class="btn btn-sm btn-primary" id="dp-dlg-ok">Install</button><button type="button" class="btn btn-sm" id="dp-dlg-cancel">Cancel</button></div></div></dialog>';
+
+/* ---------- the server ---------- */
+function toast(text, bad) { var t = $("dp-toast"); t.className = "dp-msg" + (bad ? " bad" : " good"); t.textContent = text || ""; }
+function post(o) {
+  var fd = new FormData(), k; for (k in o) fd.append(k, o[k]);
+  return fetch(D.page_url, {method: "POST", body: fd, credentials: "same-origin", headers: {"X-CSRFToken": D.csrf}})
+    .then(function (r) { return r.json().catch(function () { return {error: "The server answered " + r.status}; }); })
+    .catch(function () { return {error: "No answer from the server"}; });
+}
+function hwdbRefresh() {
+  var b = $("dp-refresh"); if (busy) return; busy = true; b.disabled = true; toast("Reading HWDB…");
+  post({action: "refresh"}).then(function (j) {
+    busy = false; b.disabled = false;
+    if (j.held) take(j);
+    refresh();
+    toast(j.error || ((j.failed || []).length ? j.failed.join(", ") + " could not be read — kept as it was" : "Read from HWDB"), !!j.error || !!(j.failed || []).length);
+  });
+}
+/* the family takes the type, or no longer: a new version of the catalogue; a new type's items are read at once */
+function link(type, on) {
+  if (busy) return; busy = true; toast("Saving to HWDB…");
+  post({action: "link", family: fk, type: type, on: on ? "1" : "0"}).then(function (j) {
+    busy = false;
+    if (j.error) return toast(j.error, true);
+    FAM[fk].types = j.types; if (j.name) NAMES[type] = j.name; picking = false; refresh(); toast("");
+    hwdbRefresh();
+  });
+}
+var timer = null;
+function fillTypes() {
+  var v = $("dp-tq").value.trim(); clearTimeout(timer);
+  if (v.length < 2) { $("dp-tlist").innerHTML = ""; return; }
+  timer = setTimeout(function () {
+    fetch(D.search + "?q=" + encodeURIComponent(v), {credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (j) {
+      var ts = j.types || []; if (!ts.length && TYPE.test(v.toUpperCase())) ts = [{part_type_id: v.toUpperCase(), name: ""}];
+      if (!$("dp-tlist")) return;
+      $("dp-tlist").innerHTML = ts.map(function (t) { return '<li><button type="button" data-type="' + t.part_type_id + '"><span>' + esc(t.name || t.part_type_id) + '</span><span class="mono">' + t.part_type_id + "</span></button></li>"; }).join("");
+    }).catch(function () {});
+  }, 200);
+}
+
+/* ---------- Install: a PID typed or scanned, or picked from the family's items without a position ---------- */
+function tell(c, t) { var m = $("dp-dlg-msg"); m.className = "dp-msg " + c; m.textContent = t; }
+function dlgRows() {
+  var q = $("dp-pid").value.trim().toUpperCase(), k = fk; clearTimeout(timer);
+  timer = setTimeout(function () {
+    fetch(D.page_url + "?items=" + k + "&q=" + encodeURIComponent(PID.test(q) ? "" : q), {credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (j) {
+      $("dp-dlg-cap").textContent = FAM[k].name + " · without a position" + (j.more ? " · the first " + j.items.length : "");
+      $("dp-dlg-rows").innerHTML = j.items.length ? j.items.map(function (r) {
+        return '<tr class="dp-row' + (r.part_id === q ? " dp-tgt" : "") + '" data-pid="' + r.part_id + '"><td class="mono">' + r.part_id + "</td><td>" + esc(r.serial_number || "") + "</td><td>" + esc(r.status || "") + "</td><td>" + esc(r.institution || "") + "</td></tr>";
+      }).join("") : '<tr><td colspan="4" class="dp-hint">None</td></tr>';
+    }).catch(function () {});
+  }, 200);
+}
+function unpend() { pend = ""; $("dp-dlg-ok").textContent = "Install"; tell("", ""); }
+function openDlg() {
+  var d = $("dp-dlg");
+  $("dp-dlg-pos").textContent = nameOf(fk, sel); $("dp-dlg-say").textContent = say(fk, sel); $("dp-pid").value = item && AT[item] !== nameOf(fk, sel) ? item : "";
+  $("dp-dlg-rows").innerHTML = ""; $("dp-dlg-cap").textContent = FAM[fk].name + " · without a position"; unpend(); dlgRows();
+  d.showModal(); $("dp-pid").focus();
+}
+function doInstall() {
+  var f = FAM[fk], id = nameOf(fk, sel), pid = $("dp-pid").value.trim().toUpperCase(), ok = $("dp-dlg-ok");
+  if (busy) return;
+  if (!PID.test(pid)) return tell("bad", "Not a PID");
+  if (f.types.indexOf(pid.slice(0, 12)) < 0) return tell("bad", "Not of a type " + f.name + " takes");
+  busy = true; ok.disabled = true; tell("", "Writing to HWDB…");
+  post({action: "install", part_id: pid, position: id, move: pend === pid ? "1" : ""}).then(function (j) {
+    busy = false; ok.disabled = false;
+    if (j.held) take(j);
+    if (j.at) { pend = pid; ok.textContent = "Move here"; refresh(); return tell("warn", pid + " is at " + j.at); }
+    if (!j.ok) { refresh(); return tell("bad", j.error || "Not saved"); }
+    $("dp-dlg").close(); if (item === pid) item = "";
+    refocus = '.dp-pc[data-id="' + id + '"]'; refresh(); toast((j.moved ? "Moved " : "Installed ") + pid);
+  });
+}
+function doRemove() {
+  var id = rm, pid = HELD[id]; if (busy || !pid) return; busy = true; toast("Writing to HWDB…");
+  post({action: "remove", part_id: pid, position: id}).then(function (j) {
+    busy = false; rm = "";
+    if (j.held) take(j);
+    refresh(); toast(j.ok ? "Removed " + pid : j.error || "Not removed", !j.ok);
+  });
+}
 
 /* ---------- events ---------- */
-function pickPos(id) { sel = copy(byId(fk, id).sel); err = ""; refocus = '.dp-pc[data-id="' + id + '"]'; refresh(); }
+function pickPos(id) { sel = copy(byId(fk, id).sel); err = ""; toast(""); refocus = '.dp-pc[data-id="' + id + '"]'; refresh(); }
 function pickCell(r, b) {
   var f = FAM[fk]; sel[f.fields[0].key] = r; if (f.fields.length > 1) sel[f.fields[1].key] = b;
-  err = ""; refocus = '.dp-pc[data-r="' + r + '"][data-b="' + b + '"]'; refresh();
+  err = ""; toast(""); refocus = '.dp-pc[data-r="' + r + '"][data-b="' + b + '"]'; refresh();
 }
-function typed(text, src) { var r = parse(text); if (r.k !== fk) setFam(r.k); sel = r.sel; err = r.error; refresh(src); }
+/* a name as it is typed; an item's PID shows where the item is */
+function typed(text, src) {
+  var v = text.replace(/\s/g, "").toUpperCase(), r;
+  if (PID.test(v) && !AT[v]) { sel = {}; err = v + " has no position"; return refresh(src); }
+  r = parse(PID.test(v) ? AT[v] : text); if (r.k !== fk) setFam(r.k); sel = r.sel; err = r.error; refresh(src);
+}
 app.addEventListener("click", function (e) {
   var t = e.target, x;
-  if ((x = t.closest("[data-fam]"))) { setFam(x.getAttribute("data-fam")); sel = {}; err = ""; refocus = '[data-fam="' + fk + '"]'; return refresh(); }
+  if ((x = t.closest("[data-fam]"))) { setFam(x.getAttribute("data-fam")); sel = {}; err = ""; toast(""); refocus = '[data-fam="' + fk + '"]'; return refresh(); }
   if ((x = t.closest(".dp-pc"))) return x.hasAttribute("data-id") ? pickPos(x.getAttribute("data-id")) : pickCell(x.getAttribute("data-r"), x.getAttribute("data-b"));
   if ((x = t.closest(".dp-chip"))) {
     var k = x.getAttribute("data-k"), v = x.getAttribute("data-v");
     if (sel[k] === v) delete sel[k]; else sel[k] = v;
-    err = ""; refocus = '.dp-chip[data-k="' + k + '"][data-v="' + v + '"]'; return refresh();
+    err = ""; toast(""); refocus = '.dp-chip[data-k="' + k + '"][data-v="' + v + '"]'; return refresh();
   }
-  if ((x = t.closest("tr[data-id]"))) { sel = copy(byId(fk, x.getAttribute("data-id")).sel); err = ""; return refresh(); }
+  if (t.closest("a")) return;   /* an item's or a type's page */
+  if (t.closest("#dp-refresh")) return hwdbRefresh();
+  if (t.closest("#dp-link")) { picking = !picking; refresh(); if (picking) $("dp-tq").focus(); return; }
+  if ((x = t.closest("[data-type]"))) return link(x.getAttribute("data-type"), true);
+  if ((x = t.closest("[data-unlink]"))) { if (confirm(FAM[fk].name + " no longer takes " + x.getAttribute("data-unlink") + "?")) link(x.getAttribute("data-unlink"), false); return; }
+  if ((x = t.closest("[data-go]"))) { $("dp-id").value = x.getAttribute("data-go"); return typed(x.getAttribute("data-go")); }
+  if (t.closest("#dp-install")) return openDlg();
+  if (t.closest("#dp-remove")) { rm = nameOf(fk, sel); toast(""); refocus = "#dp-rm-no"; return refresh(); }
+  if (t.closest("#dp-rm-no")) { rm = ""; refocus = "#dp-remove"; return refresh(); }
+  if (t.closest("#dp-rm-yes")) return doRemove();
+  if (t.closest("#dp-dlg-cancel")) return $("dp-dlg").close();
+  if (t.closest("#dp-dlg-ok")) return doInstall();
+  if ((x = t.closest("tr[data-pid]"))) { $("dp-pid").value = x.getAttribute("data-pid"); unpend(); dlgRows(); $("dp-dlg-ok").focus(); return; }
+  if ((x = t.closest("tr[data-id]"))) { sel = copy(byId(fk, x.getAttribute("data-id")).sel); err = ""; toast(""); return refresh(); }
 });
 app.addEventListener("keydown", function (e) {
   var x = e.target.closest && e.target.closest(".dp-pc");
   if (x && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); x.dispatchEvent(new MouseEvent("click", {bubbles: true})); }
+  if (e.target.id === "dp-pid" && e.key === "Enter") { e.preventDefault(); doInstall(); }
 });
-app.addEventListener("input", function (e) { if (e.target.id === "dp-id") typed(e.target.value, "type"); });
+app.addEventListener("input", function (e) {
+  if (e.target.id === "dp-id") { toast(""); typed(e.target.value, "type"); }
+  if (e.target.id === "dp-tq") fillTypes();
+  if (e.target.id === "dp-pid") { unpend(); dlgRows(); }
+});
 app.addEventListener("change", function (e) {
   if (e.target.id === "dp-fam-sel") { setFam(e.target.value); sel = {}; err = ""; refresh(); $("dp-fam-sel").focus(); return; }
   if (e.target.id === "dp-id" && !err && nameOf(fk, sel)) e.target.value = nameOf(fk, sel);   /* the name as the convention writes it */
 });
 setFam(fk);
 if (D.pos) { $("dp-id").value = D.pos; typed(D.pos, "type"); if (!err && nameOf(fk, sel)) $("dp-id").value = nameOf(fk, sel); }
+else if (item && AT[item]) typed(AT[item]);
+else if (item && famOf(item.slice(0, 12))) { setFam(famOf(item.slice(0, 12))); refresh(); }   /* an item to install: its family, the position to be picked */
 else refresh();
 })();
