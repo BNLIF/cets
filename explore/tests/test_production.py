@@ -437,7 +437,9 @@ class StatusPageTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
-        self.assertIn('<div class="ps-bar"><button type="button" class="ps-fold-btn" data-fold="open">Expand all</button>', html)
+        self.assertIn('<div class="ps-bar"><button type="button" class="ps-fold-btn" data-fold="open">Expand all</button>'
+                      '<button type="button" class="ps-fold-btn" data-fold="level" title="Open the next level of folded rows">Expand one level</button>'
+                      '<button type="button" class="ps-fold-btn" data-fold="level-close" title="Fold the deepest level of open rows">Collapse one level</button>', html)   # Chao 2026-12-02: a level at a time, for deep folders
         self.assertIn('<span class="ps-cols" title="Columns to show — remembered in this browser"><label><input type="checkbox" data-col="type" autocomplete="off"> Type ID</label><label><input type="checkbox" data-col="needed" autocomplete="off" checked> Needed</label>', html)
         self.assertIn('<th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
         self.assertIn('localStorage.setItem("psCols:" + tableOf(bar).dataset.table', html)

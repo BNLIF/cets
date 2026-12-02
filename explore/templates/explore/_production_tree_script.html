@@ -3,6 +3,9 @@
 (function () {
   // #211: fold a parent's rows — every following row deeper than it, up to the next row at its level or above.
   // The folded parents are remembered per table (localStorage psFold:<table>); Expand all / Collapse all reset them.
+  // Expand one level (Chao 2026-12-02, for deep folders): of the folded parents in sight, those of the shallowest level open —
+  // so after Collapse all each click shows one level more, and in a table half open it is the outermost folds that go first.
+  // Collapse one level is its mirror: of the open parents in sight, those of the deepest level fold.
   // Columns (Chao 2026-11-04): a tick per column above the table, the unticked ones remembered per table (psCols:<table>);
   // until something is stored the markup's defaults hold (Type ID off). autocomplete=off: a reload must not put the
   // browser's remembered tick back over the stored one after this ran (Chao 2026-11-04, Chrome did).
@@ -61,7 +64,16 @@
       var f = e.target.closest(".ps-fold-btn");
       if (f) {
         var tbl = tableOf(f);
-        tbl.querySelectorAll(".ps-tog[aria-expanded]").forEach(function (t) { t.setAttribute("aria-expanded", f.dataset.fold === "open" ? "true" : "false"); });
+        if (f.dataset.fold === "level" || f.dataset.fold === "level-close") {
+          var open = f.dataset.fold === "level", togs = [], lv = open ? Infinity : -1;
+          tbl.querySelectorAll(".ps-tog[aria-expanded=" + (open ? "false" : "true") + "]").forEach(function (t) {
+            var tr = t.closest("tr"); if (tr.hidden) return;
+            togs.push(t); lv = open ? Math.min(lv, +tr.dataset.level) : Math.max(lv, +tr.dataset.level);
+          });
+          togs.forEach(function (t) { if (+t.closest("tr").dataset.level === lv) t.setAttribute("aria-expanded", open ? "true" : "false"); });
+        } else {
+          tbl.querySelectorAll(".ps-tog[aria-expanded]").forEach(function (t) { t.setAttribute("aria-expanded", f.dataset.fold === "open" ? "true" : "false"); });
+        }
         apply(tbl);
       }
     });
