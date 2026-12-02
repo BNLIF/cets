@@ -124,6 +124,13 @@
   .ps-table th.cl-rowlab a.ps-plan:hover { color: var(--accent-ink); text-decoration: none; }
   .ps-table td.cl-const.ps-none { color: var(--faint); }
   .ps-table th .ps-by { display: block; font-size: .82em; font-weight: 400; color: var(--faint); text-transform: none; letter-spacing: 0; }   /* #251: which Produced / Passed QC — by hand, in HWDB */
+  /* the columns counted off HWDB (Chao 2026-12-02): a tint laid over the row's own background, and a rule down the band's two edges — the edges are the first and last of the three still shown, a tick may hide any */
+  .ps-table .ps-hwdb { --ps-edge: color-mix(in oklch, var(--accent-ink) 55%, transparent); --ps-l: 0 0 transparent; --ps-r: 0 0 transparent;
+    background-image: linear-gradient(color-mix(in oklch, var(--accent-ink) 9%, transparent), color-mix(in oklch, var(--accent-ink) 9%, transparent));
+    box-shadow: var(--ps-l), var(--ps-r); }
+  .ps-table .ps-hwdb:not([hidden]):not(.ps-hwdb:not([hidden]) ~ .ps-hwdb) { --ps-l: inset 2px 0 var(--ps-edge); }
+  .ps-table .ps-hwdb:not([hidden]):not(:has(~ .ps-hwdb:not([hidden]))) { --ps-r: inset -2px 0 var(--ps-edge); }
+  .ps-table th.ps-hwdb, .ps-table th.ps-hwdb .ps-by { color: var(--accent-ink); }
   .ps-table td.cl-const .ps-warn { color: var(--warn, #b26a00); cursor: help; font-size: 12px; }
   .ps-table td.cl-const .ps-p6 { font-size: 9.5px; font-weight: 600; letter-spacing: .04em; color: var(--accent-ink); background: var(--accent-soft);
     padding: 1px 5px; border-radius: 999px; vertical-align: 1px; }   /* a date from the P6 schedule (Anselmo 2026-10-22) */

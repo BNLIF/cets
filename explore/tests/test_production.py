@@ -392,14 +392,14 @@ class StatusPageTest(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("<h1>Test Production Status</h1>", html)
         self.assertIn(f'<table class="cl-table cl-gridlines ps-table" data-table="{PTID}">', html)   # the fill page's table look
-        self.assertIn('<th>Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="spares" title="Spares planned">Spares</th><th data-col="produced" title="Produced, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Produced</th><th data-col="passed_qc" title="Passed QC, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Passed QC</th><th data-col="n">In HWDB</th><th data-col="made" title="Of the items in HWDB, those whose status is not In Fabrication, Unknown or none"><span class="ps-by">in HWDB</span>Produced</th><th data-col="ok" title="Of the items in HWDB, those whose status is Passed All or Use As Is"><span class="ps-by">in HWDB</span>Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
+        self.assertIn('<th>Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="spares" title="Spares planned">Spares</th><th data-col="produced" title="Produced, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Produced</th><th data-col="passed_qc" title="Passed QC, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Passed QC</th><th data-col="n" class="ps-hwdb">In HWDB</th><th data-col="made" class="ps-hwdb" title="Of the items in HWDB, those whose status is not In Fabrication, Unknown or none"><span class="ps-by">in HWDB</span>Produced</th><th data-col="ok" class="ps-hwdb" title="Of the items in HWDB, those whose status is Passed All or Use As Is"><span class="ps-by">in HWDB</span>Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
         self.assertNotIn('class="ps-fold-btn"', html)   # a flat list: no fold controls, no toggles
         self.assertNotIn('class="ps-tog', html)
         self.assertIn(f'<tr data-level="0" data-t="{SIPM}">\n    <th scope="row" class="cl-rowlab"><a href="/hw/dev/?node={SIPM}" title="the type’s page">SiPM boards (6 SiPMs)</a>'
                       f'<a class="ps-plan" href="/hw/dev/plan/{SIPM}/?for={PTID}" title="Edit the plan — set 2026-10-08 by chaoz">&#9998;</a></th>', html)   # Chao 2026-10-27: a pencil by the name, the Type ID cell bare
         self.assertIn(f'<td data-col="type" class="cl-const ps-types">{SIPM}</td>', html)
         self.assertIn('<td data-col="needed" class="cl-const ps-num">48,000</td>', html)
-        self.assertIn('<td data-col="n" class="cl-const ps-num" title="3 available">3</td>', html)
+        self.assertIn('<td data-col="n" class="cl-const ps-num ps-hwdb" title="3 available">3</td>', html)
         self.assertIn('<td data-col="need" class="cl-const">May 2028</td>', html)
         self.assertIn('<td data-col="float" class="cl-const ps-num">17</td>', html)
         self.assertIn('<span class="clmd-green"><strong>Near completion</strong></span>', html)   # Markdown + colours
@@ -408,7 +408,7 @@ class StatusPageTest(TestCase):
         self.assertIn('title="the type’s page">PDS module</a><a class="ps-plan"', html)
         self.assertIn(f'<a class="ps-plan" href="/hw/dev/plan/{PDS}/?for={PTID}" title="No plan on this type yet — set one">&#9998;</a>', html)
         self.assertIn('<td data-col="needed" class="cl-const ps-num ps-none">—</td>', html)
-        self.assertIn('<td data-col="n" class="cl-const ps-num" title="no items in the mirror">0</td>', html)
+        self.assertIn('<td data-col="n" class="cl-const ps-num ps-hwdb" title="no items in the mirror">0</td>', html)
         self.assertIn(f'href="/hw/dev/plan-list/{PTID}/?next=', html)   # ✎ Component list
         self.assertIn(f'<a class="es-btn quiet" style="margin-left:auto; text-decoration:none;" href="/hw/dev/status/{PTID}/resources/"', html)   # #213
         self.assertNotIn("ps-rev", html)   # no Submission picker: the history is per plan
@@ -470,7 +470,7 @@ class StatusPageTest(TestCase):
             html = self.client.get(self.URL).content.decode()
         self.assertIn('<input type="checkbox" data-col="ok" autocomplete="off" checked> Passed QC (HWDB)</label>', html)
         row = html.split(f'<tr data-level="0" data-t="{PDS}">')[1].split("</tr>")[0]
-        self.assertIn('">5</td>\n    <td data-col="made" class="cl-const ps-num">4</td>\n    <td data-col="ok" class="cl-const ps-num">3</td>', row)
+        self.assertIn('">5</td>\n    <td data-col="made" class="cl-const ps-num ps-hwdb">4</td>\n    <td data-col="ok" class="cl-const ps-num ps-hwdb">3</td>', row)
 
     def test_typed_counts_columns(self):
         # #251: the status page reads each type's counts file as it reads the plan, caches it, and the overview draws the same
@@ -512,8 +512,8 @@ class StatusPageTest(TestCase):
                       '    <td data-col="type" class="cl-const ps-types"></td>\n    <td data-col="needed" class="cl-const ps-num">48,000</td>\n'
                       '    <td data-col="spares" class="cl-const ps-num ps-none">—</td>\n    <td data-col="produced" class="cl-const ps-num ps-none">—</td>\n'
                       '    <td data-col="passed_qc" class="cl-const ps-num ps-none">—</td>\n'
-                      '    <td data-col="n" class="cl-const ps-num" title="3 available">3</td>\n    <td data-col="made" class="cl-const ps-num">3</td>\n'
-                      '    <td data-col="ok" class="cl-const ps-num">0</td>', html)
+                      '    <td data-col="n" class="cl-const ps-num ps-hwdb" title="3 available">3</td>\n    <td data-col="made" class="cl-const ps-num ps-hwdb">3</td>\n'
+                      '    <td data-col="ok" class="cl-const ps-num ps-hwdb">0</td>', html)
         self.assertIn(f'<tr data-level="1" data-t="{SIPM}">', html)
         self.assertEqual(html.count('class="ps-plan"'), 2)   # the two types' pencils; the folder has no plan
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).rows[0],
