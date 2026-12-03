@@ -61,9 +61,9 @@
         apply(b.closest("table"));
         return;
       }
-      var f = e.target.closest(".ps-fold-btn");
+      var f = e.target.closest(".ps-fold-btn, .ps-fold");   // the pills over a table, or the icons in its header (Chao 2026-12-03)
       if (f) {
-        var tbl = tableOf(f);
+        var tbl = f.closest("table") || tableOf(f);
         if (f.dataset.fold === "level" || f.dataset.fold === "level-close") {
           var open = f.dataset.fold === "level", togs = [], lv = open ? Infinity : -1;
           tbl.querySelectorAll(".ps-tog[aria-expanded=" + (open ? "false" : "true") + "]").forEach(function (t) {

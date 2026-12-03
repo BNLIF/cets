@@ -389,7 +389,7 @@ class StatusPageTest(TestCase):
         self.assertIn("<h1>Test Production Status</h1>", html)
         self.assertIn(f'<table class="cl-table cl-gridlines ps-table" data-table="{PTID}">', html)   # the fill page's table look
         self.assertIn('<th>Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="spares" title="Spares planned">Spares</th><th data-col="produced" title="Produced, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Produced</th><th data-col="passed_qc" title="Passed QC, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Passed QC</th><th data-col="at_factory" title="At the factory that builds them in — typed on the plan page">At factory</th><th data-col="n" class="ps-hwdb">In HWDB</th><th data-col="made" class="ps-hwdb" title="Of the items in HWDB, those whose status is not In Fabrication, Unknown or none"><span class="ps-by">in HWDB</span>Produced</th><th data-col="ok" class="ps-hwdb" title="Of the items in HWDB, those whose status is Passed All or Use As Is"><span class="ps-by">in HWDB</span>Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
-        self.assertNotIn('class="ps-fold-btn"', html)   # a flat list: no fold controls, no toggles
+        self.assertNotIn('class="ps-folds"', html)   # a flat list: no fold controls, no toggles
         self.assertNotIn('class="ps-tog', html)
         self.assertIn(f'<tr data-level="0" data-t="{SIPM}">\n    <th scope="row" class="cl-rowlab"><a href="/hw/dev/?node={SIPM}" title="the type’s page">SiPM boards (6 SiPMs)</a>'
                       f'<a class="ps-plan" href="/hw/dev/plan/{SIPM}/?for={PTID}" title="Edit the plan — set 2026-10-08 by chaoz">&#9998;</a></th>', html)   # Chao 2026-10-27: a pencil by the name, the Type ID cell bare
@@ -433,9 +433,10 @@ class StatusPageTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
-        self.assertIn('<div class="ps-bar"><button type="button" class="ps-fold-btn" data-fold="open">Expand all</button>'
-                      '<button type="button" class="ps-fold-btn" data-fold="level" title="Open the next level of folded rows">Expand one level</button>'
-                      '<button type="button" class="ps-fold-btn" data-fold="level-close" title="Fold the deepest level of open rows">Collapse one level</button>', html)   # Chao 2026-12-02: a level at a time, for deep folders
+        self.assertIn('<th>Component\n<span class="ps-folds"><button type="button" class="ps-fold" data-fold="close" title="Collapse all" aria-label="Collapse all">', html)   # Chao 2026-12-03: icons in the header, not pills over the table
+        self.assertEqual([html.split(f'data-fold="{k}" title="')[1].split('"')[0] for k in ("close", "level-close", "level", "open")],
+                         ["Collapse all", "Collapse one level", "Expand one level", "Expand all"])
+        self.assertNotIn("ps-fold-btn", html.split("</style>")[-1].split("<script>")[0])   # Chao 2026-12-02: a level at a time, for deep folders
         self.assertIn('<span class="ps-cols" title="Columns to show — remembered in this browser"><label><input type="checkbox" data-col="type" autocomplete="off"> Type ID</label><label><input type="checkbox" data-col="needed" autocomplete="off" checked> Needed</label>', html)
         self.assertIn('<th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
         self.assertIn('localStorage.setItem("psCols:" + tableOf(bar).dataset.table', html)
@@ -453,7 +454,7 @@ class StatusPageTest(TestCase):
         # the overview draws the same tree from the caches
         ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
         html = self.client.get("/hw/dev/status/").content.decode()
-        self.assertIn('data-fold="close">Collapse all</button>', html)
+        self.assertIn('data-fold="close" title="Collapse all"', html)
         self.assertIn('<td data-col="needed" class="cl-const ps-num">7</td>', html)
 
     def test_passed_qc_column(self):
@@ -955,7 +956,7 @@ class ResourcesPageTest(TestCase):
         # a tree: rows at their level, the parents fold, the status table's script
         self.assertIn(f'<tr data-level="0" data-t="{SIPM}">', html)
         self.assertIn(f'<tr data-level="1" data-t="{PDS}">\n      <th scope="row" class="cl-rowlab" style="padding-left:18px;"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button><span class="rs-arrow" aria-hidden="true">&#8627;</span><a href="/hw/dev/?node={PDS}" title="the type’s page">PDS module</a></th>', html)
-        self.assertIn('data-fold="close">Collapse all</button>', html)
+        self.assertIn('data-fold="close" title="Collapse all"', html)
         self.assertIn("window.psTree", html)
         # the columns: checklists to the chooser, procedures apart, ES only with a config, the live count to the items page
         self.assertIn(f'<a href="/hw/dev/checklist/{SIPM}/Burn-in/" title="Pick the item to fill this checklist on">Burn-in</a><a href="/hw/dev/checklist/{SIPM}/QC/" title="Pick the item to fill this checklist on">QC</a></td>', html)   # the listing's order: by name
