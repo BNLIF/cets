@@ -55,6 +55,11 @@
   .pl-mode { margin-left: auto; }
   .pl-hint { color: var(--faint); font-size: 12px; margin: 8px 0 0; }
   .pl-none { color: var(--dim); font-size: 13px; padding: 8px 0; }
+  .pl-links { margin-top: 16px; }
+  .pl-links-h { display: block; font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; margin-bottom: 4px; }
+  .pl-link { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .pl-link input { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); flex: 1 1 140px; min-width: 0; }
+  .pl-link input[type=url] { flex: 3 1 220px; }
 </style>
 {# #200: a consortium type's component list — the types its production-status table reports, one per line, kept as Production_list_<type>.json on the type in HWDB (every version kept); architects edit. #211: a row editor over the same text — a type picker off the mirror, the label, whose plan the row shows, ▲▼ to reorder (with its rows), ← → for the level, "+ sub-components" off the type's positions; "+ under" puts the next picked type under the row (Chao 2026-11-04: a dependency need not be an HWDB position); "Text" shows the lines (indentation = level, @consortium = whose plan). #232 (Anselmo 2026-11-20): a row may be a folder — a name, no type ("+ folder"; [Name] in the text) — and the picker also finds the mirror's subsystems and systems: picking one adds a folder named after it with its types under it (a system: a folder per subsystem), a copy the rows are then free of; a folder's ✕ takes its rows with it, after asking. #}
 
@@ -85,6 +90,13 @@
         </div>
       </div>
       <textarea class="pl-rows" name="rows" id="pl-rows" spellcheck="false" hidden placeholder="D00400300001  SiPM boards&#10;  Z10400100001  PDS modules&#10;one type per line: the type id, then a label (the type’s name when left out); indent a line to put it under the one above; id@consortium shows that consortium’s plan; [Name] is a folder">{{ text }}</textarea>
+      {# Anselmo 2026-12-03: links shown above the table — a consortium whose parts are not in HWDB points at its own spreadsheets; a label and a URL per line, a line left empty is dropped at the save #}
+      <div class="pl-links" id="pl-links">
+        <span class="pl-links-h">Links above the table</span>
+        {% for k in links %}<div class="pl-link"><input type="text" name="link_label" value="{{ k.label }}" maxlength="80" placeholder="label" aria-label="Link label" autocomplete="off"><input type="url" name="link_url" value="{{ k.url }}" pattern="https?://\S+" placeholder="https://…" aria-label="Link URL" autocomplete="off" spellcheck="false"><button type="button" class="pl-ib" data-do="unlink" title="Remove">&#10005;</button></div>{% endfor %}
+        <template id="pl-link-new"><div class="pl-link"><input type="text" name="link_label" maxlength="80" placeholder="label" aria-label="Link label" autocomplete="off"><input type="url" name="link_url" pattern="https?://\S+" placeholder="https://…" aria-label="Link URL" autocomplete="off" spellcheck="false"><button type="button" class="pl-ib" data-do="unlink" title="Remove">&#10005;</button></div></template>
+        <button type="button" class="pl-ib" id="pl-link-add">+ link</button>
+      </div>
       <input type="text" class="pl-reason" name="reason" placeholder="reason — kept with this version">
       <div class="pl-actions">
         <button type="submit" class="es-btn primary">Save list to HWDB</button>
@@ -262,6 +274,13 @@
         }
       });
       document.getElementById("pl-form").addEventListener("submit", function () { if (!textMode) ta.value = lines(); });
+      // the table's links: "+ link" adds a line, ✕ takes one away
+      var links = document.getElementById("pl-links"), addLink = document.getElementById("pl-link-add");
+      addLink.addEventListener("click", function () {
+        links.insertBefore(document.getElementById("pl-link-new").content.cloneNode(true), addLink);
+        addLink.previousElementSibling.querySelector("input").focus();
+      });
+      links.addEventListener("click", function (e) { var b = e.target.closest("button[data-do=unlink]"); if (b) b.closest(".pl-link").remove(); });
       draw();
     })();
     </script>
@@ -273,6 +292,7 @@
   {% else %}
     <p style="margin:0; color:var(--dim); font-size:13.5px;">No component list on this type yet.</p>
   {% endif %}
+    {% if links and not can_edit %}<p class="pl-file">Links above the table: {% for k in links %}<a href="{{ k.url }}" target="_blank" rel="noopener" style="color:var(--accent-ink);">{{ k.label|default:k.url }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
     <p class="pl-file"><span class="mono">{{ file_name }}</span> on the type in HWDB{% if n_versions %} · {{ n_versions }} version{{ n_versions|pluralize }}{% if last.when %} · last saved {{ last.when }}{% endif %}{% endif %}</p>
   </div>
 </div>

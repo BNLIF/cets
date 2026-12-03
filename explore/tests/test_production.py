@@ -704,6 +704,52 @@ class ListPageTest(TestCase):
                                                                      {"type": SIPM, "label": "SiPM boards", "level": 1, "plan_of": "Z00100600003"}]})
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).rows[0]["type"], PDS)
 
+    def test_a_table_carries_links(self):
+        """Anselmo 2026-12-03: a consortium whose parts are not in HWDB keeps its numbers in spreadsheets — the list
+        file carries links beside the rows, typed on the list page and shown above the table, rows or none."""
+        sheet, doc = "https://docs.google.com/spreadsheets/d/abc/edit#gid=0", "https://edms.cern.ch/document/1"
+        self.assertEqual(production.normalize_links([{"label": " Sheet ", "url": f" {sheet} "}, {"url": "javascript:alert(1)"}, "x",
+                                                     {"url": "docs.google.com/x"}, {"label": "x", "url": ""}, {"url": doc}]),
+                         [{"label": "Sheet", "url": sheet}, {"label": "", "url": doc}])
+        self.assertEqual(production.normalize_links(None), [])
+        api = _api(lst={"rows": []})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+            self.assertIn('<span class="pl-links-h">Links above the table</span>', html)
+            self.assertIn('<button type="button" class="pl-ib" id="pl-link-add">+ link</button>', html)
+            # a line that is no http(s) URL, or a label without one: nothing is saved
+            for label, url in (("Sheet", "javascript:alert(1)"), ("Sheet", "")):
+                r = self.client.post(self.URL, {"rows": "", "link_label": ["A", label], "link_url": [sheet, url]})
+                self.assertEqual(r["Location"], self.URL)
+            api.post_component_type_image.assert_not_called()
+            r = self.client.post(self.URL, {"rows": "", "link_label": ["CE production numbers", "", ""], "link_url": [sheet, "", doc]})   # the empty line is dropped
+            self.assertEqual(r["Location"], f"/hw/dev/status/{PTID}/")
+        links = [{"label": "CE production numbers", "url": sheet}, {"label": "", "url": doc}]
+        self.assertEqual(json.loads(api.post_component_type_image.call_args.args[1].getvalue()), {"rows": [], "links": links})
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).links, links)
+        # the overview, off the cache: the links above a table with no rows — one without a label shows its URL
+        ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
+        want = (f'<p class="ps-link"><a href="{sheet}" target="_blank" rel="noopener">CE production numbers &#x2197;</a>'
+                f'<a href="{doc}" target="_blank" rel="noopener">{doc} &#x2197;</a></p>')
+        html = self.client.get("/hw/dev/status/").content.decode()
+        self.assertIn(want + "\n      <p class=\"ps-empty\">No component list on this type yet", html)
+        # the status page reads them off the file, shows them and keeps the cache; the list page fills the form with them
+        api = _api(lst={**LIST, "links": links})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(f"/hw/dev/status/{PTID}/").content.decode()
+            self.assertIn(want, html)
+            self.assertIn(f'<table class="cl-table cl-gridlines ps-table" data-table="{PTID}">', html)
+            self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).links, links)
+            html = self.client.get(self.URL).content.decode()
+            self.assertIn(f'<input type="text" name="link_label" value="CE production numbers" maxlength="80"', html)
+            self.assertIn(f'<input type="url" name="link_url" value="{doc}" pattern="https?://\\S+"', html)
+            # a save with no link lines takes them away: the file has rows alone, as before
+            self.client.post(self.URL, {"rows": SIPM})
+        self.assertEqual(json.loads(api.post_component_type_image.call_args.args[1].getvalue()), {"rows": [{"type": SIPM, "label": "", "level": 0}]})
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).links, [])
+
     def test_folders_and_groups(self):
         # #232: a folder line saves as a folder row; the editor gets the folder rows and the groups endpoint
         lst = {"rows": [{"folder": True, "label": "Boards", "level": 0}, {"type": SIPM, "level": 1}]}

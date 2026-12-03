@@ -542,6 +542,7 @@ def _production_status_list(request, inst) -> list[dict]:
                     "list_url": _rev(request, "explore:production_list", args=[tid]),
                     "resources_url": _rev(request, "explore:production_resources", args=[tid]),   # Resources beside Edit table (Chao 2026-11-06)
                     "read_at": lst.read_at if lst else None,
+                    "links": production.normalize_links(lst.links) if lst else [],   # Anselmo 2026-12-03: spreadsheets kept elsewhere
                     "rows": table,
                     "tree": any(r["has_children"] for r in table or []),
                     "cols": production.columns(table or [])})
@@ -570,7 +571,7 @@ def explore_production_status_view(request, part_type_id):
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
     node = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
-    rows, _vs = production.read_list(api, part_type_id)
+    rows, links, _vs = production.read_table(api, part_type_id)
     has_list = rows is not None
     rows = rows or []
     ids = production.type_ids(rows)
@@ -611,7 +612,7 @@ def explore_production_status_view(request, part_type_id):
                 typed[production.plan_key(r)] = theirs_t
             elif tid in typed:
                 typed[production.plan_key(r)] = typed[tid]
-    production.cache_list(inst, part_type_id, rows if has_list else None)
+    production.cache_list(inst, part_type_id, rows if has_list else None, links)
     plans = production.apply_p6(plans)
     table = production.table(rows, plans, production.counts(inst, ids),
                              production.names(inst, ids), timezone.localdate(), typed)
@@ -623,6 +624,7 @@ def explore_production_status_view(request, part_type_id):
         "type_name": (node.name if node else "") or part_type_id,
         "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
         "rows": table,
+        "links": links,
         "tree": any(r["has_children"] for r in table),
         "cols": production.columns(table),
         "list_url": _rev(request, "explore:production_list", args=[part_type_id]),
@@ -813,7 +815,7 @@ def explore_production_list_view(request, part_type_id):
     can_edit = inst in settings.HWDB_WRITE_INSTANCES and role_gate is None   # the type's roles, as HWDB applies them
     node = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
-    rows, vs = production.read_list(api, part_type_id)
+    rows, links, vs = production.read_table(api, part_type_id)
 
     if request.method == "POST":
         if not can_edit:
@@ -823,16 +825,24 @@ def explore_production_list_view(request, part_type_id):
             messages.error(request, "Each line starts with a type id (a letter and 11 digits): "
                                     + "; ".join(bad[:5]))
             return redirect(page_url)
+        # Anselmo 2026-12-03: the table's links — spreadsheets kept elsewhere, for parts that are not in HWDB;
+        # a label and a URL per line of the form, a line left empty dropped
+        typed = [{"label": lb.strip(), "url": u.strip()} for lb, u in
+                 zip(request.POST.getlist("link_label"), request.POST.getlist("link_url")) if lb.strip() or u.strip()]
+        new_links = production.normalize_links(typed)
+        if len(new_links) != len(typed):
+            messages.error(request, "A link starts with http:// or https://.")
+            return redirect(page_url)
         actor = activity.actor_of(request)
         try:
-            body = production.write_list(api, part_type_id, new, (request.POST.get("reason") or "").strip())
+            body = production.write_list(api, part_type_id, new, (request.POST.get("reason") or "").strip(), new_links)
         except requests.RequestException as e:
             messages.error(request, f"HWDB rejected the list — {_hwdb_error_detail(e)}")
             return redirect(page_url)
         if body.get("status") != "OK":
             messages.error(request, f"HWDB rejected the list — {body.get('data') or body}")
             return redirect(page_url)
-        production.cache_list(inst, part_type_id, new)
+        production.cache_list(inst, part_type_id, new, new_links)
         activity.log(inst, ActivityEvent.KIND_CURATION,
                      f"Component list of {part_type_id}: {len(new)} types",
                      part_type_id=part_type_id, actor=actor)
@@ -859,6 +869,7 @@ def explore_production_list_view(request, part_type_id):
         "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
         "rows": [{**r, "name": nm.get(r["type"], "")} for r in rows or []],
         "text": production.to_lines(rows or []),
+        "links": links,
         "editor": {"rows": [{**r, "name": nm.get(r["type"], "")} for r in rows or []], "tables": others,
                    "search": _rev(request, "explore:search_api"),
                    "groups": _rev(request, "explore:production_groups"),   # #232: the mirror's subsystems and systems

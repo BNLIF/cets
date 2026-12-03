@@ -62,6 +62,7 @@
         <a class="hc-cons-open" href="{{ c.resources_url }}" title="Each component type’s checklists, procedures and executive summaries, built from the component list">Resources</a>
         {% if can_edit %}<a class="hc-cons-open" href="{{ c.list_url }}?next={% url 'explore:production_overview' %}%3Fc%3D{{ c.part_type_id }}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>{% endif %}
         <a class="hc-cons-open" href="{{ c.url }}" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></h2>
+      {% if c.links %}<p class="ps-link">{% for k in c.links %}<a href="{{ k.url }}" target="_blank" rel="noopener">{{ k.label|default:k.url }} &#x2197;</a>{% endfor %}</p>{% endif %}
       {% if c.rows %}{% include "explore/_production_table.html" with rows=c.rows consortium=c.part_type_id tree=c.tree cols=c.cols %}
       {% elif c.rows is not None %}<p class="ps-empty">No component list on this type yet — <a href="{{ c.list_url }}">add the component types</a> it reports.</p>
       {% else %}<p class="ps-empty">Not read yet — <a href="{{ c.url }}">open its status page</a> once; it is remembered here from then on.</p>

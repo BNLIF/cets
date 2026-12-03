@@ -46,6 +46,11 @@ history; each version's HWDB comment states the numbers and who typed
 them, so the history is the listing alone. Of the items in HWDB the
 table counts, besides all of them and those that passed, the produced:
 a status that says fabrication is over.
+
+Anselmo 2026-12-03: a consortium whose parts are not in HWDB keeps its
+numbers in spreadsheets of its own — a table may carry **links**
+(``links: [{label, url}]`` beside ``rows`` in the list file), shown
+above the table, rows or none.
 """
 
 from __future__ import annotations
@@ -197,6 +202,22 @@ def normalize_list(raw) -> list[dict]:
     return out
 
 
+_HTTP_RX = re.compile(r"^https?://\S+$", re.I)
+
+
+def normalize_link(raw) -> dict | None:
+    """One of a table's links (Anselmo 2026-12-03) — ``{label, url}``, or
+    None unless the URL is an http(s) one."""
+    raw = raw if isinstance(raw, dict) else {}
+    url = str(raw.get("url") or "").strip()
+    return {"label": str(raw.get("label") or "").strip()[:80], "url": url} if _HTTP_RX.match(url) else None
+
+
+def normalize_links(raw) -> list[dict]:
+    """A table's links, in order — the ones that are links."""
+    return [k for k in map(normalize_link, raw if isinstance(raw, list) else []) if k]
+
+
 def _level(v, prev: int) -> int:
     try:
         n = int(v or 0)
@@ -279,11 +300,19 @@ def plan_history(api, vs: list[dict]) -> list[dict]:
 def read_list(api, part_type_id: str, rows=None) -> tuple[list[dict] | None, list[dict]]:
     """``(rows, versions)`` off the consortium type: the newest
     ``Production_list_<type>.json`` normalised (None when there is none)."""
+    rows, _links, vs = read_table(api, part_type_id, rows)
+    return rows, vs
+
+
+def read_table(api, part_type_id: str, rows=None) -> tuple[list[dict] | None, list[dict], list[dict]]:
+    """``read_list`` with the table's links: ``(rows, links, versions)``."""
     vs = versions(_listing(api, part_type_id) if rows is None else rows, list_name(part_type_id))
     if not vs:
-        return None, []
+        return None, [], []
     raw = _load(api, vs[0]["image_id"])
-    return (normalize_list(raw) if raw is not None else None), vs
+    if raw is None:
+        return None, [], vs
+    return normalize_list(raw), normalize_links(raw.get("links")), vs
 
 
 def write_plan(api, part_type_id: str, plan: dict, reason: str, consortium: str = "") -> dict:
@@ -320,9 +349,9 @@ def write_typed(api, part_type_id: str, typed: dict, consortium: str = "") -> di
         typed_name(part_type_id, consortium), comments=words)
 
 
-def write_list(api, part_type_id: str, rows: list[dict], reason: str) -> dict:
+def write_list(api, part_type_id: str, rows: list[dict], reason: str, links: list[dict] | None = None) -> dict:
     return api.post_component_type_image(
-        part_type_id, io.BytesIO(json.dumps({"rows": rows}, indent=2).encode()),
+        part_type_id, io.BytesIO(json.dumps({"rows": rows} | ({"links": links} if links else {}), indent=2).encode()),
         list_name(part_type_id), comments=reason or "Component list (Explorer)")
 
 
@@ -344,7 +373,7 @@ def cache_plan(inst: str, part_type_id: str, plan: dict | None, consortium: str 
                   "updated_by": plan["updated_by"][:150], "updated": plan["updated"][:40]})
 
 
-def cache_list(inst: str, part_type_id: str, rows: list[dict] | None) -> None:
+def cache_list(inst: str, part_type_id: str, rows: list[dict] | None, links: list[dict] | None = None) -> None:
     """The list as last read or saved, normalised — the readers of the
     cache count on every row's keys (a folder row as saved from the text
     form has no ``type``: the overview failed on one, 2026-11-20)."""
@@ -353,7 +382,7 @@ def cache_list(inst: str, part_type_id: str, rows: list[dict] | None) -> None:
         return
     rows = normalize_list({"rows": rows})
     ProductionList.objects.update_or_create(instance=inst, part_type_id=part_type_id,
-                                            defaults={"rows": rows})
+                                            defaults={"rows": rows, "links": links or []})
 
 
 def cache_typed(inst: str, part_type_id: str, typed: dict | None, consortium: str = "") -> None:
