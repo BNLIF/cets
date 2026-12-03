@@ -5211,7 +5211,8 @@ class ResourcesTableTest(TestCase):
         with m1, m2:
             html = self.client.get(RESOURCES).content.decode()
         self.assertEqual(html.count('data-table="'), 1)                                            # one table: no table organizer under it
-        self.assertIn("<thead><tr><th>Component</th><th>Type ID</th><th>QA/QC checklists</th><th>Procedures</th><th>Checklists</th><th>Drawings</th><th>Items / Exec summaries</th></tr></thead>", html)
+        self.assertIn('<thead><tr><th>Component\n<span class="ps-folds">', html)   # a tree: the fold icons sit in the first header cell (Chao 2026-12-03)
+        self.assertIn("</span>\n</th><th>Type ID</th><th>QA/QC checklists</th><th>Procedures</th><th>Checklists</th><th>Drawings</th><th>Items / Exec summaries</th></tr></thead>", html)
         self.assertIn('<td class="cl-const" colspan="6"></td>', html)                              # the list's folder: a heading across them all
         self.assertIn(f'<td class="cl-const rs-list"><a href="/hw/dev/checklist/{CRU}/QC/" title="Pick the item to fill this checklist on">QC</a></td>', html)
         self.assertNotIn(f"/hw/dev/checklist/{CRU}/Shipping/", html)                               # unticked in the editor: not in the QA/QC column
