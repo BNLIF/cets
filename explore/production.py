@@ -35,9 +35,11 @@ text form) — to group rows; the table shows on it the totals of the type
 rows under it. A subsystem or a system is added from the editor as
 folders with their types copied under them.
 
-#251 (Anselmo 2026-12-02): three numbers typed by hand per type — the
-spares planned, and how many are produced and have passed QC whatever
-HWDB holds yet — in a file of their own on the type,
+#251 (Anselmo 2026-12-02): numbers typed by hand per type — the spares
+planned, how many are produced and have passed QC whatever HWDB holds
+yet, and (Anselmo with Ettore and Eric, 2026-12-03) how many are at the
+factory: a part must not only be produced, it must be where the assembly
+is built — in a file of their own on the type,
 ``Production_counts_<type>.json`` (``_<consortium>`` by the plan's rule),
 since they change far more often than the plan and would bury its
 history; each version's HWDB comment states the numbers and who typed
@@ -71,7 +73,8 @@ P6_ID_KEYS = (("p6_completed_id", "completed_by", "completed_src", "prod"),
               ("p6_first_completed_id", "first_completed_by", "first_completed_src", "prod"),
               ("p6_first_needed_id", "first_needed_by", "first_needed_src", "install"))
 HISTORY_MAX = 12   # versions the plan page loads (one fetch each)
-TYPED_KEYS = (("spares", "Spares"), ("produced", "Produced"), ("passed_qc", "Passed QC"))   # #251: the numbers typed by hand
+TYPED_KEYS = (("spares", "Spares"), ("produced", "Produced"), ("passed_qc", "Passed QC"),
+              ("at_factory", "At factory"))   # #251: the numbers typed by hand; At factory (Anselmo 2026-12-03): of a part, those at the factory that builds them in
 _DATE_RX = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
 
@@ -522,7 +525,7 @@ def names(inst: str, type_ids: list[str]) -> dict[str, str]:
 
 # ---- the table --------------------------------------------------------------
 
-COLUMNS = ["Type ID", "Needed", "Spares", "Produced", "Passed QC", "In HWDB", "Produced", "Passed QC", "First completed by", "First needed by", "Last completed by", "Last needed by",
+COLUMNS = ["Type ID", "Needed", "Spares", "Produced", "Passed QC", "At factory", "In HWDB", "Produced", "Passed QC", "First completed by", "First needed by", "Last completed by", "Last needed by",
            "Float (months)", "Comment"]   # Anselmo 2026-10-26: the first batch's two dates before the last batch's
 
 
@@ -701,7 +704,7 @@ def columns(table: list[dict]) -> dict[str, bool]:
             "ticks": [t for t in TICKS if t[0] != "comment" or any(r["comment"] for r in table)]}
 
 
-TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("produced", "Produced (by hand)"), ("passed_qc", "Passed QC (by hand)"),
+TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("produced", "Produced (by hand)"), ("passed_qc", "Passed QC (by hand)"), ("at_factory", "At factory"),
          ("n", "In HWDB"), ("made", "Produced (HWDB)"), ("ok", "Passed QC (HWDB)"), ("fdone", "First completed"), ("fneed", "First needed"),
          ("done", "Last completed"), ("need", "Last needed"), ("float", "Float"), ("comment", "Comment")]   # a tick per column (Chao 2026-11-04)
 

@@ -51,7 +51,7 @@
   .p6-or { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--faint); }
   .pl-grid dd .p6-id { font-family: var(--font-mono); font-size: 12px; color: var(--faint); }
 </style>
-{# #200 (Anselmo): a component type's production plan — kept as Production_plan_<type>.json on the type in HWDB, every version kept; architects edit, everyone sees the values and the history. #251 (Anselmo 2026-12-02): a second card, the numbers typed by hand — spares, produced, passed QC — kept apart in Production_counts_<type>.json since they change often; each version's HWDB comment says its numbers, so their history is the image listing, no version loaded. #206: the two dates may name P6 activities (picked from the uploaded schedule) — the typed months are the fallback; Anselmo 2026-10-26: the first batch's two dates as well, the same way; a type two consortia list has one plan per consortium (?for=). #}
+{# #200 (Anselmo): a component type's production plan — kept as Production_plan_<type>.json on the type in HWDB, every version kept; architects edit, everyone sees the values and the history. #251 (Anselmo 2026-12-02): a second card, the numbers typed by hand — spares, produced, passed QC, at factory (2026-12-03) — kept apart in Production_counts_<type>.json since they change often; each version's HWDB comment says its numbers, so their history is the image listing, no version loaded. #206: the two dates may name P6 activities (picked from the uploaded schedule) — the typed months are the fallback; Anselmo 2026-10-26: the first batch's two dates as well, the same way; a type two consortia list has one plan per consortium (?for=). #}
 
 <div class="es-page">
   <div class="es-crumbs">
@@ -121,6 +121,7 @@
         <label class="pl-lab" for="pc-spares">Spares</label><div><input type="number" id="pc-spares" name="spares" min="0" step="1" value="{{ typed.spares|default_if_none:'' }}" placeholder="planned"></div>
         <label class="pl-lab" for="pc-produced">Produced</label><div><input type="number" id="pc-produced" name="produced" min="0" step="1" value="{{ typed.produced|default_if_none:'' }}" placeholder="so far"></div>
         <label class="pl-lab" for="pc-passed">Passed QC</label><div><input type="number" id="pc-passed" name="passed_qc" min="0" step="1" value="{{ typed.passed_qc|default_if_none:'' }}" placeholder="so far"></div>
+        <label class="pl-lab" for="pc-factory">At factory</label><div><input type="number" id="pc-factory" name="at_factory" min="0" step="1" value="{{ typed.at_factory|default_if_none:'' }}" placeholder="so far"></div>
       </div>
       <div class="pl-actions"><button type="submit" class="es-btn primary">Save counts to HWDB</button></div>
     </form>
@@ -129,6 +130,7 @@
       <dt>Spares</dt><dd>{{ typed.spares|default_if_none:"—" }}</dd>
       <dt>Produced</dt><dd>{{ typed.produced|default_if_none:"—" }}</dd>
       <dt>Passed QC</dt><dd>{{ typed.passed_qc|default_if_none:"—" }}</dd>
+      <dt>At factory</dt><dd>{{ typed.at_factory|default_if_none:"—" }}</dd>
     </dl>
   {% else %}
     <p style="margin:0; color:var(--dim); font-size:13.5px;">No counts on this type yet.</p>

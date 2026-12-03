@@ -857,8 +857,8 @@ class ProductionPlan(InstanceScoped):
 
 class ProductionCount(InstanceScoped):
     """#251 (Anselmo 2026-12-02): a type's numbers typed by hand — the
-    spares planned, and how many are produced and have passed QC whatever
-    HWDB holds yet — as last read from the type's
+    spares planned, how many are produced and have passed QC whatever
+    HWDB holds yet, and how many are at the factory — as last read from the type's
     ``Production_counts_<type>.json`` image in HWDB (the store; every
     version kept there). One row per type and consortium, as
     ``ProductionPlan``; what the overview's tables read without an HWDB
@@ -870,6 +870,7 @@ class ProductionCount(InstanceScoped):
     spares = models.IntegerField(null=True, blank=True)
     produced = models.IntegerField(null=True, blank=True)
     passed_qc = models.IntegerField(null=True, blank=True)
+    at_factory = models.IntegerField(null=True, blank=True)   # Anselmo 2026-12-03: of a part, those at the factory that builds them in
     updated_by = models.CharField(max_length=150, blank=True, default="")
     updated = models.CharField(max_length=40, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
