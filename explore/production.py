@@ -51,10 +51,14 @@ Anselmo 2026-12-03: a consortium whose parts are not in HWDB keeps its
 numbers in spreadsheets of its own — a table may carry **links**
 (``links: [{label, url}]`` beside ``rows`` in the list file), shown
 above the table, rows or none.
+
+Chao 2026-12-03: a table downloads as a file, ``.csv`` or ``.xlsx``
+(``export_csv``, ``export_xlsx``) — every row and column, off the caches.
 """
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import logging
@@ -737,3 +741,63 @@ TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("prod
          ("n", "In HWDB"), ("made", "Produced (HWDB)"), ("ok", "Passed QC (HWDB)"), ("fdone", "First completed"), ("fneed", "First needed"),
          ("done", "Last completed"), ("need", "Last needed"), ("float", "Float"), ("comment", "Comment")]   # a tick per column (Chao 2026-11-04)
 
+
+
+# ---- the table as a file ------------------------------------------------------
+
+EXPORT_COLUMNS = ["Component", "Level", "Type ID", "Needed", "Spares", "Produced (by hand)", "Passed QC (by hand)", "At factory", "In HWDB",
+                  "Produced (HWDB)", "Passed QC (HWDB)", "First completed by", "First needed by", "Last completed by", "Last needed by",
+                  "Float (months)", "Comment"]
+_EXPORT_KEYS = ("needed", "spares", "produced", "passed_qc", "at_factory", "n", "made", "ok",
+                "first_completed_by", "first_needed_by", "completed_by", "needed_by", "float")
+_EXPORT_TEXT = (0, len(EXPORT_COLUMNS) - 1)   # the two columns of typed words
+
+
+def export_rows(table: list[dict]) -> list[list]:
+    """Chao 2026-12-03: a table as the rows of a spreadsheet, one per
+    ``EXPORT_COLUMNS`` — every row and every column whatever the page has
+    folded or unticked, the counts as numbers, the dates as the page words
+    them, a row's depth in a column of its own."""
+    def cell(v):
+        s = str(v).replace(",", "")
+        return int(s) if re.fullmatch(r"-?\d+", s) else v
+    return [[r["label"], r["level"], r["type"], *(cell(r[k]) for k in _EXPORT_KEYS), r["comment"]] for r in table]
+
+
+def export_csv(table: list[dict]) -> str:
+    """The table as CSV. A label or comment that starts like a formula gets
+    an apostrophe before it — a spreadsheet would compute "- delayed"."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(EXPORT_COLUMNS)
+    for row in export_rows(table):
+        for i in _EXPORT_TEXT:
+            if row[i][:1] in ("=", "+", "-", "@"):
+                row[i] = "'" + row[i]
+        w.writerow(row)
+    return buf.getvalue()
+
+
+def export_xlsx(table: list[dict], title: str) -> bytes:
+    """The table as a one-sheet workbook: the header bold and frozen with
+    the first column, a row's name indented by its level."""
+    import openpyxl
+    from openpyxl.styles import Alignment, Font
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = re.sub(r"[\[\]:*?/\\]", " ", title)[:31] or "Production status"
+    ws.append(EXPORT_COLUMNS)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for row in export_rows(table):
+        ws.append(row)
+        cells = ws[ws.max_row]
+        cells[0].alignment = Alignment(indent=row[1])
+        for i in _EXPORT_TEXT:
+            cells[i].data_type = "s"   # never a formula, whatever it starts with
+    ws.freeze_panes = "B2"
+    for i, _name in enumerate(EXPORT_COLUMNS):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i + 1)].width = 44 if i in _EXPORT_TEXT else 16
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

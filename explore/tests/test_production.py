@@ -890,6 +890,48 @@ class DetectorPagesTest(TestCase):
         html = self.client.get("/hw/dev/status/").content.decode()
         self.assertIn(f'No component list on this type yet — <a href="/hw/dev/plan-list/{PTID}/">add the component types</a>', html)
 
+    def test_a_table_exports_as_csv_and_xlsx(self):
+        # Chao 2026-12-03: Export above the table — the whole table as a file, off the caches
+        import io
+        import openpyxl
+        _node(PTID, instance="dev", component_type_name="Test: Production/Status")
+        _node(SIPM, instance="dev", component_type_name="SiPM board")
+        ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
+        self.assertEqual(self.client.get(f"/hw/dev/status/{PTID}/export.csv").status_code, 404)   # never read: no table
+        production.cache_list("dev", PTID, production.normalize_list(
+            {"rows": [{"folder": True, "label": "Boards"}, {"type": SIPM, "label": "SiPM boards (6 SiPMs)", "level": 1}, {"type": PDS, "level": 1}]}))
+        production.cache_plan("dev", SIPM, production.normalize_plan({**PLAN, "comment": "- waits on the vendor"}))
+        production.cache_typed("dev", SIPM, production.normalize_typed({"spares": 1200, "produced": 30}))
+        HwdbComponentEvent.objects.create(instance="dev", part_type_id=SIPM, part_id=SIPM + "-00001", status="Available")
+        html = self.client.get("/hw/dev/status/").content.decode()
+        self.assertIn(f'Resources</a>\n        <a class="hc-cons-open" href="/hw/dev/status/{PTID}/export.csv" title="The whole table as a CSV file — every row and column">Export .csv</a>\n'
+                      f'        <a class="hc-cons-open" href="/hw/dev/status/{PTID}/export.xlsx" title="The whole table as an Excel file — every row and column">Export .xlsx</a>', html)   # on the heading's line, links as its neighbours are
+        r = self.client.get(f"/hw/dev/status/{PTID}/export.csv")
+        self.assertEqual(r["Content-Disposition"],
+                         f'attachment; filename="Production_status_Test_Production_Status_{timezone.localdate():%Y-%m-%d}.csv"')
+        lines = r.content.decode("utf-8-sig").splitlines()
+        self.assertTrue(r.content.startswith(b"\xef\xbb\xbf"))   # Excel reads it as UTF-8
+        self.assertEqual(lines[0], ",".join(production.EXPORT_COLUMNS))
+        self.assertEqual(lines[1], "Boards,0,,48000,1200,30,,,1,1,0,,,Dec 2026,May 2028,17,")   # a folder: its totals
+        self.assertEqual(lines[2], "SiPM boards (6 SiPMs),1," + SIPM + ",48000,1200,30,,,1,1,0,,,Dec 2026,May 2028,17,'- waits on the vendor")   # numbers plain, no formula
+        self.assertEqual(lines[3], PDS + ",1," + PDS + ",,,,,,0,0,0,,,,,,")
+        r = self.client.get(f"/hw/dev/status/{PTID}/export.xlsx")
+        self.assertEqual(r["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual(ws.title, "Test  Production Status")
+        got = [list(row) for row in ws.iter_rows(values_only=True)]
+        self.assertEqual(got[0], production.EXPORT_COLUMNS)
+        self.assertEqual(got[2][:6], ["SiPM boards (6 SiPMs)", 1, SIPM, 48000, 1200, 30])
+        self.assertEqual((ws["Q3"].value, ws["Q3"].data_type), ("- waits on the vendor", "s"))
+        self.assertEqual((ws["A3"].alignment.indent, ws.freeze_panes, ws["A1"].font.bold), (1, "B2", True))
+        self.assertEqual(self.client.get(f"/hw/dev/status/{PTID}/export.pdf").status_code, 404)
+        a, b = _mocked(_api(lst={"rows": [{"type": SIPM}]}))
+        with a, b:
+            html = self.client.get(f"/hw/dev/status/{PTID}/").content.decode()
+        self.assertIn(f'<a class="es-btn quiet" style="text-decoration:none;" href="/hw/dev/status/{PTID}/export.csv"', html)   # the table's own page: buttons, as its neighbours are
+        production.cache_list("dev", PTID, [])
+        self.assertNotIn("export.csv", self.client.get("/hw/dev/status/").content.decode())   # no rows: nothing to export
+
     def test_overview_hd_vd_sub_tabs(self):
         # Chao 2026-10-22: trackers grouped by detector off their hierarchy path, sub-tabs only when they span more than one
         for f, want in (("Z.Sandbox.Test Production Status.FDHD CE", "HD"), ("D.FD-VD PDS.x.VD PDS tracker", "VD"),

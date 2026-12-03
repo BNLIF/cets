@@ -520,6 +520,44 @@ def explore_production_p6_view(request):
     return redirect(back)
 
 
+def _production_cached_table(inst, tid, today=None):
+    """A consortium type's cached component list and the table drawn off it,
+    the cached plans and the mirror's counts — ``(None, None)`` for a list
+    never read. No HWDB call."""
+    lst = ProductionList.for_instance(inst).filter(part_type_id=tid).first()
+    if lst is None:
+        return None, None
+    rows = production.normalize_list({"rows": lst.rows})   # a row cached before 2026-11-20's fix may lack keys
+    ids = production.type_ids(rows)
+    plans = production.apply_p6(production.row_plans(inst, rows, tid))
+    return lst, production.table(rows, plans, production.counts(inst, ids), production.names(inst, ids),
+                                 today or timezone.localdate(), production.row_typed(inst, rows, tid))
+
+
+@login_not_required
+@fnal_login_required
+def explore_production_export_view(request, part_type_id, fmt):
+    """Chao 2026-12-03: a consortium's production table as a file,
+    ``export.csv`` or ``export.xlsx`` — every row and column, off the
+    caches as the overview draws it (the live page has just rewritten
+    them), so no HWDB call."""
+    inst = instance_of(request)
+    lst, table = _production_cached_table(inst, part_type_id)
+    if lst is None or fmt not in ("csv", "xlsx"):
+        raise Http404
+    node = HierarchyNode.for_instance(inst).filter(
+        level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
+    name = (node.name if node else "") or part_type_id
+    if fmt == "csv":
+        resp = HttpResponse(production.export_csv(table).encode("utf-8-sig"), content_type="text/csv; charset=utf-8")   # the mark: Excel reads it as UTF-8
+    else:
+        resp = HttpResponse(production.export_xlsx(table, name),
+                            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    stem = re.sub(r"[^A-Za-z0-9.-]+", "_", name).strip("_") or part_type_id
+    resp["Content-Disposition"] = f'attachment; filename="Production_status_{stem}_{timezone.localdate():%Y-%m-%d}.{fmt}"'
+    return resp
+
+
 def _production_status_list(request, inst) -> list[dict]:
     """#200: every consortium type — name from the mirror, its cached
     component list drawn as a table off the cached plans and the mirror's
@@ -529,12 +567,7 @@ def _production_status_list(request, inst) -> list[dict]:
     for tid in curation.consortium_types(inst):
         node = HierarchyNode.for_instance(inst).filter(
             level=HierarchyNode.LEVEL_TYPE, part_type_id=tid).first()
-        lst = ProductionList.for_instance(inst).filter(part_type_id=tid).first()
-        rows = production.normalize_list({"rows": lst.rows}) if lst else []   # a row cached before 2026-11-20's fix may lack keys
-        ids = production.type_ids(rows)
-        plans = production.apply_p6(production.row_plans(inst, rows, tid))
-        table = production.table(rows, plans, production.counts(inst, ids),
-                                 production.names(inst, ids), today, production.row_typed(inst, rows, tid)) if lst else None
+        lst, table = _production_cached_table(inst, tid, today)
         out.append({"part_type_id": tid, "name": (node.name if node else "") or tid,
                     "detector": production.detector_of(node.full_name) if node else "",   # HD / VD sub-tabs on the overview
                     "url": _rev(request, "explore:production_status", args=[tid]),

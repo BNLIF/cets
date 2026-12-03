@@ -3,7 +3,7 @@
 {% block title %}Production status · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #199/#200 / Chao 2026-10-08: the consortia's production-status tables as last read (the caches, no HWDB call) — one consortium at a time, picked by its pill; each consortium's live page is /status/<type>/. Chao 2026-12-03: the index table above the pills is gone — it drew the eye from the table and grew with every tracker; what it linked is in the table's heading: the type id links the type's page, and Refresh from HWDB shows for everyone, beside Edit table #}
+{# #199/#200 / Chao 2026-10-08: the consortia's production-status tables as last read (the caches, no HWDB call) — one consortium at a time, picked by its pill; each consortium's live page is /status/<type>/. Chao 2026-12-03: the index table above the pills is gone — it drew the eye from the table and grew with every tracker; what it linked is in the table's heading: the type id links the type's page, and Refresh from HWDB shows for everyone, beside Edit table; Export (.csv, .xlsx — the whole table as a file, off the caches) sits on the same line, a link as they are #}
 <style>
   .hc-page { padding: 26px 30px 56px; }
   .hc-page h1 { font-size: 1.5rem; color: var(--ink); margin: 0 0 14px; letter-spacing: -0.01em; }
@@ -60,6 +60,8 @@
       <h2>{{ c.name }} {% if c.type_url %}<a class="mono" href="{{ c.type_url }}" title="the table’s type page">{{ c.part_type_id }}</a>{% else %}<span class="mono">{{ c.part_type_id }}</span>{% endif %}
         {% if c.read_at %}<span class="hc-read">read {{ c.read_at|date:"Y-m-d H:i" }}</span>{% endif %}
         <a class="hc-cons-open" href="{{ c.resources_url }}" title="Each component type’s checklists, procedures and executive summaries, built from the component list">Resources</a>
+        {% if c.rows %}<a class="hc-cons-open" href="{% url 'explore:production_export' part_type_id=c.part_type_id fmt='csv' %}" title="The whole table as a CSV file — every row and column">Export .csv</a>
+        <a class="hc-cons-open" href="{% url 'explore:production_export' part_type_id=c.part_type_id fmt='xlsx' %}" title="The whole table as an Excel file — every row and column">Export .xlsx</a>{% endif %}
         {% if can_edit %}<a class="hc-cons-open" href="{{ c.list_url }}?next={% url 'explore:production_overview' %}%3Fc%3D{{ c.part_type_id }}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>{% endif %}
         <a class="hc-cons-open" href="{{ c.url }}" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></h2>
       {% if c.links %}<p class="ps-link">{% for k in c.links %}<a href="{{ k.url }}" target="_blank" rel="noopener">{{ k.label|default:k.url }} &#x2197;</a>{% endfor %}</p>{% endif %}
