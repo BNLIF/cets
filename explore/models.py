@@ -1,5 +1,7 @@
 from django.db import models
 
+from . import curation
+
 
 class InstanceScoped(models.Model):
     """Mirror rows are per HWDB instance (#47): prod and dev share tables,
@@ -341,12 +343,15 @@ class ShipmentItem(InstanceScoped):
         wins; then delivered (see ``delivered_at``); otherwise contents decide
         — ≥1 item is "in packing" (not fully unpacked, or being packed for the
         next trip), 0 is an empty box ready to start packing. Whether a
-        location is set doesn't matter."""
+        location is set doesn't matter. A shipping order (#252) holds no
+        items and is no box to pick: it is in packing until it ships."""
         if self.location_id == 0:
             return "transit"
         if self.delivered_at(receiving_completed):
             return "delivered"
-        return "packing" if self.n_contents else "empty"
+        if self.n_contents or self.part_type_id == curation.shipping_order_type(self.instance):
+            return "packing"
+        return "empty"
 
     @property
     def ship_status(self) -> str:
@@ -397,6 +402,27 @@ class BoxChecklist(InstanceScoped):
 
     def __str__(self):
         return f"BoxChecklist({self.part_id}, {self.workflow}, scene {self.current_scene})"
+
+
+class OrderContents(InstanceScoped):
+    """What a shipping order holds, said in words (#252): the rows of its
+    packing list (``shipdocs.PACKING_COLUMNS``), typed on its packing page.
+    An order links no items, so this stands where a box's linked
+    sub-components do. Kept with the order, not in a checklist run — a fresh
+    run does not lose them — and here alone until the pre-shipping run's
+    last step uploads the packing list to HWDB."""
+
+    part_id = models.CharField(max_length=50)
+    rows = models.JSONField(default=list, blank=True)
+    updated_by = models.CharField(max_length=150, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["instance", "part_id"], name="uniq_order_contents")]
+
+    def __str__(self):
+        return f"OrderContents({self.part_id}, {len(self.rows)} rows)"
 
 
 class PackScan(InstanceScoped):

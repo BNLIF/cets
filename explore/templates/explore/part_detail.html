@@ -211,7 +211,7 @@
   {% if is_shipping %}
   <div class="sd-chips">
     <div class="sd-chip"><div class="sd-chip-l">Latest location</div><div class="sd-chip-v">{% if detail.in_transit %}In Transit{% else %}{{ detail.timeline.0.location|default:"—" }}{% endif %}</div></div>
-    <div class="sd-chip"><div class="sd-chip-l">Contents</div><div class="sd-chip-v">{{ detail.manifest|length }}</div></div>
+    <div class="sd-chip"><div class="sd-chip-l">Contents</div><div class="sd-chip-v">{% if order_rows is not None %}{{ order_rows|length }}{% else %}{{ detail.manifest|length }}{% endif %}</div></div>
     {% if box %}
     <div class="sd-chip"><div class="sd-chip-l">Shipped</div><div class="sd-chip-v">{% if box.shipped_date %}{{ box.shipped_date|date:"Y-m-d" }}{% else %}—{% endif %}</div></div>
     <div class="sd-chip"><div class="sd-chip-l">Received</div><div class="sd-chip-v">{% if box.received_date %}{{ box.received_date|date:"Y-m-d" }}{% else %}—{% endif %}</div></div>
@@ -313,7 +313,22 @@
         </div>
       </div>
 
-      {% if packing %}
+      {% if order_rows is not None %}{# a shipping order (#252): its contents are typed on its packing page, nothing is linked #}
+      <div class="sd-card">
+        <h2>Contents{% if order_pack_url %} <a class="sd-edit" href="{{ order_pack_url }}">Edit</a>{% endif %}</h2>
+        {% if order_rows %}
+        <div class="pk-slots" style="width:0; min-width:100%;">{# eight columns scroll inside the card and do not widen a phone's page #}
+        <table class="sd-table">
+          <thead><tr><th>Pkg No.</th><th>Qty</th><th>Unit</th><th>Description</th><th>PID</th><th>Country of Origin</th><th>Weight (kg)</th><th>Dimensions L×W×H (cm)</th></tr></thead>
+          <tbody>
+          {% for r in order_rows %}<tr><td>{{ r.pkg }}</td><td>{{ r.qty }}</td><td>{{ r.unit }}</td><td>{{ r.description }}</td><td class="mono">{{ r.pid }}</td><td>{{ r.country }}</td><td>{{ r.weight }}</td><td>{{ r.dimension }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+        {% else %}<div class="sd-empty">Nothing typed yet.</div>{% endif %}
+      </div>
+      {% elif packing %}
       <div class="sd-card">
         <h2>Packing</h2>
         {% if packing.n_total %}
@@ -368,7 +383,7 @@
         });
         </script>
         {% else %}
-        <div class="sd-empty" style="margin: 8px 0 10px;">No executive summary on this {% if is_shipping %}box yet — the pre-shipping checklist requires one{% else %}item yet{% endif %}.</div>
+        <div class="sd-empty" style="margin: 8px 0 10px;">No executive summary on this {% if is_shipping and order_rows is None %}box yet — the pre-shipping checklist requires one{% else %}item yet{% endif %}.</div>
         {% endif %}
         <div class="pk-actions" style="margin: 0;">
           <a class="pk-link" href="{% url 'explore:exec_summary' part_id=part_id %}">Sign / generate summary…</a>

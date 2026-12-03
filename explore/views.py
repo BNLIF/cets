@@ -49,7 +49,7 @@ from .instances import instance_of, namespace_of
 from .models import (ChildMintSetting, ConsortiumTypeOverride, 
     ActivityEvent, BoxChecklist, ChecklistBookmark, ChecklistDraft, DetectorPositionItem, DetectorPositions, HierarchyNode,
     InstallationMap, InstallationPlan, InstitutionPref, P6Activity, ProductionList, ProductionPlan, SheetJob, ShippingTypeOverride,
-    HierarchySyncState, HwdbComponentEvent, HwdbTestEvent, PackScan, ShipmentItem, TestDateSetting,
+    HierarchySyncState, HwdbComponentEvent, HwdbTestEvent, OrderContents, PackScan, ShipmentItem, TestDateSetting,
 )
 from .queries import (
     component_breakdowns, component_qc_flags, component_type_progress,
@@ -2789,7 +2789,7 @@ _SHIP_TABS = [
      "event yet show “—”."),
     ("packing", "In packing",
      "Holds at least one item — not fully unpacked, or being packed for the "
-     "next shipment."),
+     "next shipment. A shipping order is here until it ships."),
     ("transit", "In transit",
      "Location is HWDB's “In Transit” — shipped, not yet arrived."),
     ("delivered", "Delivered",
@@ -2902,6 +2902,10 @@ def shipments_view(request):
         path = navigation.leaf_path_for(inst, ptid)
         rows = list(ShipmentItem.for_instance(inst).filter(part_type_id=ptid))
         entries.append((leaf, len(rows)))
+        if ptid == curation.shipping_order_type(inst):   # an order's contents are typed, not linked (#252)
+            typed = dict(OrderContents.for_instance(inst).values_list("part_id", "rows"))
+            for r in rows:
+                r.n_contents = len(typed.get(r.part_id) or [])
         for r in rows:
             done = received.get(r.part_id)
             boxes.append({"box": r, "type_name": leaf.name, "ptid": ptid,
@@ -2975,6 +2979,8 @@ def shipments_view(request):
         "sidebar_label": "Shipping types",
         "n_types": len(entries),
         "sync_targets": sync_targets,
+        "order_url": (_rev(request, "explore:shipment_order")
+                      if inst in settings.HWDB_WRITE_INSTANCES and curation.shipping_order_type(inst) else ""),
         "sel_type": sel_type,
         "sel_leaf": next((leaf for leaf, _n in entries
                           if leaf.part_type_id == sel_type), None),
@@ -3609,6 +3615,7 @@ def explore_part_view(request, part_id):
         a["label"] = _summary_label(a["image_name"])
     packing = (_packing_context(api, inst, ptid, detail["manifest"])
                if can_update_location else None)
+    order_rows = _order_rows(inst, part_id)
     # #136: any other item whose type defines positions links sub-components
     # on the same page — the Assembly card offers it (no second card).
     link_items_url, connectors = None, {}
@@ -3671,7 +3678,8 @@ def explore_part_view(request, part_id):
         tl = detail["timeline"]
         shipped, _received = shipped_received(
             [{"arrived": e["arrived"], "location": {"id": e["location_id"]}} for e in tl])
-        probe = ShipmentItem(location_id=tl[0]["location_id"] if tl else None,
+        probe = ShipmentItem(instance=inst, part_type_id=ptid,   # the type: a shipping order is no empty box (#252)
+                             location_id=tl[0]["location_id"] if tl else None,
                              n_contents=len(detail["manifest"]), shipped_date=shipped)
         rc = box_checklists.get("receiving")
         ship_bucket = probe.ship_status_with(rc.completed_at if rc else None)
@@ -3719,6 +3727,12 @@ def explore_part_view(request, part_id):
         # item picker is its own page. None when writes are off or the
         # connectors fetch fails (the card just doesn't render).
         "packing": packing,
+        # a shipping order's typed contents (#252) stand where a box's linked
+        # items do; edited on its packing page until its pre-shipping run is done
+        "order_rows": order_rows,
+        "order_pack_url": (_rev(request, "explore:box_pack", args=[part_id])
+                           if order_rows is not None and inst in settings.HWDB_WRITE_INSTANCES
+                           and not getattr(box_checklists.get("preshipping"), "completed_at", None) else ""),
         "link_items_url": link_items_url,
         "cables_url": cables_url,
         "shipping_sheets": shipping_sheets,
@@ -4008,9 +4022,11 @@ def _spec_template(type_record: dict) -> dict:
 @login_not_required
 @fnal_login_required
 @require_POST
-def explore_box_create_view(request, part_type_id):
+def explore_box_create_view(request, part_type_id, back=None, done="explore:part"):
     """Mint a new shipping box of this type in HWDB — the iPad app's "request
-    a new PID" (issue #62), from the shipping type's page.
+    a new PID" (issue #62), from the shipping type's page. ``back`` (where an
+    error returns to) and ``done`` (the new item's page to land on) are the
+    shipping-order page's (#252), never the URL's.
 
     Payload mirrors the official create flow: institution (+ its country
     code), optional serial/comments, the type's spec datasheet echoed
@@ -4021,7 +4037,7 @@ def explore_box_create_view(request, part_type_id):
     inst = instance_of(request)
     if inst not in settings.HWDB_WRITE_INSTANCES or not curation.is_shipping_type(inst, part_type_id):
         return HttpResponseForbidden("Box creation is not enabled here.")
-    back = navigation.leaf_path_for(inst, part_type_id) or _rev(request, "explore:browse")
+    back = back or navigation.leaf_path_for(inst, part_type_id) or _rev(request, "explore:browse")
 
     try:
         bearer = mint_for(request)
@@ -4042,13 +4058,25 @@ def explore_box_create_view(request, part_type_id):
     try:
         type_record = api.get_component_type(part_type_id)
         manufacturers = (type_record.get("data") or {}).get("manufacturers") or []
+        template = _spec_template(type_record)
+        if not template:
+            # HWDB refuses every create payload for a type with an empty
+            # datasheet (dev probe 2026-09-19; the shipping-order type as
+            # Hajime made it, #252). The shipping checklists write under DATA,
+            # so that is what it gets (#100) — from who may change a type.
+            derr = (_define_type_spec_data(api, part_type_id, type_record)
+                    if _may_patch_type(request, inst, api) else EMPTY_TEMPLATE_MSG)
+            if derr:
+                messages.error(request, f"Type {part_type_id}: {derr}. Nothing minted.")
+                return redirect(back)
+            template = {"DATA": {}}
         payload = {
             "component_type": {"part_type_id": part_type_id},
             "country_code": institution["country_code"],
             "institution": {"id": institution["id"]},
             "serial_number": (request.POST.get("serial_number") or "").strip(),
             "comments": (request.POST.get("comments") or "").strip(),
-            "specifications": _spec_template(type_record),
+            "specifications": template,
         }
         if len(manufacturers) == 1 and manufacturers[0].get("id") is not None:
             payload["manufacturer"] = {"id": manufacturers[0]["id"]}
@@ -4070,7 +4098,42 @@ def explore_box_create_view(request, part_type_id):
     activity.log(inst, ActivityEvent.KIND_MINTED, f"Box {part_id} minted",
                  part_id=part_id, part_type_id=part_type_id,
                  actor=activity.actor_of(request))
-    return redirect(_rev(request, "explore:part", args=[part_id]))
+    return redirect(_rev(request, done, args=[part_id]))
+
+
+@login_not_required
+@fnal_login_required
+def explore_shipment_order_view(request):
+    """Ship without a PID (#252, Hajime 2026-12-02): mint a shipping order —
+    an item of the instance's one order type, its number HWDB's to assign —
+    and land on its packing page. Nothing is linked into an order; what is
+    shipped is typed there, as the rows of its packing list."""
+    inst = instance_of(request)
+    ptid = curation.shipping_order_type(inst)
+    if inst not in settings.HWDB_WRITE_INSTANCES or not ptid:
+        return HttpResponseForbidden("Shipping orders are not enabled here.")
+    page_url = _rev(request, "explore:shipment_order")
+    if request.method == "POST":
+        return explore_box_create_view(request, ptid, back=page_url, done="explore:box_pack")
+    try:
+        bearer = mint_for(request)
+    except FnalLinkRequired:
+        link = reverse("hwdb:link")
+        return redirect(f"{link}?{urlencode({'next': page_url, 'reason': 'expired'})}")
+    except FnalUnavailable:
+        messages.error(request, FNAL_UNAVAILABLE)
+        return redirect(_rev(request, "explore:shipments"))
+    api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    opts = _institution_options(api)
+    return render(request, "explore/shipment_order.html", {
+        "active_nav": "shipments",
+        "sidebar": navigation.sidebar_tree(inst, {}),
+        "side_hidden": True,
+        "part_type_id": ptid,
+        "inst_pick": _inst_pick(opts, "institution_id",
+                                _default_institution(request, api, inst, opts), req=True),
+        "role_gate": _type_role_gate(request, inst, api, ptid),
+    })
 
 
 # Candidate PIDs listed per child type on the packing page. Any PID can still
@@ -4450,6 +4513,8 @@ def explore_box_pack_view(request, part_id):
     ptid = part_id.rsplit("-", 1)[0]
     if inst not in settings.HWDB_WRITE_INSTANCES:
         return HttpResponseForbidden("Packing is not enabled here.")
+    if ptid == curation.shipping_order_type(inst):   # nothing is linked into an order: its contents are typed (#252)
+        return _order_pack(request, inst, part_id)
     is_box = curation.is_shipping_type(inst, ptid)
     noun = "box" if is_box else "item"
 
@@ -8890,6 +8955,52 @@ def _box_info(api, inst, ptid, part_id) -> dict:
     return checklists.part_info(leaf, part_id, manifest)
 
 
+def _order_rows(inst, part_id) -> list | None:
+    """A shipping order's typed contents (#252) — the rows of its packing
+    list, the one set of them: the packing page and the pre-shipping run's
+    packing-list step read and write these. None for any other item, whose
+    rows start from its linked sub-components."""
+    if part_id.rsplit("-", 1)[0] != curation.shipping_order_type(inst):
+        return None
+    return (OrderContents.for_instance(inst).filter(part_id=part_id)
+            .values_list("rows", flat=True).first() or [])
+
+
+def _save_order_rows(request, inst, part_id, rows) -> None:
+    OrderContents.objects.update_or_create(
+        instance=inst, part_id=part_id,
+        defaults={"rows": rows, "updated_by": activity.actor_of(request)})
+
+
+def _order_pack(request, inst, part_id):
+    """A shipping order's packing page (#252): what it holds, typed as the
+    rows of its packing list — an order links no items. Saved here alone,
+    no HWDB call; the pre-shipping run's last step uploads them. Once that
+    run is completed the rows are the record's and are not edited: a fresh
+    run opens them again."""
+    part_url = _rev(request, "explore:part", args=[part_id])
+    if BoxChecklist.for_instance(inst).filter(
+            part_id=part_id, workflow="preshipping", completed_at__isnull=False).exists():
+        messages.info(request, "The contents went to HWDB with the pre-shipping checklist. A fresh run opens them again.")
+        return redirect(part_url)
+    if request.method == "POST":
+        rows = checklists.clean_scene(checklists.PACKING_SCENE, True, request.POST)[0]["rows"]
+        _save_order_rows(request, inst, part_id, rows)
+        if request.POST.get("then") == "preship":
+            return redirect(_rev(request, "explore:preship", args=[part_id]))
+        messages.success(request, "Contents saved.")
+        return redirect(_rev(request, "explore:box_pack", args=[part_id]))
+    rows = _order_rows(inst, part_id)
+    qty, unit = shipdocs.packing_totals(rows)
+    return render(request, "explore/order_pack.html", {
+        "active_nav": "shipments",
+        "sidebar": navigation.sidebar_tree(inst, {}),
+        "side_hidden": True,
+        "part_id": part_id,
+        "pl": {"rows": rows}, "pl_qty": qty, "pl_unit": unit,
+    })
+
+
 def _preship_documents(cl) -> list[dict]:
     """The FD Logistics documents of a pre-shipping run (#239; every route,
     Hajime 2026-12-01), each {key, label, name, type}: the packing list as
@@ -8912,7 +9023,7 @@ def _preship_documents(cl) -> list[dict]:
 def _preship_document(cl, info, key) -> bytes:
     if key == "questionnaire":
         return shipdocs.questionnaire_pdf(cl.state, cl.is_surf)
-    pl = shipdocs.packing_list(cl.state, info)
+    pl = shipdocs.packing_list(cl.state, info, _order_rows(cl.instance, cl.part_id))
     return shipdocs.packing_xlsx(pl) if key == "xlsx" else shipdocs.packing_csv(pl).encode()
 
 
@@ -9006,6 +9117,9 @@ def explore_preship_view(request, part_id):
             # "Generate your packing list" saves the rows and names the files
             # by the moment; Continue saves them too and keeps the names.
             old = cl.state.get(shipdocs.PACKING_KEY) or {}
+            if ptid == curation.shipping_order_type(inst):
+                # an order's rows are its contents, kept with it and not in the run (#252)
+                _save_order_rows(request, inst, part_id, cleaned.pop("rows"))
             cleaned["stamp"] = (shipdocs.stamp() if action == "generate" or not old.get("stamp")
                                 else old["stamp"])
             if action == "generate":
@@ -9033,7 +9147,9 @@ def explore_preship_view(request, part_id):
                                + " complete.")
                 return redirect(page_url)
             cleaned["checklists_done"] = [c["name"] for c in ship]
-            if cl.is_surf:   # the QC / ES gate is SURF-only (Hajime 2026-09-25)
+            # the QC / ES gate is SURF-only (Hajime 2026-09-25), and no
+            # shipping order's: it holds no items to test (Hajime 2026-12-02, #252)
+            if cl.is_surf and ptid != curation.shipping_order_type(inst):
                 gate = _preship_gate(api, part_id)
                 if not (gate["qaqc_ready"] and gate["summary_name"]):
                     messages.error(request,
@@ -9140,7 +9256,7 @@ def explore_preship_view(request, part_id):
         ctx.update({"scene": scene, "scene_title": checklists.scene_title(scene),
                     "saved": _form_saved(cl.state.get(checklists.scene_key(scene), {}))})
         if scene == 1:
-            if cl.is_surf:
+            if cl.is_surf and ptid != curation.shipping_order_type(inst):
                 ctx["gate"] = _preship_gate(api, part_id)
             ctx["ship_checklists"] = _shipping_checklists(request, api, inst, part_id, ptid)   # #150
         if scene == 4:
@@ -9157,10 +9273,14 @@ def explore_preship_view(request, part_id):
         if scene == 4:
             ctx["delivery_default"] = shipdocs.SD_WAREHOUSE if cl.is_surf else ""
             ctx["hts_default"] = checklists.HTS_DEFAULT
+            # a shipping order's typed contents say it already (#252)
+            ctx["desc_default"] = "\n".join(r["description"] for r in _order_rows(inst, part_id) or []
+                                            if r.get("description"))
             ctx["materials"] = ("HD", "VD", "Both", "Neither")
         if scene == checklists.PACKING_SCENE:
-            pl = shipdocs.packing_list(cl.state, _box_info(api, inst, ptid, part_id))
+            pl = shipdocs.packing_list(cl.state, _box_info(api, inst, ptid, part_id), _order_rows(inst, part_id))
             ctx["pl"] = pl
+            ctx["is_order"] = ptid == curation.shipping_order_type(inst)   # no linked items to fill the rows from again
             ctx["pl_qty"], ctx["pl_unit"] = shipdocs.packing_totals(pl["rows"])
             if (cl.state.get(shipdocs.PACKING_KEY) or {}).get("stamp"):
                 ctx["documents"] = _preship_documents(cl)
@@ -9391,7 +9511,7 @@ def explore_shipping_view(request, part_id):
             hts = next((e["HTS code"] for e in entries or [] if isinstance(e, dict) and e.get("HTS code")), "")
         surf = (cl or preship).is_surf if (cl or preship) else True
         pdf = shipdocs.invoice_pdf(
-            shipdocs.packing_list(state, _info())["rows"], hts or "",
+            shipdocs.packing_list(state, _info(), _order_rows(inst, part_id))["rows"], hts or "",
             p4a.get("delivery_address") or (shipdocs.SD_WAREHOUSE if surf else ""))
         resp = HttpResponse(pdf, content_type="application/pdf")
         resp["Content-Disposition"] = (

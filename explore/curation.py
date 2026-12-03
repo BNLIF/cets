@@ -147,7 +147,15 @@ def shipping_types(instance: str) -> set[str]:
     (ADR-0013): the yaml entries plus the UI-added overrides (#101,
     ``ShippingTypeOverride`` rows). Whole-subsystem selectors are separate —
     see ``shipping_subsystems``."""
-    return _split_shipping(instance)[0] | shipping_overrides(instance)
+    return (_split_shipping(instance)[0] | shipping_overrides(instance)
+            | {t for t in [shipping_order_type(instance)] if t})
+
+
+def shipping_order_type(instance: str) -> str:
+    """The type whose items are shipping orders — a shipment with no PID of
+    its own, minted from the Shipments dashboard (#252). "" when the
+    instance has none."""
+    return _block(instance).get("shipping_order_type") or ""
 
 
 def shipping_overrides(instance: str) -> set[str]:

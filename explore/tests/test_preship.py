@@ -107,7 +107,7 @@ SCENE_DATA = {
     6: {"pkg": ["1"], "qty": ["2"], "unit": ["10"], "description": ["Analog Front End Board"],
         "pid": ["D05700300001-00012"], "country": ["USA"],
         "weight": ["12.5"], "dimension": ["30x20x10"],        # the row's own (Hajime 2026-11-30)
-        "total_weight": "40", "total_dimension": "1x1x1", "notes": "fragile"},
+        "notes": "fragile"},
     7: {"confirm_email_contents": "on"},
     8: {"received_acknowledgement": "on", "acknowledged_by": "FD Log",
         "acknowledged_time": "2026-07-12 09:00", "damage_status": "no damage",

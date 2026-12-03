@@ -237,8 +237,9 @@ def clean_scene(scene: int, is_surf: bool, post) -> tuple[dict, str | None]:
     if scene == PACKING_SCENE:
         cols = [post.getlist(k) for k in shipdocs.PACKING_COLUMNS]
         return {"rows": [dict(zip(shipdocs.PACKING_COLUMNS, (v.strip() for v in row)))
-                         for row in zip(*cols)],
-                "weight": g("total_weight"), "dimension": g("total_dimension"), "notes": g("notes")}, None
+                         # a row left blank is no row — its Pkg No., first, is filled in for it
+                         for row in zip(*cols) if any(v.strip() for v in row[1:])],
+                "notes": g("notes")}, None
 
     if scene == 7:
         if not post.get("confirm_email_contents"):       # a route that runs the step sends the email

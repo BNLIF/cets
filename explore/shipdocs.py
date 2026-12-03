@@ -54,16 +54,19 @@ def _num(v):
 
 # ---- The packing list --------------------------------------------------------
 
-def packing_list(state: dict | None, info: dict) -> dict:
+def packing_list(state: dict | None, info: dict, contents: list | None = None) -> dict:
     """The packing list of a pre-shipping run: the rows saved at its
     packing-list step, or — until they are — one row per linked
     sub-component (Pkg No. 1, 2, …; Qty 1; the type's name; the PID; the
-    country of Step 4; weight and dimensions for the shipper to fill). The
-    box's own weight and dimensions are the TOTAL line's: the list is one
-    package."""
+    country of Step 4; weight and dimensions for the shipper to fill). A
+    shipping order (#252) links nothing: its rows are its typed
+    ``contents``, the one set of them. The box's own weight and dimensions
+    are the TOTAL line's — the list is one package — and are Step 4's, no
+    copy of them kept here (Chao 2026-12-03: a copy went stale when Step 4
+    changed)."""
     state = state or {}
     saved, p4a = state.get(PACKING_KEY) or {}, state.get("PreShipping4a") or {}
-    rows = saved.get("rows")
+    rows = saved.get("rows") if contents is None else contents
     if rows is None:
         rows = [{"pkg": str(i), "qty": "1", "unit": "",
                  "description": sc.get("Component Type Name", ""),
@@ -71,8 +74,7 @@ def packing_list(state: dict | None, info: dict) -> dict:
                  "country": p4a.get("shipment_country", ""), "weight": "", "dimension": ""}
                 for i, sc in enumerate(info.get("subcomponents", {}).values(), 1)]
     return {"rows": rows,
-            "weight": saved.get("weight", p4a.get("weight", "")),
-            "dimension": saved.get("dimension", p4a.get("dimension", "")),
+            "weight": p4a.get("weight", ""), "dimension": p4a.get("dimension", ""),
             "notes": saved.get("notes", "")}
 
 

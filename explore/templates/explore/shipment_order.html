@@ -1,0 +1,45 @@
+{% extends 'explore/base.html' %}
+{% block title %}Ship without a PID · HWDB Explorer{% endblock %}
+
+{% block content %}
+{% include "explore/_checklist_style.html" %}
+<style>
+  .es-page { padding: 22px 30px 56px; max-width: 640px; }
+  .es-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 14px; }
+  .es-crumbs a { color: var(--accent-ink); text-decoration: none; }
+  .es-crumbs a:hover { text-decoration: underline; }
+  .es-crumbs .sep { color: var(--faint); margin: 0 7px; }
+  .es-page h1 { font-size: 1.35rem; color: var(--ink); margin: 0 0 2px; }
+  .es-sub { color: var(--dim); font-size: 13px; margin: 0 0 12px; }
+  .es-sub .mono { font-family: var(--font-mono); }
+  .es-flash { border-radius: var(--r-lg); padding: 10px 15px; font-size: 13px; margin-bottom: 14px; }
+  .es-flash.error { color: var(--bad, #a33); background: color-mix(in oklch, var(--bad, #a33) 8%, var(--page));
+    border: 1px solid color-mix(in oklch, var(--bad, #a33) 35%, var(--rule)); overflow-wrap: anywhere; }
+</style>
+
+<div class="es-page">
+  <div class="es-crumbs">
+    <a href="{% url 'explore:shipments' %}">Shipments</a>
+    <span class="sep">›</span>Ship without a PID
+  </div>
+
+  {% for m in messages %}<div class="es-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
+  {% include "explore/_role_gate.html" %}
+
+  <h1>Ship without a PID</h1>
+  <p class="es-sub">A shipping order: an item of <span class="mono">{{ part_type_id }}</span>, numbered by HWDB. Its contents are typed next.</p>
+
+  <form method="post" class="es-card">
+    {% csrf_token %}
+    <div class="cl-field">
+      <label class="cl-lab">Institution</label>
+      {% include "explore/_inst_pick.html" with pick=inst_pick %}
+    </div>
+    <div class="cl-field">
+      <label class="cl-lab" for="so-comments">Comments <span class="cl-hint">(optional)</span></label>
+      <input id="so-comments" name="comments" maxlength="500" autocomplete="off">
+    </div>
+    <button class="es-btn" style="margin-top:6px;">Mint in HWDB</button>
+  </form>
+</div>
+{% endblock %}

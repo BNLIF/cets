@@ -36,6 +36,7 @@ urlpatterns = [
     path("shipments/", views.shipments_view, name="shipments"),
     path("shipments/search/", views.explore_shipments_search_api_view,
          name="shipments_search_api"),
+    path("shipments/order/", views.explore_shipment_order_view, name="shipment_order"),
     path("activities/", views.explore_activities_view, name="activities"),
     path("watch/", views.explore_watch_toggle_view, name="watch_toggle"),
     path("watch/seen/", views.explore_watch_seen_view, name="watch_seen"),

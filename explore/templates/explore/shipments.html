@@ -106,6 +106,7 @@
          title="Clear the type filter" aria-label="Clear the type filter">&#x2715;</a></span>
     {% endif %}
     <div class="ship-actions">
+      {% if order_url %}<a class="btn btn-sm" href="{{ order_url }}" title="A shipment with no PID of its own: HWDB assigns a shipping order number">Ship without a PID</a>{% endif %}
       <button id="shipall-btn" class="btn btn-sm btn-primary" type="button" data-mode="incremental"
               title="Fetch newly-registered boxes only across all tracked types (cheap)">Sync new</button>
       <button id="shipall-full-btn" class="btn btn-sm btn-ghost" type="button" data-mode="full"

@@ -96,6 +96,11 @@ instances:
       - "81.202"       # FD CE › CE Shipping Box
       - "86.990"       # FD Installation › Shipping Box/Container (Ash River tooling)
 
+    # The one type whose items are shipping orders — a shipment with no PID
+    # of its own, minted from the Shipments dashboard (#252, Hajime
+    # 2026-12-02). A shipping type as well; nothing is linked into an order.
+    shipping_order_type: Z00100700001
+
   dev:
     # Audited via `list_systems --instance dev` 2026-07-02 (47 systems): dev
     # mirrors prod's taxonomy with FD1-HD/FD2-VD naming. Curated like prod —
@@ -197,3 +202,4 @@ instances:
       - "57.6"         # FD2-VD TDE › Shipping Containers (Electronics Box, FEB, …)
       - "81.202"       # FD1-HD/FD2-VD Elec. › CE Shipping Box
       - "86.990"       # FD2-VD FD Installation › Shipping Box/Container (all types)
+    shipping_order_type: Z00100700001   # "Test Generic Shipment 1" — see prod's note

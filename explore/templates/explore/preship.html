@@ -51,15 +51,6 @@
   .ps-wide { grid-column: 1 / -1; }
   .ps-docs { font-size: 13px; color: var(--dim); margin: 0 0 14px; }
   .ps-docs a { color: var(--accent-ink); }
-  .ps-pl-wrap { overflow-x: auto; }
-  .ps-pl { border-collapse: collapse; font-size: 12.5px; width: 100%; }
-  .ps-pl th { font-size: 11px; color: var(--faint); font-weight: 600; text-align: left; padding: 3px 4px; vertical-align: bottom; }
-  .ps-pl td { padding: 2px 3px; }
-  .ps-pl input[type=text] { width: 100%; min-width: 3.2em; box-sizing: border-box; padding: 4px 6px; }
-  .ps-pl .n { width: 3.6em; } .ps-pl .d { width: 26%; min-width: 13em; } .ps-pl .p { min-width: 13.5em; }
-  .ps-pl .p input { font-family: var(--font-mono); font-size: 12px; }
-  .ps-pl .c { min-width: 6.5em; } .ps-pl .w { width: 5.5em; } .ps-pl .x { width: 10.5em; min-width: 9em; }
-  .ps-pl tfoot td { border-top: 1px solid var(--rule); padding-top: 6px; font-weight: 600; color: var(--ink); }
 </style>
 
 <div class="ps-page">
@@ -126,7 +117,7 @@
     <h2>Step {{ scene }} of {{ n_scenes }} — {{ scene_title }}</h2>
 
     {% if scene == 1 %}
-      {% if cl.is_surf %}{# the QC / ES gate is SURF-only; other routes confirm the shipping checklists here #}
+      {% if gate %}{# the QC / ES gate is SURF-only, and not a shipping order's (#252); the rest confirm the shipping checklists here #}
       <div class="ps-gate">Status: <b>{{ gate.status_name|default:"unknown" }}</b>
         {% if gate.status_id == 120 or gate.status_id == 140 %}<span class="ps-ok">✓</span>{% else %}<span class="ps-bad">✗ needs “Passed All” or “Use As Is”</span>{% endif %}</div>
       <div class="ps-gate">Certified QA/QC: {% if gate.certified %}<span class="ps-ok">✓</span>{% else %}<span class="ps-bad">✗</span>{% endif %}
@@ -184,7 +175,7 @@
         <label>Consortia/Organization <input type="text" name="consortium" value="{{ saved.consortium|default:'' }}"></label>
         <div><span class="ps-hint" style="font-size:12px;">Materials for</span>
           <div style="display:flex; gap:14px; margin-top:6px;">{% for m in materials %}<label class="inline"><input type="radio" name="materials_for" value="{{ m }}" {% if saved.materials_for == m %}checked{% endif %}> {{ m }}</label>{% endfor %}</div></div>
-        <label class="ps-wide">Description of items in shipment <textarea name="description" rows="3">{{ saved.description|default:'' }}</textarea></label>
+        <label class="ps-wide">Description of items in shipment <textarea name="description" rows="3">{{ saved.description|default:desc_default }}</textarea></label>
         <label>Technical Coordinator name (optional) <input type="text" name="tc_name" value="{{ saved.tc_name|default:'' }}"></label>
         <label>Technical Coordinator email (optional) <input type="text" name="tc_email" value="{{ saved.tc_email|default:'' }}"></label>
       </div>
@@ -209,31 +200,12 @@
       </div>
 
     {% elif scene == 6 %}
-      {# #239: the FD Logistics packing list — one row per linked sub-component, the box's weight and dimensions on the TOTAL line #}
-      <div class="ps-pl-wrap"><table class="ps-pl" id="ps-pl">
-        <thead><tr><th>Pkg No.</th><th>Qty</th><th>Unit</th><th>Description</th><th>PID</th><th>Country of Origin</th><th class="w">Weight (kg)</th><th class="x">Dimensions L×W×H (cm)</th></tr></thead>
-        <tbody>
-        {% for r in pl.rows %}
-        <tr><td class="n"><input type="text" name="pkg" value="{{ r.pkg }}" aria-label="Pkg No."></td>
-          <td class="n"><input type="text" name="qty" value="{{ r.qty }}" aria-label="Qty"></td>
-          <td class="n"><input type="text" name="unit" value="{{ r.unit }}" aria-label="Unit"></td>
-          <td class="d"><input type="text" name="description" value="{{ r.description }}" aria-label="Description"></td>
-          <td class="p"><input type="text" name="pid" value="{{ r.pid }}" aria-label="PID"></td>
-          <td class="c"><input type="text" name="country" value="{{ r.country }}" aria-label="Country of Origin"></td>
-          <td class="n"><input type="text" name="weight" value="{{ r.weight }}" aria-label="Weight (kg)"></td>
-          <td><input type="text" name="dimension" value="{{ r.dimension }}" aria-label="Dimensions L×W×H (cm)"></td></tr>
-        {% empty %}
-        <tr><td colspan="8" class="ps-hint">No sub-components linked to this box.</td></tr>
-        {% endfor %}
-        </tbody>
-        <tfoot><tr><td>TOTAL</td><td id="ps-pl-qty">{{ pl_qty }}</td><td id="ps-pl-unit">{{ pl_unit }}</td><td colspan="3"></td>
-          <td class="n"><input type="text" name="total_weight" value="{{ pl.weight }}" aria-label="Box weight (kg)"></td>
-          <td><input type="text" name="total_dimension" value="{{ pl.dimension }}" aria-label="Box dimensions L×W×H (cm)"></td></tr></tfoot>
-      </table></div>
+      {# #239: the FD Logistics packing list — one row per linked sub-component, the box's weight and dimensions on the TOTAL line; a shipping order's rows are its typed contents (#252) #}
+      {% include "explore/_packing_table.html" with total=True %}
       <label style="margin-top:10px;">Notes <input type="text" name="notes" value="{{ pl.notes }}"></label>
       <div class="ps-actions" style="margin-top:12px;">
         <button class="ps-btn quiet" name="action" value="generate">Generate your packing list</button>
-        <button class="ps-btn quiet" name="action" value="reset_rows" formnovalidate title="Fill the rows again from the box’s contents and Step 4">Resync rows</button>
+        {% if not is_order %}<button class="ps-btn quiet" name="action" value="reset_rows" formnovalidate title="Fill the rows again from the box’s contents and Step 4">Resync rows</button>{% endif %}
       </div>
       {% if documents %}
       <div class="ps-actions" style="margin-top:10px; flex-wrap:wrap;">
@@ -241,23 +213,6 @@
       </div>
       <p class="ps-hint" style="margin-top:6px; overflow-wrap:anywhere;">{% for d in documents %}{{ d.name }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
       {% endif %}
-      <script>
-      (function () {
-        var t = document.getElementById("ps-pl");
-        function num(el) { var v = parseFloat(el.value); return isNaN(v) ? null : v; }
-        t.addEventListener("input", function () {
-          var qty = 0, unit = 0;
-          t.querySelectorAll("tbody tr").forEach(function (tr) {
-            var q = tr.querySelector("[name=qty]"), u = tr.querySelector("[name=unit]");
-            if (!q || num(q) === null) return;
-            qty += num(q);
-            if (num(u) !== null) unit += num(q) * num(u);
-          });
-          document.getElementById("ps-pl-qty").textContent = qty;
-          document.getElementById("ps-pl-unit").textContent = unit;
-        });
-      })();
-      </script>
 
     {% elif scene == 7 %}
       <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Download the Logistics documents, then open

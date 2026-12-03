@@ -36,12 +36,33 @@ class PackingListTest(TestCase):
              "weight": "", "dimension": ""}])
         self.assertEqual((pl["weight"], pl["dimension"]), ("40 kg", "1x1x1 m"))   # Step 4's, for the TOTAL line
 
+    def test_a_shipping_orders_rows_are_its_typed_contents(self):
+        # #252: nothing is linked into an order — the rows typed on its packing page are the one set.
+        typed = [{"pkg": "1", "qty": "2", "unit": "", "description": "crate of tools", "pid": "",
+                  "country": "USA", "weight": "", "dimension": ""}]
+        self.assertEqual(shipdocs.packing_list(STATE, INFO, typed)["rows"], typed)   # not the linked items…
+        stale = {"rows": [{"pkg": "9"}], "notes": "n"}
+        pl = shipdocs.packing_list({**STATE, "PackingList": stale}, {}, typed)
+        self.assertEqual((pl["rows"], pl["notes"]), (typed, "n"))                    # …nor a run's copy
+        self.assertEqual(shipdocs.packing_list(STATE, {}, [])["rows"], [])           # nothing typed yet
+        self.assertEqual(shipdocs.packing_list(STATE, {"subcomponents": {}})["rows"], [])   # a box with nothing linked
+
+    def test_a_row_left_blank_is_dropped(self):
+        from explore.tests.test_preship import _Post
+        post = _Post({"pkg": ["1", "2", " "], "qty": ["1", "", ""], "unit": ["", "", ""],   # a Pkg No. alone is no row
+                      "description": ["a", "", ""], "pid": ["", "", ""], "country": ["", "", ""],
+                      "weight": ["", "", ""], "dimension": ["", "", ""]})
+        d, err = checklists.clean_scene(checklists.PACKING_SCENE, True, post)
+        self.assertIsNone(err)
+        self.assertEqual([r["description"] for r in d["rows"]], ["a"])
+
     def test_saved_rows_win(self):
         saved = {"rows": [{"pkg": "1", "qty": "5", "unit": "", "description": "x", "pid": "P", "country": "CH"}],
                  "weight": "12", "dimension": "", "notes": "n"}
         pl = shipdocs.packing_list({**STATE, "PackingList": saved}, INFO)
         self.assertEqual(pl["rows"], saved["rows"])
-        self.assertEqual((pl["weight"], pl["dimension"], pl["notes"]), ("12", "", "n"))
+        # Chao 2026-12-03: the TOTAL line is the box's own — Step 4's, whatever a run once saved
+        self.assertEqual((pl["weight"], pl["dimension"], pl["notes"]), ("40 kg", "1x1x1 m", "n"))
 
     def test_unit_total_is_the_sum_of_qty_times_unit(self):
         rows = [{"qty": "2", "unit": "10"}, {"qty": "3", "unit": ""}, {"qty": "1", "unit": "pcs"},
@@ -173,7 +194,8 @@ class PackingStepTest(TestCase):
             self.assertIn('name="description" value="Analog Front End Board"', html)
             self.assertIn('name="pid" value="D05700300001-00012"', html)
             self.assertIn('name="country" value="USA"', html)
-            self.assertIn('name="total_weight" value="40 kg"', html)            # the box's, on the TOTAL line
+            self.assertIn('<td title="The box’s weight, from Step 4">40 kg</td>', html)   # shown, typed in Step 4
+            self.assertNotIn('name="total_weight"', html)
             self.assertIn('name="weight" value=""', html)                       # a row's own, to type
             self.assertIn('name="dimension" value=""', html)
             self.assertNotIn("?doc=", html)                                # nothing generated yet
@@ -185,7 +207,7 @@ class PackingStepTest(TestCase):
                                               "description": "Analog Front End Board",
                                               "pid": "D05700300001-00012", "country": "USA",
                                               "weight": "12.5", "dimension": "30x20x10"}])
-            self.assertEqual((saved["weight"], saved["dimension"]), ("40", "1x1x1"))
+            self.assertNotIn("weight", saved)                              # no copy of Step 4's
             self.assertRegex(saved["stamp"], r"^\d{8}_\d{6}$")
             html = self.client.get(PAGE).content.decode()
             for key in ("xlsx", "csv", "questionnaire"):
@@ -199,8 +221,8 @@ class PackingStepTest(TestCase):
             self.assertEqual([c.value for c in ws[5]][:6],
                              [1, 2, 10, "Analog Front End Board", "D05700300001-00012", "USA"])
             self.assertEqual((ws["G5"].value, ws["H5"].value), (12.5, "30x20x10"))
-            self.assertEqual(ws["G6"].value, 40)
-            self.assertIn("TOTAL,2,20,,,,40,1x1x1", self.client.get(PAGE + "?doc=csv").content.decode())
+            self.assertEqual(ws["G6"].value, "40 kg")
+            self.assertIn("TOTAL,2,20,,,,40 kg,1x1x1 m", self.client.get(PAGE + "?doc=csv").content.decode())
             pdf = self.client.get(PAGE + "?doc=questionnaire")
             self.assertEqual(pdf["Content-Type"], "application/pdf")
             self.assertEqual(PdfReader(BytesIO(pdf.content)).get_fields()["POC_Name"]["/V"], "POC")
@@ -242,7 +264,10 @@ class PackingStepTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(PAGE).content.decode()
-            self.assertIn("No sub-components linked", html)                # the saved (empty) rows
+            self.assertIn('<tr id="ps-pl-none">', html)                    # the saved (empty) rows
+            self.assertIn('<template id="ps-pl-row">', html)               # #252: a row is added by hand…
+            self.assertIn('id="ps-pl-add"', html)
+            self.assertIn('class="ps-pl-del"', html)                       # …and removed
             self.assertIn('href="?doc=questionnaire"', html)               # Domestic has the questionnaire too
             self.assertNotIn("no International Shipment Questionnaire", html)
             self.assertEqual(self.client.get(PAGE + "?doc=questionnaire")["Content-Type"], "application/pdf")

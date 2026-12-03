@@ -1,0 +1,10 @@
+{# one row of the packing list (pre-shipping Step 6) — a saved row, or with r unset the blank one "Add row" copies #}
+<tr><td class="n"><input type="text" name="pkg" value="{{ r.pkg }}" aria-label="Pkg No."></td>
+  <td class="n"><input type="text" name="qty" value="{{ r.qty }}" aria-label="Qty"></td>
+  <td class="n"><input type="text" name="unit" value="{{ r.unit }}" aria-label="Unit"></td>
+  <td class="d"><input type="text" name="description" value="{{ r.description }}" aria-label="Description"></td>
+  <td class="p"><input type="text" name="pid" value="{{ r.pid }}" aria-label="PID"></td>
+  <td class="c"><input type="text" name="country" value="{{ r.country }}" aria-label="Country of Origin"></td>
+  <td class="n"><input type="text" name="weight" value="{{ r.weight }}" aria-label="Weight (kg)"></td>
+  <td><input type="text" name="dimension" value="{{ r.dimension }}" aria-label="Dimensions L×W×H (cm)"></td>
+  <td class="k"><button type="button" class="ps-pl-del" title="Remove row" aria-label="Remove row">&#x2715;</button></td></tr>

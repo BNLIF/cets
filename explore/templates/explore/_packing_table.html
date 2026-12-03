@@ -1,0 +1,60 @@
+{# the packing list's rows as a table to edit — pre-shipping Step 6 (#239), and a shipping order's packing page (#252), which has no box weight and dimensions on its TOTAL line (total unset; they are Step 4's, shown and not typed here). Needs pl.rows, pl_qty, pl_unit; rows are added and removed by hand, a new one numbered after the highest Pkg No. #}
+<style>
+  .ps-pl-wrap { overflow-x: auto; }
+  .ps-pl { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+  .ps-pl th { font-size: 11px; color: var(--faint); font-weight: 600; text-align: left; padding: 3px 4px; vertical-align: bottom; }
+  .ps-pl td { padding: 2px 3px; }
+  .ps-pl input[type=text] { width: 100%; min-width: 3.2em; box-sizing: border-box; padding: 4px 6px; }
+  .ps-pl .n { width: 3.6em; } .ps-pl .d { width: 26%; min-width: 13em; } .ps-pl .p { min-width: 13.5em; }
+  .ps-pl .p input { font-family: var(--font-mono); font-size: 12px; }
+  .ps-pl .c { min-width: 6.5em; } .ps-pl .w { width: 5.5em; } .ps-pl .x { width: 10.5em; min-width: 9em; }
+  .ps-pl .k { width: 1.8em; }
+  .ps-pl-del { font: inherit; font-size: 12px; color: var(--faint); background: none; border: 0; padding: 4px; cursor: pointer; }
+  .ps-pl-del:hover { color: var(--bad, #a33); }
+  .ps-pl tfoot td { border-top: 1px solid var(--rule); padding-top: 6px; font-weight: 600; color: var(--ink); }
+</style>
+<div class="ps-pl-wrap"><table class="ps-pl" id="ps-pl">
+  <thead><tr><th>Pkg No.</th><th>Qty</th><th>Unit</th><th>Description</th><th>PID</th><th>Country of Origin</th><th class="w">Weight (kg)</th><th class="x">Dimensions L×W×H (cm)</th><th></th></tr></thead>
+  <tbody>
+  {% for r in pl.rows %}
+  {% include "explore/_packing_row.html" %}
+  {% empty %}
+  <tr id="ps-pl-none"><td colspan="9" class="ps-hint">No rows.</td></tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr><td>TOTAL</td><td id="ps-pl-qty">{{ pl_qty }}</td><td id="ps-pl-unit">{{ pl_unit }}</td><td colspan="3"></td>
+    {% if total %}<td title="The box’s weight, from Step 4">{{ pl.weight }}</td>
+    <td title="The box’s dimensions, from Step 4">{{ pl.dimension }}</td>{% else %}<td colspan="2"></td>{% endif %}<td></td></tr></tfoot>
+</table></div>
+<template id="ps-pl-row">{% include "explore/_packing_row.html" with r=None %}</template>
+<button type="button" class="ps-btn quiet" id="ps-pl-add" style="margin-top:6px;">Add row</button>
+<script>
+(function () {
+  var t = document.getElementById("ps-pl"), body = t.tBodies[0];
+  function num(el) { var v = parseFloat(el.value); return isNaN(v) ? null : v; }
+  function totals() {
+    var qty = 0, unit = 0;
+    t.querySelectorAll("tbody tr").forEach(function (tr) {
+      var q = tr.querySelector("[name=qty]"), u = tr.querySelector("[name=unit]");
+      if (!q || num(q) === null) return;
+      qty += num(q);
+      if (num(u) !== null) unit += num(q) * num(u);
+    });
+    document.getElementById("ps-pl-qty").textContent = qty;
+    document.getElementById("ps-pl-unit").textContent = unit;
+  }
+  t.addEventListener("input", totals);
+  t.addEventListener("click", function (e) {
+    var b = e.target.closest(".ps-pl-del");
+    if (b) { b.closest("tr").remove(); totals(); }
+  });
+  document.getElementById("ps-pl-add").addEventListener("click", function () {
+    var none = document.getElementById("ps-pl-none"), last = 0;
+    if (none) none.remove();
+    body.querySelectorAll("[name=pkg]").forEach(function (i) { last = Math.max(last, parseInt(i.value, 10) || 0); });
+    body.appendChild(document.getElementById("ps-pl-row").content.cloneNode(true));
+    body.lastElementChild.querySelector("[name=pkg]").value = last + 1;
+    body.lastElementChild.querySelector("[name=qty]").focus();
+  });
+})();
+</script>
