@@ -708,13 +708,3 @@ TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("prod
          ("n", "In HWDB"), ("made", "Produced (HWDB)"), ("ok", "Passed QC (HWDB)"), ("fdone", "First completed"), ("fneed", "First needed"),
          ("done", "Last completed"), ("need", "Last needed"), ("float", "Float"), ("comment", "Comment")]   # a tick per column (Chao 2026-11-04)
 
-
-def summary(rows: list[dict], plans: dict[str, dict], today: date | None = None) -> dict:
-    """The overview's index numbers for one consortium: listed components,
-    the earliest Needed-by, rows whose Completed-by month has passed."""
-    today = today or date.today()
-    this_month = f"{today.year:04d}-{today.month:02d}"
-    ps = [plans[plan_key(r)] for r in rows if plan_key(r) in plans]
-    return {"n": len(type_ids(rows)),
-            "needed_by": min((p["needed_by"] for p in ps if p["needed_by"]), default=""),
-            "due": sum(1 for p in ps if p["completed_by"] and p["completed_by"] <= this_month)}

@@ -117,7 +117,6 @@ class ApplyTest(TestCase):
         self.assertEqual((rows[0]["completed_by"], rows[0]["needed_by"], rows[0]["float"], rows[0]["completed_past"]), ("8 Mar 2029", "30 Jan 2030", "10", False))
         self.assertEqual(rows[1]["p6_missing"], "gone is not in the latest P6 schedule; 13122.A28866 has no date in P6 (Not found in P6)")
         self.assertEqual(production.month_label("2029-03-08"), "8 Mar 2029")
-        self.assertEqual(production.summary([{"type": PDS}], plans, date(2026, 10, 20))["needed_by"], "2030-01-30")
 
     def test_type_plan_and_per_consortium_caches(self):
         production.cache_plan("dev", PDS, {**production.normalize_plan(PLAN), "p6_completed_id": "13122.A12812"})

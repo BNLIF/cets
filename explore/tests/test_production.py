@@ -219,7 +219,6 @@ class EngineTest(TestCase):
         self.assertEqual((hvs["key"], cathode["key"], cathode2["key"], sipm["key"]), ("f:HVS", "f:HVS/Cathode", "f:HVS/Cathode", SIPM))
         self.assertEqual((empty["needed"], empty["n"], empty["completed_by"], empty["float"], empty["has_children"]), ("", "0", "", "", False))
         self.assertEqual((own["folder"], own["needed"]), (False, "5"))
-        self.assertEqual(production.summary(rows, plans, date(2026, 10, 8))["n"], 4)   # the types, not the folders
         # a part in a folder under its assembly is still checked against the assembly
         rows = production.normalize_list({"rows": [{"type": PDS}, {"folder": True, "label": "Parts", "level": 1}, {"type": SIPM, "level": 2}]})
         t = production.table(rows, {PDS: production.normalize_plan({"completed_by": "2026-06"}), SIPM: production.normalize_plan(PLAN)}, {}, {PDS: "PDS module"})
@@ -237,7 +236,7 @@ class EngineTest(TestCase):
                                 {"type": PDS, "label": "", "level": 0, "plan_of": ""}])
         self.assertEqual(lvs[0]["comments"], "first list")
 
-    def test_table_and_summary(self):
+    def test_table(self):
         _node(SIPM, instance="dev", component_type_name="SiPM board")
         _node(PDS, instance="dev", component_type_name="PDS module")
         for i, st in enumerate(["available", "available", "rejected"]):
@@ -252,8 +251,6 @@ class EngineTest(TestCase):
         self.assertEqual((t[0]["completed_by"], t[0]["completed_past"], t[0]["needed_by"], t[0]["needed_past"], t[0]["float"]),
                          ("Dec 2026", True, "May 2028", False, "17"))
         self.assertEqual((t[1]["has_plan"], t[1]["needed"], t[1]["n"], t[1]["float"]), (False, "", "0", ""))
-        self.assertEqual(production.summary(rows, plans, today=date(2027, 1, 15)), {"n": 2, "needed_by": "2028-05", "due": 1})
-        self.assertEqual(production.summary(rows, plans, today=date(2026, 6, 1))["due"], 0)
         self.assertEqual([(r["level"], r["has_children"], r["dep_warn"]) for r in t], [(0, False, ""), (0, False, "")])
 
     def test_tree_rows_plan_of_and_the_dependency_mark(self):
@@ -275,7 +272,6 @@ class EngineTest(TestCase):
         self.assertEqual(t[1]["first_dep_warn"], "First completed by Mar 2027 is after Inst. CRP’s Jan 2027")
         self.assertEqual(t[2]["dep_warn"], "Last completed by Oct 2027 is after FEMB’s Jun 2027")   # against its own parent, the FEMB
         self.assertEqual((t[3]["dep_warn"], t[3]["has_plan"]), ("", False))
-        self.assertEqual(production.summary(rows, plans, today=date(2027, 1, 15)), {"n": 4, "needed_by": "", "due": 0})
         # the overview's cached plans by row: the plan_of consortium's over the plain
         production.cache_plan("dev", femb, plans[femb])
         production.cache_plan("dev", femb, plans[f"{femb}@{other}"], consortium=other)
@@ -826,22 +822,21 @@ class DetectorPagesTest(TestCase):
         ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
         html = self.client.get("/hw/dev/status/").content.decode()
         self.assertIn('<a class="hc-tab" aria-selected="true" href="/hw/dev/status/">Production status</a>', html)
-        self.assertIn(f'<a href="{navigation.leaf_path_for("dev", PTID)}" title="the table’s type page">Test Production Status</a>', html)   # Chao: the index names the type page
-        self.assertIn('<td class="num">—</td>', html)   # not read yet: no numbers in the index
+        self.assertIn(f'<h2>Test Production Status <a class="mono" href="{navigation.leaf_path_for("dev", PTID)}" title="the table’s type page">{PTID}</a>', html)   # Chao 2026-12-03: the type id links the type's page
+        self.assertNotIn("hc-index", html)   # and the index table above the pills is gone
         self.assertIn(f'Not read yet — <a href="/hw/dev/status/{PTID}/">open its status page</a>', html)
         production.cache_list("dev", PTID, production.normalize_list(LIST))
         production.cache_plan("dev", SIPM, production.normalize_plan(PLAN))
         html = self.client.get("/hw/dev/status/").content.decode()
         self.assertNotIn("Not read yet", html)
-        due = 1 if "2026-12" <= timezone.localdate().strftime("%Y-%m") else 0
-        self.assertIn(f'<td class="num">2</td>\n        <td>2028-05</td>\n        <td class="num">{due}</td>', html)
         self.assertIn('<a class="hc-pill" role="tab" href="?c=Z00100600001" data-c="Z00100600001" data-d="other" aria-selected="true">Test Production Status</a>', html)
         self.assertIn('<div class="hc-cons" data-c="Z00100600001">', html)
         self.assertIn('title="the type’s page">SiPM boards (6 SiPMs)</a><a class="ps-plan"', html)   # the cached table, no HWDB call
         self.assertIn('<td data-col="needed" class="cl-const ps-num">48,000</td>', html)
         self.assertIn(f'<a class="ps-plan" href="/hw/dev/plan/{PDS}/?for={PTID}" title="No plan on this type yet — set one">&#9998;</a>', html)   # Chao 2026-11-04: a ✎ on a row without a plan, here too
         self.assertIn('<span class="hc-read">read ', html)
-        self.assertIn(f'<a class="hc-cons-open" href="/hw/dev/plan-list/{PTID}/?next=/hw/dev/status/%3Fc%3D{PTID}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>', html)   # Chao 2026-11-04: not "Refresh"
+        self.assertIn(f'<a class="hc-cons-open" href="/hw/dev/plan-list/{PTID}/?next=/hw/dev/status/%3Fc%3D{PTID}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>\n'
+                      f'        <a class="hc-cons-open" href="/hw/dev/status/{PTID}/" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></h2>', html)   # Chao 2026-12-03: Refresh for everyone, beside Edit table
         self.assertIn(f'<a class="hc-cons-open" href="/hw/dev/status/{PTID}/resources/" title="Each component type’s checklists, procedures and executive summaries, built from the component list">Resources</a>', html)   # Chao 2026-11-06
         self.assertIn('localStorage.setItem("hcCons", id)', html)
         production.cache_list("dev", PTID, [])
@@ -858,7 +853,7 @@ class DetectorPagesTest(TestCase):
         ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
         html = self.client.get("/hw/dev/status/").content.decode()
         self.assertNotIn('<div class="hc-sub"', html)   # one detector: no sub-tabs
-        self.assertIn(f'<tr data-d="HD"><td><a href="{navigation.leaf_path_for("dev", PTID)}"', html)
+        self.assertIn(f'data-c="{PTID}" data-d="HD"', html)
         _node("Z00100600003", instance="dev", component_type_name="FDVD CE", full_name="Z.Sandbox.Test Production Status.FDVD CE")
         ConsortiumTypeOverride.objects.create(instance="dev", part_type_id="Z00100600003")
         _node("Z00100600004", instance="dev", component_type_name="Common", full_name="Z.Sandbox.Test Production Status.Common")
@@ -1253,8 +1248,9 @@ class ConsortiumTypeTest(TestCase):
         with mock.patch.object(curation, "_block", return_value={"consortium_types": [PTID, "d05700200099"]}):
             self.assertEqual(curation.consortium_types("dev"), [PTID, "D05700200099"])   # yaml first, no duplicate
         html = self.client.get("/hw/status/").content.decode()
-        self.assertIn('<h2>Other consortium <span class="mono">D05700200099</span>', html)
-        self.assertIn('<td class="num">—</td>', html)   # not read yet: no numbers in the index
+        self.assertIn('<h2>Other consortium <a class="mono" href="', html)
+        self.assertIn('title="the table’s type page">D05700200099</a>', html)
+        self.assertIn("Not read yet — <a href=", html)   # nothing cached for it: said under its heading
 
     def test_type_page_class_dropdown(self):
         from explore.models import ActivityEvent, ShippingTypeOverride

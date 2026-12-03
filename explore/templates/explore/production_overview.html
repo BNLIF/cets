@@ -3,7 +3,7 @@
 {% block title %}Production status · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #199/#200 / Chao 2026-10-08: the consortia's production-status tables as last read (the caches, no HWDB call) — an index table, then one consortium at a time; each consortium's live page is /status/<type>/ #}
+{# #199/#200 / Chao 2026-10-08: the consortia's production-status tables as last read (the caches, no HWDB call) — one consortium at a time, picked by its pill; each consortium's live page is /status/<type>/. Chao 2026-12-03: the index table above the pills is gone — it drew the eye from the table and grew with every tracker; what it linked is in the table's heading: the type id links the type's page, and Refresh from HWDB shows for everyone, beside Edit table #}
 <style>
   .hc-page { padding: 26px 30px 56px; }
   .hc-page h1 { font-size: 1.5rem; color: var(--ink); margin: 0 0 14px; letter-spacing: -0.01em; }
@@ -14,7 +14,7 @@
     border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 6px 14px 8px; cursor: pointer; text-decoration: none; }
   .hc-tab:hover { color: var(--ink); }
   .hc-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent-ink); }
-  /* HD / VD sub-tabs (Chao 2026-10-22) — the index and the pills show one detector's trackers */
+  /* HD / VD sub-tabs (Chao 2026-10-22) — the pills show one detector's trackers */
   .hc-sub { display: flex; gap: 2px; margin: 0 0 14px; border-bottom: 1px solid var(--rule); }
   .hc-sub a { font: inherit; font-size: 13px; font-weight: 600; color: var(--dim); text-decoration: none;
     border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 4px 12px 6px; cursor: pointer; }
@@ -23,18 +23,13 @@
   .hc-cons { margin: 0 0 30px; }
   .hc-cons h2 { font-size: 1.2rem; color: var(--ink); margin: 0 0 4px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   .hc-cons h2 .mono { font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--faint); }
+  .hc-cons h2 a.mono { color: var(--accent-ink); text-decoration: none; }
+  .hc-cons h2 a.mono:hover { text-decoration: underline; }
   .hc-cons h2 .hc-read { font-size: 12px; font-weight: 400; color: var(--faint); }
   .hc-cons h2 a.hc-cons-open { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--accent-ink); text-decoration: none; }
   .hc-cons h2 a.hc-cons-open:hover { text-decoration: underline; }
   .hc-cons h2 a.hc-cons-open + a.hc-cons-open { margin-left: 14px; }
   .hc-cons .ps-empty { color: var(--dim); font-size: 13.5px; margin: 6px 0 0; }
-  .hc-index { border-collapse: collapse; font-size: 13px; margin: 0 0 18px; }
-  .hc-index th { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; text-align: left; padding: 2px 14px 4px 0; border-bottom: 1px solid var(--rule); }
-  .hc-index td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--rule); color: var(--ink); }
-  .hc-index td.num { text-align: right; font-family: var(--font-mono); }
-  .hc-index a { color: var(--accent-ink); text-decoration: none; }
-  .hc-index a:hover { text-decoration: underline; }
-  .hc-index .hc-dim { color: var(--faint); }
   .hc-pills { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
   .hc-pill { font: inherit; font-size: 13px; padding: 3px 12px; cursor: pointer; color: var(--dim); background: var(--page);
     border: 1px solid var(--rule); border-radius: 999px; text-decoration: none; }
@@ -57,28 +52,16 @@
   {% if status_types %}
     {# the sub-tabs and the pills are links (?d=HD, ?c=<type>) — a click filters in place and rewrites the address, so any view has a URL #}
     {% if detectors %}<div class="hc-sub" role="tablist">{% for d in detectors %}<a role="tab" href="?d={{ d|default:"other" }}" data-d="{{ d|default:"other" }}" aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">{{ d|default:"Other" }}</a>{% endfor %}</div>{% endif %}
-    <table class="hc-index">
-      <thead><tr><th>Table</th><th>Components</th><th>Earliest needed by</th><th>Completed-by passed</th><th>Last read</th><th></th></tr></thead>
-      <tbody>
-      {% for c in status_types %}
-      <tr data-d="{{ c.detector|default:"other" }}"><td>{% if c.type_url %}<a href="{{ c.type_url }}" title="the table’s type page">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %} <span class="mono">{{ c.part_type_id }}</span></td>
-        <td class="num">{% if c.rows is not None %}{{ c.n }}{% else %}—{% endif %}</td>
-        <td>{{ c.needed_by|default:"—" }}</td>
-        <td class="num">{% if c.rows is not None %}{{ c.due }}{% else %}—{% endif %}</td>
-        <td>{% if c.read_at %}{{ c.read_at|date:"Y-m-d H:i" }}{% else %}<span class="hc-dim">not read yet</span>{% endif %}</td>
-        <td><a href="{{ c.url }}" title="Read it from HWDB now">refresh &rarr;</a></td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
     <div class="hc-pills" role="tablist">
       {% for c in status_types %}<a class="hc-pill" role="tab" href="?c={{ c.part_type_id }}" data-c="{{ c.part_type_id }}" data-d="{{ c.detector|default:"other" }}" aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">{{ c.name }}</a>{% endfor %}
     </div>
     {% for c in status_types %}
     <div class="hc-cons" data-c="{{ c.part_type_id }}"{% if not forloop.first %} hidden{% endif %}>
-      <h2>{{ c.name }} <span class="mono">{{ c.part_type_id }}</span>
+      <h2>{{ c.name }} {% if c.type_url %}<a class="mono" href="{{ c.type_url }}" title="the table’s type page">{{ c.part_type_id }}</a>{% else %}<span class="mono">{{ c.part_type_id }}</span>{% endif %}
         {% if c.read_at %}<span class="hc-read">read {{ c.read_at|date:"Y-m-d H:i" }}</span>{% endif %}
         <a class="hc-cons-open" href="{{ c.resources_url }}" title="Each component type’s checklists, procedures and executive summaries, built from the component list">Resources</a>
-        {% if can_edit %}<a class="hc-cons-open" href="{{ c.list_url }}?next={% url 'explore:production_overview' %}%3Fc%3D{{ c.part_type_id }}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>{% else %}<a class="hc-cons-open" href="{{ c.url }}" title="Read it from HWDB now">Refresh from HWDB &rarr;</a>{% endif %}</h2>
+        {% if can_edit %}<a class="hc-cons-open" href="{{ c.list_url }}?next={% url 'explore:production_overview' %}%3Fc%3D{{ c.part_type_id }}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>{% endif %}
+        <a class="hc-cons-open" href="{{ c.url }}" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></h2>
       {% if c.rows %}{% include "explore/_production_table.html" with rows=c.rows consortium=c.part_type_id tree=c.tree cols=c.cols %}
       {% elif c.rows is not None %}<p class="ps-empty">No component list on this type yet — <a href="{{ c.list_url }}">add the component types</a> it reports.</p>
       {% else %}<p class="ps-empty">Not read yet — <a href="{{ c.url }}">open its status page</a> once; it is remembered here from then on.</p>
@@ -93,12 +76,12 @@
 <script>
 (function () {
   var q = new URLSearchParams(location.search);
-  // one consortium at a time: the pills (and the index's names) pick it; ?c=<type> or the last choice.
-  // HD / VD sub-tabs: the index rows and the pills of one detector; ?d=HD|VD|other or the last choice,
+  // one consortium at a time: the pills pick it; ?c=<type> or the last choice.
+  // HD / VD sub-tabs: the pills of one detector; ?d=HD|VD|other or the last choice,
   // else the detector of the consortium shown. Both are links: a click filters in place and rewrites
   // the address (?d=…&c=…), so every view can be bookmarked or sent.
   var pills = document.querySelectorAll(".hc-pill"), cons = document.querySelectorAll(".hc-cons");
-  var subs = document.querySelectorAll(".hc-sub a"), idx = document.querySelectorAll(".hc-index tbody tr");
+  var subs = document.querySelectorAll(".hc-sub a");
   function address() {
     var p = new URLSearchParams(), d = document.querySelector(".hc-sub a[aria-selected=true]"), c = document.querySelector(".hc-pill[aria-selected=true]");
     if (d) p.set("d", d.dataset.d);
@@ -115,7 +98,6 @@
   function det(d) {
     if (!Array.prototype.some.call(subs, function (b) { return b.dataset.d === d; })) return;
     subs.forEach(function (b) { b.setAttribute("aria-selected", b.dataset.d === d ? "true" : "false"); });
-    idx.forEach(function (r) { r.hidden = r.dataset.d !== d; });
     pills.forEach(function (p) { p.hidden = p.dataset.d !== d; });
     var cur = document.querySelector(".hc-pill[aria-selected=true]");
     if (!cur || cur.dataset.d !== d) { var first = document.querySelector(".hc-pill[data-d='" + d + "']"); if (first) pick(first.dataset.c); }

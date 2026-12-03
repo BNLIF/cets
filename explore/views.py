@@ -436,8 +436,8 @@ def explore_hierarchy_view(request):
 @fnal_login_required
 def explore_production_overview_view(request):
     """#199 / Chao 2026-10-08: the Detector area's second page — every
-    consortium's production-status table as last read (mirror only): an
-    index table, then one consortium at a time. ``/status/<type>/`` is a
+    consortium's production-status table as last read (mirror only),
+    one consortium at a time. ``/status/<type>/`` is a
     consortium's own live page."""
     inst = instance_of(request)
     status_types = _production_status_list(request, inst)
@@ -523,7 +523,7 @@ def explore_production_p6_view(request):
 def _production_status_list(request, inst) -> list[dict]:
     """#200: every consortium type — name from the mirror, its cached
     component list drawn as a table off the cached plans and the mirror's
-    counts, and the index numbers — no HWDB call."""
+    counts — no HWDB call."""
     out = []
     today = timezone.localdate()
     for tid in curation.consortium_types(inst):
@@ -544,8 +544,7 @@ def _production_status_list(request, inst) -> list[dict]:
                     "read_at": lst.read_at if lst else None,
                     "rows": table,
                     "tree": any(r["has_children"] for r in table or []),
-                    "cols": production.columns(table or []),
-                    **production.summary(rows, plans, today)})
+                    "cols": production.columns(table or [])})
     return out
 
 
