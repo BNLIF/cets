@@ -7,7 +7,8 @@ item's Specs, the who-is-where table and its rebuild from HWDB, the item
 page's row; for the 3D map's names (#247); and for the installation
 plan (#248): the positions counted per component, the Units table's
 Position column, the checklist field that records a position, Install
-handing over to the plan's checklist. HWDB is mocked.
+handing over to the plan's checklist; and for the labels (#250). HWDB
+is mocked.
 
     python manage.py test explore.tests.test_positions
 """
@@ -731,3 +732,67 @@ class PlanTest(TestCase):
         api.patch_component.assert_not_called()
         api.post_test.assert_not_called()
         self.assertEqual(DetectorPositionItem.objects.count(), 1)
+
+
+# ---- labels (#250) ---------------------------------------------------------------
+
+class LabelTest(TestCase):
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user("w", "w@w.io", "pw"))
+        positions.cache("dev", DET, _linked(), "img1")
+        positions.place("dev", DET, BOX1, P1)
+        positions.place("dev", DET, BOX2, P2)
+
+    def _go(self, api, url):
+        m1, m2 = _mocked(api)
+        with m1, m2, mock.patch("explore.views._my_roles", return_value=None):
+            return self.client.get(url)
+
+    def _jobs(self, query):
+        """The (layout, item) pairs a label request hands the label generator."""
+        with mock.patch("explore.views.labels.build_pdf", return_value=b"%PDF") as pdf, \
+                mock.patch("explore.views.labels.preview_png", return_value=b"PNG") as png:
+            resp = self._go(_items_api(), PAGE + query)
+        return resp, (pdf.call_args[1]["pairs"] if pdf.called else [png.call_args[0][:2]] if png.called else [])
+
+    def test_one_label_per_filled_position_in_the_order_asked(self):
+        resp, jobs = self._jobs(f"?labels={P2},CEB_203NCB207,{P1}")                # the free one in the middle has none
+        self.assertEqual((resp.status_code, resp["Content-Type"]), (200, "application/pdf"))
+        self.assertIn(f"position_labels_{DET}.pdf", resp["Content-Disposition"])
+        self.assertEqual([(d["part_id"], d["lines"]) for _l, d in jobs], [(BOX2, [P2]), (BOX1, [P1])])
+        kinds = [e["element type"] for e in jobs[0][0]["elements"]]
+        self.assertEqual(kinds, ["qr", "text", "part id"])                          # the code, the position, the PID readable
+        resp, jobs = self._jobs(f"?labels={P1}&code=bar&name=1&sheet=A4-4x11-Generic")
+        self.assertEqual([e["element type"] for e in jobs[0][0]["elements"]], ["bar", "text", "external id", "part name"])
+        self.assertEqual(jobs[0][0]["label template"], "A4-4x11-Generic")
+        self.assertTrue(jobs[0][1]["external_id"].startswith(BOX1))                 # read off the item's record, as the cable labels' is
+
+    def test_preview_is_the_first_label(self):
+        resp, jobs = self._jobs(f"?labels={P2},{P1}&preview=1")
+        self.assertEqual((resp["Content-Type"], resp.content), ("image/png", b"PNG"))
+        self.assertEqual([d["part_id"] for _l, d in jobs], [BOX2])
+
+    def test_nothing_to_print(self):
+        for q in ("?labels=CEB_203NCB207", "?labels=nonsense", "?labels=,", f"?labels=CEB_203NCB207&pid={BOX3}x", f"?labels=nonsense&pid={BOX3}"):
+            self.assertEqual(self._jobs(q)[0].status_code, 400, q)
+
+    def test_the_item_page_names_its_own_item(self):
+        # the item page has read the item's Specs itself; the table may not know the item yet
+        resp, jobs = self._jobs(f"?labels=CEB_203NCB207&pid={BOX3.lower()}")
+        self.assertEqual([(d["part_id"], d["lines"]) for _l, d in jobs], [(BOX3, ["CEB_203NCB207"])])
+        resp, jobs = self._jobs(f"?labels={P1},CEB_203NCB207&pid={BOX3}")          # only for a single label
+        self.assertEqual([d["part_id"] for _l, d in jobs], [BOX1])
+        api = _items_api({BOX1: {positions.KEY: P1}})
+        html = self._go(api, f"/hw/dev/part/{BOX1}/").content.decode()
+        self.assertIn(f'<button type="button" class="btn btn-sm" id="pd-pos-print" style="margin-left:8px;" data-pos="{P1}" data-pid="{BOX1}">Print label</button>', html)
+        self.assertIn(f'<form method="get" target="_blank" action="{PAGE}">', html)
+        html = self._go(api, f"/hw/dev/part/{BOX2}/").content.decode()             # no position: nothing to print
+        self.assertNotIn("pd-pos-print", html)
+        self.assertNotIn("pl-dlg", html)
+
+    def test_a_real_sheet_is_drawn(self):
+        resp = self._go(_items_api(), PAGE + f"?labels={P1},{P2}")
+        self.assertEqual(resp.content[:4], b"%PDF")
+        resp = self._go(_items_api(), PAGE + f"?labels={P1}&preview=1")
+        self.assertEqual(resp.content[:4], b"\x89PNG")
+

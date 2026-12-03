@@ -96,6 +96,7 @@
   #dp-state { display: grid; gap: 10px; }
   .dp-held { display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; font-size: 16px; }
   .dp-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .dp-caprow { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
   .dp-pill { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 500; background: var(--dp-full); color: var(--good); }
   .dp-warn, .dp-msg.warn { color: var(--warn); }
   .dp-msg.good { color: var(--good); }
@@ -137,6 +138,7 @@
   <div class="dp-top" id="dp-app"></div>
   {{ page|json_script:"dp-data" }}
   <script src="{% static 'explore/detector-positions.js' %}"></script>
+  {% include "explore/_position_label_dialog.html" %}
   {% if page.can_place %}{% include "explore/_checklist_scan.html" %}{% endif %}
   {% else %}
   <p class="dp-none">No detector positions on this type yet.</p>

@@ -288,7 +288,7 @@ function stateOf() {
   if (who && rm) return h + '<div class="dp-warn">Remove <span class="mono">' + who + '</span> from here?</div><div class="dp-btns"><button type="button" class="btn btn-sm btn-primary" id="dp-rm-yes">Remove</button><button type="button" class="btn btn-sm" id="dp-rm-no">Keep</button></div>';
   if (who) return h + '<div class="dp-held"><span class="dp-lbl">Item</span>' + pidLink(who) + "</div>" +
     (TWICE[id] ? '<div class="dp-warn">Also named by ' + TWICE[id].filter(function (x) { return x !== who; }).map(pidLink).join(", ") + "</div>" : "") +
-    (D.can_place ? '<div class="dp-btns"><button type="button" class="btn btn-sm" id="dp-remove">Remove</button></div>' : "");
+    '<div class="dp-btns">' + (D.can_place ? '<button type="button" class="btn btn-sm" id="dp-remove">Remove</button>' : "") + '<button type="button" class="btn btn-sm" id="dp-print">Print label</button></div>';
   if (!f.types.length) return h;
   return h + '<div><span class="dp-pill">Free</span></div>' + (D.can_place ? '<div class="dp-btns"><button type="button" class="btn btn-sm" id="dp-install">Install</button></div>' : "");
 }
@@ -308,6 +308,7 @@ function placeRows() {
   list = scope(); list.forEach(function (p) { if (HELD[p.id]) n++; });
   c = cellOf(f, sel); if (!sub && f.fields.length > 1) delete c[f.fields[1].key];
   $("dp-cap").textContent = say(fk, c) + " · " + n + " of " + list.length + " filled";
+  $("dp-print-all").hidden = !n;
   $("dp-rows").innerHTML = list.map(function (p) {
     var w = copy(p.sel), who = HELD[p.id]; delete w[f.fields[0].key]; if (sub) delete w[f.fields[1].key];
     return '<tr class="dp-row' + (p.id === cur ? " dp-tgt" : "") + '" data-id="' + p.id + '"><td class="mono">' + p.id + "</td><td>" + esc(say(fk, w, p.sel)) + "</td><td>" + (who ? pidLink(who) : "—") + "</td></tr>";
@@ -356,7 +357,7 @@ app.innerHTML =
   '<div class="dp-planwrap" id="dp-place-box" hidden><div class="dp-lbl" id="dp-place-cap"></div><div class="dp-planbox" id="dp-place"></div><p class="dp-hint" id="dp-place-note"></p></div></div>' +
   '<div class="dp-side"><div class="dp-field"><label class="dp-lbl" for="dp-id">Detector Position or item</label><input id="dp-id" class="dp-input" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>' +
   '<div class="dp-readout" id="dp-read" aria-hidden="true"></div><div class="dp-msg" id="dp-msg" role="status"></div><div id="dp-groups"></div><div id="dp-state"></div><div class="dp-msg" id="dp-toast" role="status"></div></div></div>' +
-  '<div class="dp-field" id="dp-place-list" hidden><div class="dp-lbl" id="dp-cap"></div><div class="dp-scroll"><table><thead><tr><th>Position</th><th>Where</th><th>Item</th></tr></thead><tbody id="dp-rows"></tbody></table></div></div></section></div>' +
+  '<div class="dp-field" id="dp-place-list" hidden><div class="dp-caprow"><div class="dp-lbl" id="dp-cap"></div><button type="button" class="btn btn-sm" id="dp-print-all" hidden>Print labels</button></div><div class="dp-scroll"><table><thead><tr><th>Position</th><th>Where</th><th>Item</th></tr></thead><tbody id="dp-rows"></tbody></table></div></div></section></div>' +
   '<dialog class="dp-dlg" id="dp-dlg" aria-labelledby="dp-dlg-h"><div class="dp-dbody"><h2 id="dp-dlg-h">Install at <span class="mono" id="dp-dlg-pos"></span></h2><p class="dp-hint" id="dp-dlg-say"></p>' +
   '<div class="dp-scan"><input id="dp-pid" class="dp-input" aria-label="Item" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Scan or type a PID">' +
   '<button type="button" class="btn btn-sm cl-scan" data-target="dp-pid">Scan</button></div><div class="dp-msg" id="dp-dlg-msg" role="status"></div>' +
@@ -482,6 +483,9 @@ app.addEventListener("click", function (e) {
   if ((x = t.closest("[data-unlink]"))) { if (confirm(FAM[fk].name + " no longer takes " + x.getAttribute("data-unlink") + "?")) link(x.getAttribute("data-unlink"), false); return; }
   if ((x = t.closest("[data-go]"))) { $("dp-id").value = x.getAttribute("data-go"); return typed(x.getAttribute("data-go")); }
   if (t.closest("#dp-install")) return openDlg();
+  /* labels: the picked position's item, or every item of the picked place in the place's order — a free position has none */
+  if (t.closest("#dp-print")) { x = nameOf(fk, sel); return window.plPrint([x], "", "Print label · " + x, HELD[x]); }
+  if (t.closest("#dp-print-all")) { x = scope().map(function (p) { return p.id; }).filter(function (id) { return HELD[id]; }); return window.plPrint(x, "", "Print labels", $("dp-cap").textContent.replace(/ · [^·]*$/, "")); }
   if (t.closest("#dp-remove")) { rm = nameOf(fk, sel); toast(""); refocus = "#dp-rm-no"; return refresh(); }
   if (t.closest("#dp-rm-no")) { rm = ""; refocus = "#dp-remove"; return refresh(); }
   if (t.closest("#dp-rm-yes")) return doRemove();

@@ -1,0 +1,60 @@
+{# #250 (Hajime 2026-11-30): the Print dialog of Detector Position labels, for the positions page and the item page — the cable labels' choices (the PID as QR or bar code, the type's name, the sheet; kept in the browser under the same key), a preview drawn by the server, then the sheet as a PDF in a new tab. label_url = the detector's positions page, which answers ?labels=; window.plPrint(names, pid, title, what) opens it — names in the order to print, pid only for one label whose item the page has read itself. #}
+<style>
+  .pl-dlg { border: 1px solid var(--rule-hard); border-radius: 8px; background: var(--page); color: var(--body); padding: 18px; width: min(460px, calc(100vw - 32px)); font-size: 14px; }
+  .pl-dlg::backdrop { background: rgba(0, 0, 0, .45); }
+  .pl-dlg form { display: grid; gap: 12px; }
+  .pl-dlg h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+  .pl-dlg p { margin: 0; color: var(--dim); overflow-wrap: anywhere; }
+  .pl-opts { display: flex; gap: 6px 16px; flex-wrap: wrap; align-items: center; }
+  .pl-opts label { display: inline-flex; gap: 6px; align-items: center; min-height: 32px; }
+  .pl-dlg select { min-height: 36px; width: 100%; font: inherit; }
+  .pl-lbl { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); }
+  .pl-prev { display: grid; place-items: center; min-height: 96px; padding: 10px; border-radius: 7px; background: var(--surface); }
+  .pl-prev img { display: block; max-width: 100%; max-height: 220px; background: #fff; }
+  .pl-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+</style>
+<dialog class="pl-dlg" id="pl-dlg" aria-labelledby="pl-h">
+  <form method="get" target="_blank" action="{{ label_url }}">
+    <input type="hidden" name="labels"><input type="hidden" name="pid">
+    <h2 id="pl-h">Print label</h2>
+    <p id="pl-what"></p>
+    <div><div class="pl-lbl">PID as</div>
+      <div class="pl-opts"><label><input type="radio" name="code" value="qr" checked> QR code</label>
+        <label><input type="radio" name="code" value="bar"> Bar code</label>
+        <label><input type="checkbox" name="name" value="1"> Type name</label></div></div>
+    <div><label class="pl-lbl" for="pl-sheet">Sheet</label>
+      <select id="pl-sheet" name="sheet">{% for key, text in label_sheets %}<option value="{{ key }}"{% if key == label_sheet %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
+    <div><div class="pl-lbl">Preview</div>
+      <div class="pl-prev"><img id="pl-img" alt="Label preview"></div>
+      <p id="pl-cap"></p></div>
+    <div class="pl-btns"><button type="submit" class="btn btn-sm">Print</button><button type="button" class="btn btn-sm" id="pl-cancel">Cancel</button></div>
+  </form>
+</dialog>
+<script>
+(function () {
+  var d = document.getElementById("pl-dlg"), f = d.querySelector("form"), img = document.getElementById("pl-img"), cap = document.getElementById("pl-cap"), KEY = "cc-print", n = 0;
+  try {       // the sheet and the PID's form are the printer's: kept in this browser, with the cable labels'
+    var kept = JSON.parse(localStorage.getItem(KEY) || "{}");
+    if (kept.sheet && f.sheet.querySelector('option[value="' + kept.sheet + '"]')) f.sheet.value = kept.sheet;
+    if (kept.code === "bar") f.code.value = "bar";
+    f.elements.name.checked = !!kept.name;
+  } catch (e) { /* no storage: the defaults */ }
+  function preview() {
+    var q = new URLSearchParams(new FormData(f)); q.set("preview", "1");
+    cap.textContent = n > 1 ? "The first of " + n + " labels" : ""; img.hidden = false;
+    img.src = f.getAttribute("action") + "?" + q;
+  }
+  img.addEventListener("error", function () { img.hidden = true; cap.textContent = "No preview."; });
+  f.addEventListener("change", preview);
+  f.addEventListener("submit", function () {
+    try { localStorage.setItem(KEY, JSON.stringify(Object.assign(JSON.parse(localStorage.getItem(KEY) || "{}"), { sheet: f.sheet.value, code: f.code.value, name: f.elements.name.checked }))); } catch (e) { /* not kept */ }
+    d.close();
+  });
+  d.addEventListener("click", function (e) { if (e.target === d || e.target.id === "pl-cancel") d.close(); });
+  window.plPrint = function (names, pid, title, what) {
+    n = names.length; f.elements.labels.value = names.join(","); f.elements.pid.value = pid || "";
+    document.getElementById("pl-h").textContent = title; document.getElementById("pl-what").textContent = what || "";
+    preview(); d.showModal();
+  };
+})();
+</script>

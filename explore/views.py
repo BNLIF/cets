@@ -1260,6 +1260,52 @@ _POS_PID_RX = re.compile(r"^[A-Z]\d{11}-\d{5}$")
 _POS_ITEMS = 50   # items the Install dialog lists at a time
 
 
+def _label_sheets() -> dict:
+    """The Print dialogs' sheet list and the sheet picked until the browser remembers another."""
+    return {"label_sheets": [(k, v["description"]) for k, v in labels.TEMPLATES.items()], "label_sheet": cabling.LABEL_SHEET}
+
+
+def _position_labels(request, api, inst, part_type_id, cat) -> HttpResponse:
+    """#250 (Hajime 2026-11-30): labels of the items at Detector Positions
+    — ``?labels=<name>,<name>…`` one label per position an item holds, in
+    the order asked, none for a free one; drawn by the label generator as
+    the cable labels are (``cabling.label_job``): the position readable,
+    the PID as ``code`` (``qr``, ``bar``) with its text, the type's name
+    with ``name``, on ``sheet``. A PDF, or with ``preview`` the first
+    label as a PNG. Who holds what is the who-is-where table; ``pid``
+    names the item of a single label the asking page has read itself (the
+    item page, whose item the table may not know yet).
+
+    The QR is the item's HWDB address and needs no read; the bar code is
+    the external ID, read off each item's record — the bare PID where
+    that read fails."""
+    g = request.GET
+    _show, code, sheet = _label_options(g)
+    asked = [n for n in (x.strip() for x in (g.get("labels") or "").split(",")) if n][:500]
+    held = positions.state(cat, inst, part_type_id)["held"]
+    own = (g.get("pid") or "").strip().upper()
+    if len(asked) == 1 and _POS_PID_RX.match(own) and not positions.parse(cat, asked[0])[2]:
+        held = {**held, asked[0]: own}
+    pairs = [(n, held[n]) for n in asked if n in held]
+    nm = production.names(inst, sorted({pid[:12] for _n, pid in pairs}))
+    jobs = [cabling.label_job(pid, nm.get(pid[:12]) or "", [n], "both", code, bool(g.get("name")), sheet) for n, pid in pairs]
+    if g.get("preview"):
+        jobs = jobs[:1]
+    if not jobs:
+        return HttpResponseBadRequest("Nothing to print.")
+    if code == "bar":
+        records = parts.fetch_map(api, lambda c, pid: labels.item_data(c.get_component(pid).get("data") or {}),
+                                  [data["part_id"] for _, data in jobs])
+        for _, data in jobs:
+            data["external_id"] = (records.get(data["part_id"]) or {}).get("external_id") or data["part_id"]
+    ui = settings.HWDB_PROFILES[inst]["ui"]
+    if g.get("preview"):
+        return HttpResponse(labels.preview_png(*jobs[0], ui, upright=True), content_type="image/png")
+    resp = HttpResponse(labels.build_pdf([], [], ui, intro=False, pairs=jobs), content_type="application/pdf")
+    resp["Content-Disposition"] = f'inline; filename="position_labels_{part_type_id}.pdf"'
+    return resp
+
+
 def _positions_checklists(inst, part_type_id) -> dict[str, str]:
     """#248: ``{component type: checklist}`` — for each type the
     detector's installation plan lists, the checklist it names for it when
@@ -1466,6 +1512,9 @@ def explore_installation_positions_view(request, part_type_id):
         items = list(qs.order_by("part_id").values("part_id", "status", "institution", "serial_number")[:_POS_ITEMS + 1])
         return JsonResponse({"items": items[:_POS_ITEMS], "more": len(items) > _POS_ITEMS})
 
+    if cat and request.GET.get("labels"):
+        return _position_labels(request, api, inst, part_type_id, cat)
+
     action = request.POST.get("action") or ""
     if request.method == "POST" and cat and action in ("install", "remove", "refresh"):
         if action == "refresh":   # a read of HWDB into the local table: anyone signed in
@@ -1532,6 +1581,7 @@ def explore_installation_positions_view(request, part_type_id):
         "n_versions": len(vs),
         "file_name": positions.file_name(part_type_id),
         "seeds": sorted(positions.SEEDS.items()),
+        "label_url": page_url, **_label_sheets(),   # #250: the Print dialog
     })
 
 
@@ -2489,8 +2539,7 @@ def explore_cables_view(request, part_id=None):
         if pdf is None:
             messages.error(request, "Nothing to print.")
         return pdf or redirect(page_url)
-    ctx.update(label_sheets=[(k, v["description"]) for k, v in labels.TEMPLATES.items()],
-               label_sheet=cabling.LABEL_SHEET)
+    ctx.update(_label_sheets())
     if can_write and device["rows"]:
         ctx.update(can_write=True, typed_bundle=typed_bundle,
                    role_gate=_type_role_gate(request, inst, api, device["part_type_id"], device["type_record"]))
@@ -3692,6 +3741,7 @@ def explore_part_view(request, part_id):
             part_id=part_id, part_type_id=ptid),
         "detail": detail,
         "positions_url": positions_url,
+        "label_url": positions_url, **_label_sheets(),   # #250: the position's label
         "is_shipping": is_shipping,
         "other_attachments": other_attachments,
         "leaf": leaf,
