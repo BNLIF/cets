@@ -59,6 +59,23 @@ class ProfileViewTest(TestCase):
         self.assertIn('<aside class="ex-side" id="ex-side"', html)
         self.assertEqual(self.client.session["fnal_full_name"], "Chao Zhang")
 
+    def test_a_visit_brings_the_sessions_flags_and_roles_up_to_date(self):
+        # Chao 2026-12-03: the session keeps the flags the pages gate on; a
+        # grant made since sign-in showed only after signing out and in.
+        session = self.client.session
+        session.update({"hwdb_admin_dev": False, "hwdb_architect_dev": False, "hwdb_roles_dev": []})
+        session.save()
+        granted = {"data": {**WHOAMI["data"], "administrator": True, "architect": True}}
+        m1, m2 = _mocked(_api(granted))
+        with m1, m2:
+            self.client.get(PAGE)
+        session = self.client.session
+        self.assertIs(session["hwdb_admin_dev"], True)
+        self.assertIs(session["hwdb_architect_dev"], True)
+        self.assertEqual(session["hwdb_roles_dev"],
+                         [{"id": 4, "name": "tester"}, {"id": 3, "name": "type-manager"}])
+        self.assertNotIn("hwdb_admin_prod", session)            # the other instance's are its own
+
     def test_false_admin_architect_flags_are_hidden(self):
         api = _api()                            # fixture: both flags False
         m1, m2 = _mocked(api)

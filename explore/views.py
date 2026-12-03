@@ -10138,6 +10138,14 @@ def explore_profile_view(request):
                 else (who.get("full_name") or who.get("username") or "?")[:2].upper())
     if who.get("full_name"):  # header avatar initials (see _is_architect)
         request.session["fnal_full_name"] = who["full_name"]
+    # The session keeps the flags and roles the pages gate on (_is_architect,
+    # _is_admin, _my_roles); this page has just read them, so a visit brings
+    # them up to date — a grant made since sign-in shows without signing out
+    # (Chao 2026-12-03: an administrator on prod was told No at a mint).
+    request.session[f"hwdb_architect_{inst}"] = bool(who.get("architect"))
+    request.session[f"hwdb_admin_{inst}"] = who.get("administrator") is True
+    request.session[f"hwdb_roles_{inst}"] = [
+        {"id": r["id"], "name": str(r.get("name") or r["id"])} for r in roles if r.get("id") is not None]
     # Watched things (#90): quick links + unwatch, plus the right column's
     # recent watching activity — all from the local tables, no HWDB. Unread
     # only clears via the explicit "Mark all read" button.
