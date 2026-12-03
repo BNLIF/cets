@@ -11,6 +11,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from explore import curation
 from explore.models import BoxChecklist, OrderContents, ShipmentItem
@@ -28,8 +29,13 @@ ROWS = {"pkg": ["1", "2", "3"], "qty": ["2", "1", ""], "unit": ["", "", ""],
 
 
 def _leaf():
+    """The order type's chain in the dev mirror: project Z › system 1 › subsystem 7."""
+    sys = H.objects.create(instance="dev", level=H.LEVEL_SYSTEM, project="Z", system_id=1,
+                           system_name="Z.Generic", name="Z.Generic")
+    sub = H.objects.create(instance="dev", level=H.LEVEL_SUBSYSTEM, project="Z", parent=sys, system_id=1,
+                           system_name="Z.Generic", subsystem_id=7, subsystem_name="Shipping", name="Shipping")
     return H.objects.create(
-        instance="dev", level=H.LEVEL_TYPE, project="Z", system_id=1, system_name="Z.Generic",
+        instance="dev", level=H.LEVEL_TYPE, project="Z", parent=sub, system_id=1, system_name="Z.Generic",
         subsystem_id=7, subsystem_name="Shipping", name="Test Generic Shipment 1",
         part_type_id=ORDER, n_components=0)
 
@@ -152,18 +158,47 @@ class ShippingOrderTest(TestCase):
         self.assertEqual(resp.redirect_chain[0][0], PAGE)
         self.assertIn("Pick an institution", resp.content.decode())
 
-    def test_an_order_is_in_packing_though_it_holds_nothing(self):
+    def test_an_order_is_empty_or_not_by_its_packing_list(self):
+        # Hajime 2026-12-03: not every order is an empty box — its typed rows say.
         _leaf()
-        order = ShipmentItem.objects.create(instance="dev", part_type_id=ORDER, part_id=NEW_PID, n_contents=0)
-        box = ShipmentItem.objects.create(instance="dev", part_type_id="D00599800007",
-                                          part_id="D00599800007-00001", n_contents=0)
-        self.assertEqual((order.ship_status, box.ship_status), ("packing", "empty"))
-        order.location_id = 0
-        self.assertEqual(order.ship_status, "transit")
-        OrderContents.objects.create(instance="dev", part_id=NEW_PID, rows=[{"pkg": "1"}, {"pkg": "2"}])
+        empty = ShipmentItem.objects.create(instance="dev", part_type_id=ORDER, part_id=f"{ORDER}-00009")
+        self.assertEqual(empty.ship_status, "empty")
+        api = _api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self.client.post(PAGE, {"institution_id": "128"})       # minted: a mirror row, nothing typed
+            self.client.post(PACK, ROWS)
+        order = ShipmentItem.for_instance("dev").get(part_id=NEW_PID)
+        self.assertEqual((order.n_contents, order.ship_status), (2, "packing"))
         html = self.client.get("/hw/dev/shipments/?tab=packing").content.decode()
         self.assertIn(NEW_PID, html)
+        self.assertNotIn(f"{ORDER}-00009", html)
         self.assertIn('<td class="mono">2</td>', html)            # Contents: the rows typed
+        html = self.client.get("/hw/dev/shipments/?tab=empty").content.decode()
+        self.assertIn(f'href="/hw/dev/part/{ORDER}-00009/pack/"', html)   # Start packing → its packing page
+        # a re-read of HWDB keeps the count: nothing is linked there
+        from explore.shipments import refresh_box, typed_contents
+        refresh_box(api, "dev", ORDER, NEW_PID)
+        self.assertEqual(ShipmentItem.for_instance("dev").get(part_id=NEW_PID).n_contents, 2)
+        self.assertEqual(typed_contents("dev", ORDER), {NEW_PID: 2})
+        self.assertIsNone(typed_contents("dev", "D00599800007"))  # a box counts its linked items
+
+    def test_type_view_files_orders_by_their_packing_list(self):
+        from explore import navigation
+        leaf = _leaf()
+        leaf.shipments_synced_at = leaf.tests_synced_at = timezone.now()
+        leaf.save()
+        ShipmentItem.objects.create(instance="dev", part_type_id=ORDER, part_id=NEW_PID, n_contents=2)
+        ShipmentItem.objects.create(instance="dev", part_type_id=ORDER, part_id=f"{ORDER}-00009")
+        html = self.client.get(navigation.leaf_path_for("dev", ORDER)).content.decode()
+        shipments, _sep, empties = html.partition('id="empty-boxes-pane"')
+        self.assertTrue(_sep)
+        row = 'title="Open shipping details for {}"'
+        self.assertIn(row.format(NEW_PID), shipments)             # in the type's Shipments table…
+        self.assertIn(">In packing</span>", shipments)
+        self.assertNotIn(row.format(f"{ORDER}-00009"), shipments)
+        self.assertIn(f"{ORDER}-00009", empties)                   # …the one with nothing typed among its empty ones
+        self.assertNotIn(NEW_PID, empties)
 
 
 class OrderContentsTest(TestCase):
@@ -219,7 +254,6 @@ class OrderContentsTest(TestCase):
             self.assertEqual(len(self._rows()), 2)
 
     def test_contents_are_the_records_once_the_run_is_done(self):
-        from django.utils import timezone
         OrderContents.objects.create(instance="dev", part_id=NEW_PID, rows=[{"pkg": "1", "description": "x"}])
         cl = BoxChecklist.objects.create(instance="dev", part_id=NEW_PID, workflow="preshipping",
                                          route="confirm_non_surf", current_scene=9, completed_at=timezone.now())
@@ -249,7 +283,7 @@ class OrderContentsTest(TestCase):
             self.assertIn("<td>crate of tools</td>", html)
             self.assertIn(f'<a class="sd-edit" href="{PACK}">Edit</a>', html)
             self.assertNotIn("defines no functional positions", html)   # the box's Packing card
-            self.assertIn(">In packing</span>", html)                   # the pill: no empty box
+            self.assertIn(">In packing</span>", html)                   # the pill: by the typed rows
             self.assertNotIn("the pre-shipping checklist requires one", html)   # no QC gate for an order
             BoxChecklist.objects.create(instance="dev", part_id=NEW_PID, workflow="preshipping",
                                         completed_at="2026-12-03T00:00:00Z")

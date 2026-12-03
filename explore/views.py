@@ -2788,7 +2788,7 @@ _SHIP_TABS = [
      "event yet show “—”."),
     ("packing", "In packing",
      "Holds at least one item — not fully unpacked, or being packed for the "
-     "next shipment. A shipping order is here until it ships."),
+     "next shipment."),
     ("transit", "In transit",
      "Location is HWDB's “In Transit” — shipped, not yet arrived."),
     ("delivered", "Delivered",
@@ -2901,10 +2901,6 @@ def shipments_view(request):
         path = navigation.leaf_path_for(inst, ptid)
         rows = list(ShipmentItem.for_instance(inst).filter(part_type_id=ptid))
         entries.append((leaf, len(rows)))
-        if ptid == curation.shipping_order_type(inst):   # an order's contents are typed, not linked (#252)
-            typed = dict(OrderContents.for_instance(inst).values_list("part_id", "rows"))
-            for r in rows:
-                r.n_contents = len(typed.get(r.part_id) or [])
         for r in rows:
             done = received.get(r.part_id)
             boxes.append({"box": r, "type_name": leaf.name, "ptid": ptid,
@@ -3677,9 +3673,10 @@ def explore_part_view(request, part_id):
         tl = detail["timeline"]
         shipped, _received = shipped_received(
             [{"arrived": e["arrived"], "location": {"id": e["location_id"]}} for e in tl])
-        probe = ShipmentItem(instance=inst, part_type_id=ptid,   # the type: a shipping order is no empty box (#252)
-                             location_id=tl[0]["location_id"] if tl else None,
-                             n_contents=len(detail["manifest"]), shipped_date=shipped)
+        probe = ShipmentItem(location_id=tl[0]["location_id"] if tl else None,
+                             # a shipping order's contents are its typed rows (#252)
+                             n_contents=len(detail["manifest"] if order_rows is None else order_rows),
+                             shipped_date=shipped)
         rc = box_checklists.get("receiving")
         ship_bucket = probe.ship_status_with(rc.completed_at if rc else None)
         ship_label = _SHIP_LABELS[ship_bucket]
@@ -8966,9 +8963,12 @@ def _order_rows(inst, part_id) -> list | None:
 
 
 def _save_order_rows(request, inst, part_id, rows) -> None:
+    """Keep an order's typed contents, and their number in its mirror row —
+    the count the dashboard and the type page file it by (shipments.typed_contents)."""
     OrderContents.objects.update_or_create(
         instance=inst, part_id=part_id,
         defaults={"rows": rows, "updated_by": activity.actor_of(request)})
+    ShipmentItem.for_instance(inst).filter(part_id=part_id).update(n_contents=len(rows))
 
 
 def _order_pack(request, inst, part_id):

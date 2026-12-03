@@ -1,7 +1,5 @@
 from django.db import models
 
-from . import curation
-
 
 class InstanceScoped(models.Model):
     """Mirror rows are per HWDB instance (#47): prod and dev share tables,
@@ -343,15 +341,13 @@ class ShipmentItem(InstanceScoped):
         wins; then delivered (see ``delivered_at``); otherwise contents decide
         — ≥1 item is "in packing" (not fully unpacked, or being packed for the
         next trip), 0 is an empty box ready to start packing. Whether a
-        location is set doesn't matter. A shipping order (#252) holds no
-        items and is no box to pick: it is in packing until it ships."""
+        location is set doesn't matter. A shipping order's contents are the
+        rows typed on its packing page (#252), counted here as any box's."""
         if self.location_id == 0:
             return "transit"
         if self.delivered_at(receiving_completed):
             return "delivered"
-        if self.n_contents or self.part_type_id == curation.shipping_order_type(self.instance):
-            return "packing"
-        return "empty"
+        return "packing" if self.n_contents else "empty"
 
     @property
     def ship_status(self) -> str:

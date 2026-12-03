@@ -25,8 +25,8 @@ from django.utils import timezone
 
 from hwdb.api_client import FnalDbApiClient
 
-from . import activity
-from .models import ActivityEvent, HierarchyNode, HwdbComponentEvent, ShipmentItem
+from . import activity, curation
+from .models import ActivityEvent, HierarchyNode, HwdbComponentEvent, OrderContents, ShipmentItem
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +285,18 @@ def _mirror_box_parent(instance: str, box_pid: str, manifest: list[dict]) -> Non
          .filter(part_id__in=members).update(parent_part_id=box_pid))
 
 
+def typed_contents(instance: str, part_type_id: str) -> dict | None:
+    """A shipping order links nothing: what it holds is typed on its packing
+    page, and those rows are what the mirror counts as its contents (#252,
+    Hajime 2026-12-03: an order is empty or not by its packing list).
+    ``{part_id: number of rows}`` for the order type, None for any other —
+    there the linked sub-components count."""
+    if part_type_id != curation.shipping_order_type(instance):
+        return None
+    return {pid: len(rows) for pid, rows in
+            OrderContents.for_instance(instance).values_list("part_id", "rows")}
+
+
 def refresh_box(api, instance: str, part_type_id: str, part_id: str) -> None:
     """Re-mirror ONE box's ShipmentItem row from HWDB — the targeted re-sync
     after the explorer itself writes to that box (issue #61). Same row shape as
@@ -296,11 +308,12 @@ def refresh_box(api, instance: str, part_type_id: str, part_id: str) -> None:
     shipped, received = shipped_received(locs)
     shipped = _gate_shipped(api, part_id, shipped)
     stop_date, stop_name = last_stop(locs)
+    typed = typed_contents(instance, part_type_id)
     ShipmentItem.for_instance(instance).filter(part_id=part_id).delete()
     ShipmentItem.objects.create(
         instance=instance, part_type_id=part_type_id, part_id=part_id,
         location_name=loc.get("name") or "", location_id=loc.get("id"),
-        n_contents=len(manifest),
+        n_contents=len(manifest) if typed is None else typed.get(part_id, 0),
         last_arrived=_parse_dt((latest or {}).get("arrived")),
         shipped_date=shipped, received_date=received,
         last_stop_name=stop_name, last_stop_date=stop_date,
@@ -383,6 +396,7 @@ def sync_shipments(api_base_url: str, bearer: str, part_type_id: str,
                     yield f"  fetched {done}/{len(fetch)}\n"
 
     ship_rows = []
+    typed = typed_contents(instance, part_type_id)
     for pid, locs, manifest, shipped, received in results:
         latest = latest_location(locs)
         loc = (latest or {}).get("location") or {}
@@ -390,7 +404,7 @@ def sync_shipments(api_base_url: str, bearer: str, part_type_id: str,
         ship_rows.append(ShipmentItem(
             instance=instance, part_type_id=part_type_id, part_id=pid,
             location_name=loc.get("name") or "", location_id=loc.get("id"),
-            n_contents=len(manifest),
+            n_contents=len(manifest) if typed is None else typed.get(pid, 0),
             last_arrived=_parse_dt((latest or {}).get("arrived")),
             shipped_date=shipped, received_date=received,
             last_stop_name=stop_name, last_stop_date=stop_date,
