@@ -1,0 +1,320 @@
+{% extends 'explore/base.html' %}
+{% load static %}
+{% block title %}Edit detector positions · {{ type_name }} · HWDB Explorer{% endblock %}
+
+{% block content %}
+{# #244: the catalogue's editor — the families as a table, one as a form with its picture beside it (the positions page's own drawing, redrawn from the form), the whole file as JSON; every change goes through a preview (names added and removed, items held) and is saved with a reason as a new version. #}
+{% if mode == "family" %}{% include "explore/_positions_style.html" %}{% endif %}
+<style>
+  .es-page { padding: 22px 30px 56px; max-width: {% if mode == "family" %}1480px{% else %}1280px{% endif %}; }
+  .es-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 14px; }
+  .es-crumbs a { color: var(--accent-ink); text-decoration: none; }
+  .es-crumbs a:hover { text-decoration: underline; }
+  .es-crumbs .sep { color: var(--faint); margin: 0 7px; }
+  .es-page h1 { font-size: 1.35rem; color: var(--ink); margin: 0 0 2px; }
+  .es-sub { color: var(--dim); font-size: 13px; margin: 0 0 14px; }
+  .mono { font-family: var(--font-mono); }
+  .es-flash { border-radius: var(--r-lg); padding: 10px 15px; font-size: 13px; margin-bottom: 14px; }
+  .es-flash.error { color: var(--bad); background: color-mix(in oklch, var(--bad) 8%, var(--page)); border: 1px solid color-mix(in oklch, var(--bad) 35%, var(--rule)); overflow-wrap: anywhere; }
+  .es-card { border: 1px solid var(--rule); background: var(--page); border-radius: var(--r-lg); padding: 16px 20px; margin: 0 0 18px; }
+  .pe-modes { margin: 0 0 14px; }
+  .pe-modes .btn[aria-current="page"] { background: var(--surface-2); border-color: var(--ink); position: relative; z-index: 1; }
+  .pe-h { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin: 0 0 10px; }
+  .pe-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .pe-table th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--dim); padding: 4px 12px 5px 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+  .pe-table td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--rule-soft); vertical-align: top; color: var(--body); }
+  .pe-table tr:last-child td { border-bottom: 0; }
+  .pe-table td.num, .pe-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .pe-table td.grp { color: var(--dim); white-space: nowrap; }
+  .pe-table td.act { text-align: right; white-space: nowrap; padding-right: 0; }
+  .pe-table a { color: var(--accent-ink); text-decoration: none; }
+  .pe-table a:hover { text-decoration: underline; }
+  .pe-table .mono { font-size: 12px; }
+  .pe-scroll { overflow-x: auto; }
+  .pe-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; border: 0; padding: 0; margin: 0; min-width: 0; }
+  .pe-form .wide { grid-column: 1 / -1; }
+  .pe-form .half { grid-column: span 2; }
+  @media (max-width: 760px) { .pe-form { grid-template-columns: 1fr; } .pe-form .half { grid-column: auto; } }
+  .pe-f label { display: block; font-size: 11.5px; color: var(--dim); margin-bottom: 3px; }
+  .pe-f label .mono { font-size: 11px; }
+  .pe-f input[type=text], .pe-f input[type=url], .pe-f textarea { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); width: 100%; box-sizing: border-box; }
+  .pe-f input[readonly] { color: var(--dim); background: var(--page); }
+  .pe-f textarea { font-family: var(--font-mono); font-size: 12.5px; min-height: 130px; resize: vertical; white-space: pre; }
+  .pe-f select { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); width: 100%; box-sizing: border-box; }
+  /* a family: its form, and its picture — the positions page's drawing of what the form says */
+  .pe-wb { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 12fr); gap: 18px; align-items: start; }
+  .pe-wb > .es-card { margin: 0; min-width: 0; }
+  @media (max-width: 1080px) { .pe-wb { grid-template-columns: minmax(0, 1fr); } }
+  .pe-sec { font-size: 11.5px; color: var(--dim); margin: 0 0 6px; }
+  .pe-rows { display: grid; gap: 8px; margin: 0 0 8px; }
+  .pe-fr { display: grid; grid-template-columns: 84px 124px minmax(0, 1fr) auto; gap: 4px 6px; align-items: center; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--page); }
+  .pe-fr:focus-within { border-color: var(--accent); }
+  .pe-fr input { font: inherit; font-size: 13px; color: var(--ink); padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); width: 100%; box-sizing: border-box; min-width: 0; }
+  .pe-fr input.mono { font-family: var(--font-mono); font-size: 12.5px; }
+  .pe-fr .opt { grid-column: 3 / -1; } .pe-fr .note { grid-column: 1 / -1; }
+  .pe-role { grid-column: 1 / 4; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pe-fr:focus-within .pe-role { color: var(--accent-ink); }
+  .pe-fr .btns { display: flex; gap: 3px; }
+  .pe-ib { font: inherit; font-size: 12px; line-height: 1; padding: 4px 6px; border-radius: 5px; cursor: pointer; color: var(--dim); background: var(--page); border: 1px solid var(--rule); }
+  .pe-ib:hover { border-color: var(--rule-hard); color: var(--ink); }
+  @media (max-width: 560px) { .pe-fr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .pe-fr .opt { grid-column: 1 / -1; } .pe-fr .btns { justify-self: end; } .pe-role { grid-column: 1; } }
+  .pe-pic { position: sticky; top: 12px; display: grid; gap: 10px; }
+  .pe-pic .pe-h { margin: 0; display: flex; gap: 10px; align-items: baseline; }
+  .pe-pic .pe-h span { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--faint); }
+  .pe-pic .dp-top { grid-template-columns: minmax(0, 1fr); font-size: 13.5px; }
+  .pe-pic .dp-top[hidden] { display: none; }
+  .pe-pic .dp-pk { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .pe-pic .dp-panel { border: 0; padding: 0; }
+  .pe-pic .dp-plan { min-width: 480px; }
+  .pe-pic .dp-fams, .pe-pic .dp-fam-sel, .pe-pic .dp-head, .pe-pic #dp-probs, .pe-pic .dp-legend, .pe-pic #dp-state, .pe-pic #dp-toast, .pe-pic .dp-dlg, .pe-pic .dp-side .dp-field { display: none; }
+  .pe-pic #dp-place-list th:nth-child(3), .pe-pic #dp-place-list td:nth-child(3) { display: none; }   /* a draft has no items */
+  .pe-pic .dp-scroll { max-height: 222px; overflow-y: auto; }
+  .pe-pic.stale .dp-top { opacity: .45; }
+  .pe-pic .pe-bad { margin: 0; }
+  .pe-none { margin: 0; color: var(--dim); font-size: 13.5px; }
+  .pe-text { width: 100%; min-height: 520px; box-sizing: border-box; font-family: var(--font-mono); font-size: 12.5px; color: var(--ink); padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); resize: vertical; white-space: pre; }
+  .pe-reason { font: inherit; width: 100%; box-sizing: border-box; color: var(--ink); padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+  .pe-actions { display: flex; gap: 10px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+  .pe-actions .sp { flex: 1; }
+  .pe-file { color: var(--faint); font-size: 12px; margin: 12px 0 0; }
+  .pe-sum { font-size: 14px; color: var(--ink); margin: 0 0 4px; }
+  .pe-parts { color: var(--dim); font-size: 13px; margin: 0 0 14px; }
+  .pe-names { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0 0 16px; }
+  @media (max-width: 760px) { .pe-names { grid-template-columns: 1fr; } }
+  .pe-names > div:only-child { grid-column: 1 / -1; }
+  .pe-names .pe-box { max-height: 260px; overflow-y: auto; border: 1px solid var(--rule); border-radius: 6px; padding: 8px 10px; }   /* the box scrolls, not the list: a list with columns and a height runs sideways */
+  .pe-names ul { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 12px; columns: 130px; color: var(--body); }
+  .pe-names .more { color: var(--faint); font-family: inherit; }
+  .pe-bad { color: var(--bad, #b0432f); font-size: 13px; margin: 0 0 12px; padding-left: 18px; }
+  .pe-held { color: var(--bad, #b0432f); font-size: 13.5px; margin: 0 0 8px; }
+</style>
+
+<div class="es-page">
+  <div class="es-crumbs">
+    <a href="{% url 'explore:installation_overview' %}">Installation</a>
+    <span class="sep">›</span><a href="{{ back_url }}">{{ type_name }} · Detector Positions</a>
+    <span class="sep">›</span>{% if mode == "list" %}Edit{% else %}<a href="{{ page_url }}">Edit</a>{% endif %}
+  </div>
+  {% for e in errors %}<div class="es-flash error">{{ e }}</div>{% endfor %}
+  <h1>Detector positions <span class="mono" style="font-size:.75em; font-weight:400; color:var(--dim);">{{ part_type_id }}</span></h1>
+  <p class="es-sub">{{ type_name }}</p>
+  {% if role_gate %}<div class="banner banner-warn" style="margin: 0 0 14px;">&#9888; {% if role_gate.required %}Saving onto this type needs one of its HWDB roles <b>{{ role_gate.required|join:", " }}</b>. Your account holds {% if role_gate.mine %}<b>{{ role_gate.mine|join:", " }}</b>{% else %}no roles{% endif %}, so the positions cannot be edited here. <a href="{% url 'explore:docs_permissions' %}" target="_blank" rel="noopener">Who may write what &#x2197;</a>{% else %}This type lists no HWDB roles, so HWDB refuses every write onto it. An HWDB administrator must add roles to the type first. <a href="{% url 'explore:docs_permissions' %}" target="_blank" rel="noopener">Who may write what &#x2197;</a>{% endif %}</div>{% endif %}
+
+  {% if mode == "preview" %}
+  <div class="es-card" id="pe-preview">
+    <h2 class="pe-h">Preview</h2>
+    {% if preview.problems %}<ul class="pe-bad">{% for p in preview.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+    {% elif preview.same %}<p class="pe-sum">Nothing changed.</p>
+    {% else %}
+    <p class="pe-sum">{% if preview.n_adds or preview.n_removes %}Adds {{ preview.n_adds }} name{{ preview.n_adds|pluralize }}, removes {{ preview.n_removes }}.{% else %}No position name changes.{% endif %}</p>
+    <p class="pe-parts">Changed: {% for p in preview.parts %}<span class="mono">{{ p }}</span>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+    {% if preview.held %}
+    <p class="pe-held">&#9888; {{ preview.held|length }} removed position{{ preview.held|length|pluralize }} held by an item — move or remove the item{{ preview.held|length|pluralize }} first.</p>
+    <div class="pe-scroll" style="margin-bottom:16px;"><table class="pe-table" id="pe-held" style="width:auto;">
+      <tr><th>Position</th><th>Item</th></tr>
+      {% for h in preview.held %}<tr><td class="mono">{{ h.position }}</td><td class="mono"><a href="{{ h.url }}">{{ h.part_id }}</a></td></tr>{% endfor %}
+    </table></div>
+    {% endif %}
+    {% if preview.n_adds or preview.n_removes %}<div class="pe-names">
+      {% if preview.n_adds %}<div><h2 class="pe-h">Added</h2><div class="pe-box"><ul id="pe-adds">{% for n in preview.adds %}<li>{{ n }}</li>{% endfor %}{% if preview.more_adds %}<li class="more">… and {{ preview.more_adds }} more</li>{% endif %}</ul></div></div>{% endif %}
+      {% if preview.n_removes %}<div><h2 class="pe-h">Removed</h2><div class="pe-box"><ul id="pe-removes">{% for n in preview.removes %}<li>{{ n }}</li>{% endfor %}{% if preview.more_removes %}<li class="more">… and {{ preview.more_removes }} more</li>{% endif %}</ul></div></div>{% endif %}
+    </div>{% endif %}
+    {% endif %}
+    <form method="post" action="{{ page_url }}">
+      {% csrf_token %}
+      {% if preview.ok %}
+      <input type="hidden" name="action" value="save">
+      <input type="hidden" name="base" value="{{ preview.base }}">
+      <input type="hidden" name="raw" value="{{ preview.raw }}">
+      <input type="text" class="pe-reason" name="reason" value="{{ preview.reason }}" placeholder="reason — kept with this version" required>
+      {% endif %}
+      <div class="pe-actions">
+        {% if preview.ok %}<button type="submit" class="btn btn-primary">Save to HWDB</button>{% endif %}
+        <button type="button" class="btn" onclick="history.back()">Back</button>
+        <a class="btn" href="{{ page_url }}">Cancel</a>
+      </div>
+    </form>
+  </div>
+
+  {% elif mode == "family" %}
+  <div class="pe-wb">
+  <div class="es-card">
+    <h2 class="pe-h">{% if adding %}New family{% else %}Family {{ fam_key }}{% endif %}</h2>
+    <form method="post" action="{{ page_url }}{% if adding %}?new=1{% if like %}&amp;from={{ like }}{% endif %}{% else %}?fam={{ fam_key }}{% endif %}" id="pe-family">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="family">
+      {% if adding %}<input type="hidden" name="new" value="1">{% endif %}
+      <fieldset class="pe-form"{% if not can_edit %} disabled{% endif %}>
+        {% if adding %}<div class="pe-f half"><label for="pe-like">Start from</label><select id="pe-like" name="like" data-url="{{ page_url }}?new=1"><option value="">an empty family</option>{% for f in families %}<option value="{{ f.key }}"{% if f.key == like %} selected{% endif %}>{{ f.key }} — {{ f.name }}</option>{% endfor %}</select></div><div class="half"></div>{% endif %}
+        <div class="pe-f"><label for="pe-key">Code</label><input type="text" id="pe-key" name="key" class="mono" value="{{ fam_key }}"{% if not adding %} readonly{% endif %} required autocapitalize="characters" spellcheck="false"></div>
+        <div class="pe-f"><label for="pe-prefix">Prefix</label><input type="text" id="pe-prefix" name="prefix" class="mono" value="{{ form.prefix }}" placeholder="the code" autocapitalize="characters" spellcheck="false"></div>
+        <div class="pe-f half"><label for="pe-name">Name</label><input type="text" id="pe-name" name="name" value="{{ form.name }}"></div>
+        <div class="pe-f half"><label for="pe-group">Group</label><input type="text" id="pe-group" name="group" value="{{ form.group }}" list="pe-groups"><datalist id="pe-groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist></div>
+        <div class="pe-f half"><label for="pe-types">Component types</label><input type="text" id="pe-types" name="types" class="mono" value="{{ form.types }}" placeholder="D08100100001 D08100200001" spellcheck="false"></div>
+        <div class="wide">
+          <p class="pe-sec">Fields, in the name’s order</p>
+          <div class="pe-rows" id="pe-rows">{% for r in form.fields %}{% include "explore/_positions_field_row.html" %}{% endfor %}</div>
+          {% if can_edit %}<button type="button" class="btn btn-sm" id="pe-add">+ Field</button>{% endif %}
+        </div>
+        <div class="pe-f half"><label for="pe-plan">Plan</label><select id="pe-plan" name="plan">{% for v, label in plans %}<option value="{{ v }}"{% if v == form.plan %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <div class="pe-f half"><label for="pe-place">Place</label><select id="pe-place" name="place">{% for v, label in places %}<option value="{{ v }}"{% if v == form.place %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <div class="pe-f half pe-stack"><label for="pe-srow">Stack rows</label><select id="pe-srow" name="stack_row" data-v="{{ form.stack_row }}"><option value="">last field</option><option value="{{ no_rows }}">none</option></select></div>
+        <div class="pe-f half pe-stack"><label for="pe-scol">Stack columns</label><select id="pe-scol" name="stack_col" data-v="{{ form.stack_col }}"><option value="">none</option></select></div>
+        <div class="pe-f wide"><label for="pe-note">Place note</label><input type="text" id="pe-note" name="place_note" value="{{ form.place_note }}"></div>
+        {% if bay_table %}<div class="pe-f wide"><label for="pe-table">Line and bay table <span class="mono">{{ bay_table }}</span>, a row each: <span class="mono">01N = A03</span>{% if bay_shared %} — also {{ bay_shared|join:", " }}’s{% endif %}</label><textarea id="pe-table" name="table" spellcheck="false">{{ form.table }}</textarea></div>{% endif %}
+      </fieldset>
+      <div class="pe-actions">
+        {% if can_edit %}<button type="submit" class="btn">Preview</button>{% endif %}
+        <a class="btn" href="{{ page_url }}">Cancel</a>
+        <span class="sp"></span>
+        {% if can_edit and not adding %}<button type="submit" class="btn" form="pe-remove" id="pe-rm" data-at="{{ fam_key }}" data-what="{{ picture.n }} position{{ picture.n|pluralize }}">Remove family</button>{% endif %}
+      </div>
+    </form>
+    {% if can_edit and not adding %}<form method="post" action="{{ page_url }}?fam={{ fam_key }}" id="pe-remove">{% csrf_token %}<input type="hidden" name="action" value="remove"><input type="hidden" name="key" value="{{ fam_key }}"></form>{% endif %}
+    <template id="pe-row">{% include "explore/_positions_field_row.html" with r=None %}</template>
+  </div>
+  <div class="es-card pe-pic" id="pe-pic" aria-label="Picture">
+    <h2 class="pe-h">Picture <span id="pe-n"></span></h2>
+    <ul class="pe-bad" id="pe-pic-errs" hidden></ul>
+    <p class="pe-none" id="pe-pic-none"{% if picture.fam %} hidden{% endif %}>No picture yet.</p>
+    <div class="dp-top" id="dp-app"{% if not picture.fam %} hidden{% endif %}></div>
+  </div>
+  </div>
+  {{ picture|json_script:"dp-data" }}
+  <script src="{% static 'explore/detector-positions.js' %}"></script>
+  <style id="pe-hl"></style>
+  {% if can_edit and not adding %}{% include "explore/_remove_dialog.html" %}{% endif %}
+  <script>
+  /* #244: the form drives the picture. Each field says what it is on the drawing — the plan's two axes, then the picked
+     place's positions — and the one being typed in is marked on it; every change posts the form as action=draw and the
+     answer, the positions page's data for this one family, is handed to its script (window.dpDraft). */
+  (function () {
+    var form = document.getElementById("pe-family"), pic = document.getElementById("pe-pic"), box = document.getElementById("pe-rows"),
+        hl = document.getElementById("pe-hl"), timer = 0, seq = 0;
+    function $(id) { return document.getElementById(id); }
+    function rows() { return [].slice.call(box.querySelectorAll(".pe-fr")); }
+    function keyOf(r) { return r.querySelector('[name="f_key"]').value.trim(); }
+    /* the roles, and the stack's two pickers: the fields after the plan's two */
+    function sync() {
+      var plan = $("pe-plan").value, stack = $("pe-place").value === "stack", rs = rows(), sub = rs.slice(2).map(keyOf).filter(Boolean);
+      [["pe-srow", 2], ["pe-scol", 1]].forEach(function (p) {
+        var s = $(p[0]), v = s.hasAttribute("data-v") ? s.getAttribute("data-v") : s.value;
+        s.removeAttribute("data-v");
+        while (s.options.length > p[1]) s.remove(p[1]);
+        sub.forEach(function (k) { s.add(new Option(k, k)); });
+        s.value = v; if (s.selectedIndex < 0) s.value = "";
+      });
+      [].forEach.call(form.querySelectorAll(".pe-stack"), function (el) { el.hidden = !stack; });
+      var row = $("pe-srow").value || sub[sub.length - 1], col = $("pe-scol").value;
+      rs.forEach(function (r, i) {
+        var k = keyOf(r);
+        r.querySelector(".pe-role").textContent = i === 0 ? "Plan · east to west" : i === 1 ? (plan === "walls" ? "Plan · wall" : "Plan · north to south") :
+          "Place" + (stack && k && k === col ? " · columns" : stack && k && k === row ? " · rows" : "");
+      });
+    }
+    /* the field being typed in, on the picture: its piece of the name, and its axis of the plan or the place */
+    function mark(i) {
+      hl.textContent = i < 0 ? "" : "#pe-pic .dp-rb[data-i=\"" + i + "\"] b { border-color: var(--accent); background: var(--accent-bg); color: var(--accent-ink); }" +
+        (i < 2 ? "#pe-pic .dp-plan text.ax-" + "ab".charAt(i) + " { fill: var(--accent-ink); font-weight: 700; }" :
+          "#pe-pic #dp-place .dp-pc rect { stroke: var(--accent); }");
+    }
+    function show(j) {
+      var errs = $("pe-pic-errs"), bad = j.errors.length > 0;
+      errs.hidden = !bad; errs.textContent = "";
+      j.errors.forEach(function (e) { var li = document.createElement("li"); li.textContent = e; errs.appendChild(li); });
+      pic.classList.toggle("stale", bad);
+      if (bad) return;
+      $("dp-app").hidden = false; $("pe-pic-none").hidden = true;
+      window.dpDraft(j.cat, j.fam);
+      $("pe-n").textContent = j.n.toLocaleString("en-US") + " position" + (j.n === 1 ? "" : "s");
+    }
+    function draw() {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        var fd = new FormData(form), n = ++seq; fd.set("action", "draw");
+        fetch(form.getAttribute("action"), {method: "POST", body: fd, credentials: "same-origin"})
+          .then(function (r) { return r.json(); }).then(function (j) { if (n === seq) show(j); }).catch(function () { /* the picture stays as it was */ });
+      }, 250);
+    }
+    /* a new family: picking the one to start from loads its fields and its drawing into the form */
+    if ($("pe-like")) $("pe-like").addEventListener("change", function () { location.href = this.getAttribute("data-url") + (this.value ? "&from=" + this.value : ""); });
+    if ($("pe-rm")) $("pe-rm").addEventListener("click", function (e) {
+      e.preventDefault();
+      window.rmAsk({title: "Remove this family?", at: this.getAttribute("data-at"), what: this.getAttribute("data-what"), note: "The next page lists what goes; nothing is saved before it."},
+        function () { $("pe-remove").submit(); });
+    });
+    form.addEventListener("input", function (e) { if (e.target.id === "pe-like") return; sync(); draw(); });
+    form.addEventListener("focusin", function (e) { var r = e.target.closest(".pe-fr"); mark(r ? rows().indexOf(r) : -1); });
+    form.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-mv], [data-rm], #pe-add"), r = e.target.closest(".pe-fr"), to;
+      if (!b) return;
+      if (b.id === "pe-add") { box.appendChild($("pe-row").content.cloneNode(true)); box.lastElementChild.querySelector("input").focus(); return sync(); }
+      if (b.hasAttribute("data-rm")) r.remove();
+      else if ((to = b.getAttribute("data-mv") === "-1" ? r.previousElementSibling : r.nextElementSibling)) box.insertBefore(r, b.getAttribute("data-mv") === "-1" ? to : to.nextElementSibling);
+      mark(-1); sync(); draw();
+    });
+    sync();
+    {% if picture.n %}$("pe-n").textContent = "{{ picture.n }} position{{ picture.n|pluralize }}";{% endif %}
+    {% if errors and can_edit %}draw();{% endif %}
+  })();
+  </script>
+
+  {% else %}
+  <div class="es-card">
+    <div class="btn-group pe-modes" role="group" aria-label="Edit as"><a class="btn btn-sm" href="{{ page_url }}"{% if mode == "list" %} aria-current="page"{% endif %}>Families</a><a class="btn btn-sm" href="{{ page_url }}?text=1"{% if mode == "text" %} aria-current="page"{% endif %}>Text</a></div>
+    {% if mode == "text" %}
+    <form method="post" action="{{ page_url }}?text=1" id="pe-textform">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="text">
+      <textarea class="pe-text" name="text" spellcheck="false" aria-label="The file as JSON"{% if not can_edit %} readonly{% endif %}>{{ text }}</textarea>
+      {% if can_edit %}<div class="pe-actions"><button type="submit" class="btn">Preview</button><a class="btn" href="{{ page_url }}">Cancel</a></div>{% endif %}
+    </form>
+    {% else %}
+    <div class="pe-scroll"><table class="pe-table" id="pe-families">
+      <tr><th>Group</th><th>Code</th><th>Name</th><th>Prefix</th><th>Component types</th><th>Fields</th><th class="num">Positions</th><th></th></tr>
+      {% for f in families %}<tr>
+        <td class="grp">{% ifchanged f.group %}{{ f.group }}{% endifchanged %}</td>
+        <td class="mono">{{ f.key }}</td>
+        <td>{{ f.name }}</td>
+        <td class="mono">{{ f.prefix }}</td>
+        <td class="mono">{{ f.types|join:" " }}</td>
+        <td>{{ f.fields }}</td>
+        <td class="num">{{ f.n }}</td>
+        <td class="act"><a href="{{ page_url }}?fam={{ f.key }}">{% if can_edit %}Edit{% else %}Open{% endif %}</a></td>
+      </tr>{% endfor %}
+    </table></div>
+    {% if can_edit %}<div class="pe-actions"><a class="btn btn-sm" href="{{ page_url }}?new=1">+ Family</a></div>{% endif %}
+    {% endif %}
+    <p class="pe-file"><span class="mono">{{ file_name }}</span> on the type in HWDB</p>
+  </div>
+
+  {% if mode == "list" %}
+  <div class="es-card">
+    <h2 class="pe-h">Naming convention</h2>
+    <form method="post" action="{{ page_url }}" id="pe-document">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="document">
+      <fieldset class="pe-form"{% if not can_edit %} disabled{% endif %}>
+        <div class="pe-f half"><label for="pe-doc-name">Document</label><input type="text" id="pe-doc-name" name="doc_name" value="{{ document.name }}"></div>
+        <div class="pe-f half"><label for="pe-doc-url">Link</label><input type="url" id="pe-doc-url" name="doc_url" value="{{ document.url }}"></div>
+      </fieldset>
+      {% if can_edit %}<div class="pe-actions"><button type="submit" class="btn btn-sm">Preview</button></div>{% endif %}
+    </form>
+  </div>
+
+  <div class="es-card">
+    <h2 class="pe-h">Versions</h2>
+    <div class="pe-scroll"><table class="pe-table" id="pe-versions">
+      <tr><th class="num">Version</th><th>Saved</th><th>Reason</th><th></th></tr>
+      {% for v in versions %}<tr>
+        <td class="num">{{ v.n }}</td>
+        <td style="white-space:nowrap;">{{ v.when }}</td>
+        <td>{{ v.comments }}</td>
+        <td class="act">{% if forloop.first %}current{% elif can_edit %}<form method="post" action="{{ page_url }}" style="display:inline;">{% csrf_token %}<input type="hidden" name="action" value="restore"><input type="hidden" name="image" value="{{ v.image_id }}"><button type="submit" class="btn btn-sm">Restore</button></form>{% endif %}</td>
+      </tr>{% endfor %}
+    </table></div>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

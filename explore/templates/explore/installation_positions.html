@@ -20,105 +20,8 @@
   .dp-sub a { color: var(--accent-ink); }
   .dp-none { color: var(--dim); font-size: 13.5px; margin: 16px 0 10px; }
   .dp-bad { color: var(--bad, #b0432f); font-size: 13px; margin: 0 0 12px; padding-left: 18px; }
-  /* the page: families | plan and place beside the name, the place's positions below */
-  .dp-top { display: grid; grid-template-columns: 232px minmax(0,1fr); gap: 20px; align-items: start; font-size: 14px; --dp-part: #eef4e9; --dp-full: #cfe3cb; }
-  .dp-main { display: grid; gap: 12px; min-width: 0; }
-  .dp-lbl { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); }
-  .dp-note { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--faint); margin-left: 6px; }
-  .dp-hint { margin: 0; color: var(--dim); }
-  .dp-fams { display: grid; gap: 14px; }
-  .dp-fgp { display: grid; gap: 1px; }
-  .dp-fgp .dp-lbl { padding: 0 8px 3px; }
-  .dp-fams button { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; width: 100%; text-align: left; border: 0; background: none; border-radius: 5px; padding: 4px 8px; cursor: pointer; line-height: 1.3; color: var(--body); font: inherit; }
-  .dp-fams button:hover { background: var(--surface); }
-  .dp-fams button[aria-pressed="true"] { background: var(--accent-bg); color: var(--ink); font-weight: 500; }
-  .dp-fams .code { font-family: var(--font-mono); font-size: 12px; color: var(--dim); font-weight: 400; }
-  .dp-fams button[aria-pressed="true"] .code { color: var(--accent-ink); }
-  .dp-fam-sel { display: none; height: 38px; padding: 0 8px; border: 1px solid var(--rule-hard); border-radius: 6px; background: var(--page); font: inherit; font-size: 16px; width: 100%; max-width: 420px; color: var(--ink); }
-  .dp-fam-line { margin: 0; color: var(--dim); } .dp-fam-line b { color: var(--ink); font-weight: 500; }
-  .dp-panel { background: var(--page); border: 1px solid var(--rule); border-radius: 7px; padding: 16px; display: grid; gap: 14px; min-width: 0; }
-  .dp-pk { display: grid; gap: 20px; min-width: 0; grid-template-columns: minmax(0,1fr) 300px; align-items: start; }
-  .dp-side { display: grid; gap: 12px; min-width: 0; }
-  .dp-field { display: grid; gap: 4px; }
-  .dp-input { height: 38px; padding: 0 10px; border: 1px solid var(--rule-hard); border-radius: 6px; background: var(--page); font-family: var(--font-mono); font-size: 16px; width: 100%; max-width: 330px; color: var(--ink); }
-  .dp-readout { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
-  .dp-rb { display: grid; justify-items: center; gap: 2px; }
-  .dp-rb b { font-family: var(--font-mono); font-size: 19px; font-weight: 500; padding: 2px 6px; border: 1px solid var(--rule-hard); border-radius: 4px; background: var(--page); color: var(--ink); white-space: nowrap; }
-  .dp-rb.fix b { border-color: transparent; background: none; padding-inline: 0; }
-  .dp-rb.calc b { background: var(--surface); }
-  .dp-rb.unset b { color: var(--faint); }
-  .dp-rb span { font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
-  .dp-msg { min-height: 1.45em; color: var(--dim); } .dp-msg.bad { color: var(--bad); }
-  #dp-groups { display: grid; gap: 12px; }
-  .dp-grp { display: grid; gap: 5px; }
-  .dp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-  .dp-chips.many { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
-  .dp-chip { min-width: 36px; height: 32px; padding: 0 8px; border: 1px solid var(--rule-hard); background: var(--page); border-radius: 5px; font-family: var(--font-mono); font-size: 13px; cursor: pointer; color: var(--ink); white-space: nowrap; }
-  .dp-chip small { font-family: var(--font-sans); color: var(--dim); margin-left: 6px; font-size: 12.5px; }
-  .dp-chip:hover { border-color: var(--ink); }
-  .dp-chip[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-ink); font-weight: 500; }
-  .dp-planwrap { display: grid; gap: 8px; min-width: 0; }
-  .dp-planbox { overflow-x: auto; }
-  .dp-plan { display: block; width: 100%; min-width: 600px; height: auto; }
-  .dp-plan text { font-family: var(--font-mono); font-size: 10.5px; fill: var(--dim); }
-  .dp-plan text.faint { fill: var(--faint); font-family: var(--font-sans); }
-  .dp-plan text.in { fill: var(--ink); font-size: 11px; pointer-events: none; }
-  .dp-plan .hull { fill: var(--surface); stroke: var(--rule); }
-  .dp-plan .tco { fill: var(--surface-2); }
-  .dp-pc { cursor: pointer; outline: none; }
-  .dp-pc rect { fill: var(--page); stroke: var(--rule-hard); stroke-width: 1; }
-  .dp-pc.part rect { fill: var(--dp-part); }
-  .dp-pc.full rect { fill: var(--dp-full); }
-  .dp-pc rect.bar { fill: var(--good); stroke: none; }
-  .dp-pc:hover rect:first-of-type { stroke: var(--ink); }
-  .dp-pc.on rect:first-of-type { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 2.5; }
-  .dp-pc:focus-visible rect:first-of-type { stroke: var(--accent); stroke-width: 2.5; }
-  .dp-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--dim); }
-  .dp-legend i { display: inline-block; width: 14px; height: 12px; border: 1px solid var(--rule-hard); border-radius: 2px; vertical-align: -1px; margin-right: 5px; background: var(--page); }
-  .dp-legend i.part { background: var(--dp-part); box-shadow: inset 0 -3px 0 var(--good); }
-  .dp-legend i.full { background: var(--dp-full); }
-  .dp-legend i.on { background: var(--accent-bg); border: 2px solid var(--accent); }
-  /* the family's types and the Refresh button; the picked position's item */
-  .dp-head { display: flex; gap: 8px 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
-  .dp-headl { display: grid; gap: 6px; min-width: 0; }
-  .dp-types { display: flex; gap: 6px 10px; flex-wrap: wrap; align-items: center; font-size: 13px; }
-  .dp-types a, .dp-held a, .dp-scroll a, .dp-bad a, a.dp-map { color: var(--accent-ink); text-decoration: none; }
-  .dp-types a:hover, .dp-held a:hover, .dp-scroll a:hover, .dp-bad a:hover, a.dp-map:hover { text-decoration: underline; }
-  .dp-x { border: 0; background: none; color: var(--dim); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; }
-  .dp-x:hover { color: var(--bad); }
-  .dp-pick { flex-basis: 100%; display: grid; gap: 4px; max-width: 420px; }
-  .dp-pick input { height: 34px; padding: 0 10px; border: 1px solid var(--rule-hard); border-radius: 6px; background: var(--page); font: inherit; font-size: 16px; color: var(--ink); }
-  .dp-pick ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; max-height: 240px; overflow-y: auto; }
-  .dp-pick li button { display: flex; gap: 10px; justify-content: space-between; width: 100%; text-align: left; border: 0; background: none; border-radius: 5px; padding: 5px 8px; cursor: pointer; font: inherit; color: var(--body); }
-  .dp-pick li button:hover { background: var(--surface); }
-  .dp-pick li .mono { font-size: 12px; color: var(--dim); }
-  .dp-go { border: 0; background: none; padding: 0; cursor: pointer; color: var(--accent-ink); font-size: inherit; }
-  #dp-state { display: grid; gap: 10px; }
-  .dp-held { display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; font-size: 16px; }
-  .dp-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .dp-caprow { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
-  .dp-pill { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 500; background: var(--dp-full); color: var(--good); }
-  .dp-warn, .dp-msg.warn { color: var(--warn); }
-  .dp-msg.good { color: var(--good); }
-  .dp-dlg { border: 1px solid var(--rule-hard); border-radius: 8px; background: var(--page); color: var(--body); padding: 18px; width: min(620px, calc(100vw - 32px)); font-size: 14px; }
-  .dp-dlg::backdrop { background: rgba(0, 0, 0, .45); }
-  .dp-dbody { display: grid; gap: 12px; }
-  .dp-dlg h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-  .dp-scan { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .dp-scan .dp-input { flex: 1 1 200px; max-width: none; }
-  .dp-scroll.short { max-height: 230px; overflow-y: auto; }
-  .dp-scroll { overflow-x: auto; border: 1px solid var(--rule); border-radius: 7px; }
-  .dp-scroll table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-  .dp-scroll th, .dp-scroll td { padding: 6px 10px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: middle; white-space: nowrap; }
-  .dp-scroll th { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); background: var(--surface); }
-  .dp-scroll tr:last-child td { border-bottom: 0; }
-  .dp-scroll tr.dp-row { cursor: pointer; }
-  .dp-scroll tr.dp-row:hover td { background: var(--surface); }
-  .dp-scroll tr.dp-tgt td { background: var(--accent-bg); }
-  .dp-top [hidden] { display: none; }
-  @media (max-width: 1180px) { .dp-pk { grid-template-columns: minmax(0,1fr); } }
-  @media (max-width: 900px) { .es-page { padding-inline: 16px; } .dp-top { grid-template-columns: minmax(0,1fr); } .dp-fams { display: none; } .dp-fam-sel { display: block; } }
 </style>
+{% include "explore/_positions_style.html" %}
 
 <div class="es-page">
   <div class="es-crumbs">
@@ -129,6 +32,7 @@
   <div style="display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;">
     <h1>{{ type_name }}</h1>
     <span class="mono" style="font-size:12px; color:var(--dim);">{{ part_type_id }}</span>
+    {% if cat and edit_url %}<a class="btn btn-sm" style="margin-left:auto;" href="{{ edit_url }}">&#9998; Edit positions</a>{% endif %}
   </div>
   <div class="in-tabs"><a class="in-tab" aria-selected="false" href="{{ plan_url }}">Steps</a><a class="in-tab" aria-selected="false" href="{{ units_url }}">Units</a><a class="in-tab" aria-selected="false" href="{{ map_url }}">3D Map</a><a class="in-tab" aria-selected="true" href="">Detector Positions</a></div>
 
@@ -139,7 +43,7 @@
   {{ page|json_script:"dp-data" }}
   <script src="{% static 'explore/detector-positions.js' %}"></script>
   {% include "explore/_position_label_dialog.html" %}
-  {% if page.can_place %}{% include "explore/_checklist_scan.html" %}{% endif %}
+  {% if page.can_place %}{% include "explore/_checklist_scan.html" %}{% include "explore/_remove_dialog.html" %}{% endif %}
   {% else %}
   <p class="dp-none">No detector positions on this type yet.</p>
   {% if can_edit %}<form method="post">{% csrf_token %}

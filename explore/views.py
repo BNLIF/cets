@@ -1558,6 +1558,7 @@ def explore_installation_positions_view(request, part_type_id):
         "units_url": _rev(request, "explore:installation_units", args=[part_type_id]),
         "map_url": _rev(request, "explore:installation_map", args=[part_type_id]),
         "can_edit": can_edit,
+        "edit_url": _rev(request, "explore:installation_positions_edit", args=[part_type_id]) if writable else "",   # the editor applies the type's roles itself
         "role_gate": role_gate,
         "cat": cat,
         "page": cat and {
@@ -1582,6 +1583,207 @@ def explore_installation_positions_view(request, part_type_id):
         "file_name": positions.file_name(part_type_id),
         "seeds": sorted(positions.SEEDS.items()),
         "label_url": page_url, **_label_sheets(),   # #250: the Print dialog
+    })
+
+
+_POS_SHOWN = 300   # names a preview lists of those a save adds or removes
+
+
+def _positions_family_form(post) -> dict:
+    """The editor's family form as ``positions.put_family`` takes it: its fields a row each."""
+    form = {k: post[k] for k in ("name", "prefix", "group", "types", "table", "plan", "place", "stack_row", "stack_col", "place_note") if k in post}
+    cols = ("key", "label", "options", "note")
+    form["fields"] = [dict(zip(cols, r)) for r in zip(*(post.getlist(f"f_{k}") for k in cols))]
+    return form
+
+
+def _positions_picture(raw: dict, key: str) -> dict:
+    """The editor's picture of family ``key`` of the file ``raw`` — the
+    positions page's own drawing (detector-positions.js, told it is a
+    ``draft``: no items, no writes) of that one family, so what a form
+    makes is seen as the page will draw it."""
+    cat = positions.normalize(raw)
+    fam = cat["families"].get(key) if cat else None
+    if not fam or not fam["fields"]:
+        return {"draft": True, "fam": "", "n": 0, "cat": {"detector": {"digit": ""}, "groups": [], "tables": {}, "families": {}}}
+    return {"draft": True, "fam": key, "n": len(positions.names(cat, key)),
+            "cat": {**cat, "families": {key: fam}, "groups": [["", [key]]]}}
+
+
+@login_not_required
+@fnal_login_required
+def explore_installation_positions_edit_view(request, part_type_id):
+    """#244: edit a type's catalogue of Detector Positions — its rules,
+    not its names: a family as a form (name, prefix, group, component
+    types, its fields a line each, a penetration family's line-and-bay
+    table), the naming document, and the whole file as JSON for what the
+    forms do not reach. Gated on the type's roles.
+
+    Beside a family's form is its picture — the plan, a place and a name
+    in its pieces, as the positions page draws them — redrawn from the
+    form as it is typed (``action=draw``, which answers the picture's
+    data and writes nothing).
+
+    Nothing is written without a look first: every form posts to a
+    preview — the names the change adds and removes, the parts of the
+    file it touches — and the preview's Save, with a reason (the
+    version's HWDB comment), posts the new version. A change is refused
+    when the result is no catalogue (``positions.problems``), when it
+    takes away a position an item is at (the who-is-where table; the
+    items are named and have to be moved first), and when a newer version
+    was saved meanwhile. ``restore`` takes an older version through the
+    same preview."""
+    inst = instance_of(request)
+    page_url = _rev(request, "explore:installation_positions_edit", args=[part_type_id])
+    back_url = _rev(request, "explore:installation_positions", args=[part_type_id])
+    try:
+        bearer = mint_for(request)
+    except FnalLinkRequired:
+        link = reverse("hwdb:link")
+        return redirect(f"{link}?{urlencode({'next': request.get_full_path(), 'reason': 'expired'})}")
+    except FnalUnavailable:
+        messages.error(request, FNAL_UNAVAILABLE)
+        return redirect(_rev(request, "explore:installation_overview"))
+    api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    row = DetectorPositions.for_instance(inst).filter(part_type_id=part_type_id).first()
+    try:   # read strictly: an edit starts from the newest version in HWDB, never from a copy that may be behind
+        vs = production.versions(api.get_component_type_images(part_type_id).get("data") or [], positions.file_name(part_type_id))
+    except requests.RequestException as e:
+        messages.error(request, f"HWDB could not be read — {_hwdb_error_detail(e)}")
+        return redirect(back_url)
+    if not vs:
+        return redirect(back_url)   # nothing to edit: the positions page offers the seed
+    raw = row.data if row and row.image_id == vs[0]["image_id"] else production._load(api, vs[0]["image_id"])
+    if positions.normalize(raw) is None:
+        messages.error(request, "The newest version in HWDB could not be read.")
+        return redirect(back_url)
+    if not (row and row.image_id == vs[0]["image_id"]):
+        positions.cache(inst, part_type_id, raw, vs[0]["image_id"])
+    raw = positions.body(raw)
+    role_gate = _type_role_gate(request, inst, api, part_type_id) if inst in settings.HWDB_WRITE_INSTANCES else None
+    can_edit = inst in settings.HWDB_WRITE_INSTANCES and role_gate is None
+    node = HierarchyNode.for_instance(inst).filter(level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
+    g, post = request.GET, request.POST
+    fam_key, errors, form, preview = (g.get("fam") or "").strip().upper(), [], None, None
+    adding, as_text = bool(g.get("new")), bool(g.get("text"))
+    like = g.get("from") or ""   # a new family started from this one
+
+    def _check(new: dict, reason: str = "") -> dict:
+        """The preview of saving ``new``: what it changes and what refuses it."""
+        bad = positions.refusals(new)
+        ch = positions.change(raw, new) if not bad else {"adds": [], "removes": [], "parts": []}
+        gone = set(ch["removes"])
+        held = list(DetectorPositionItem.for_instance(inst).filter(detector=part_type_id, position__in=gone)
+                    .order_by("position", "part_id").values("part_id", "position")) if gone else []
+        for h in held:
+            h["url"] = _rev(request, "explore:part", args=[h["part_id"]])
+        return {"raw": json.dumps(new), "base": vs[0]["image_id"], "reason": reason, "problems": bad, "held": held,
+                "n_adds": len(ch["adds"]), "n_removes": len(ch["removes"]), "adds": ch["adds"][:_POS_SHOWN],
+                "removes": ch["removes"][:_POS_SHOWN], "more_adds": max(0, len(ch["adds"]) - _POS_SHOWN),
+                "more_removes": max(0, len(ch["removes"]) - _POS_SHOWN), "parts": ch["parts"], "same": new == raw,
+                "ok": not bad and not held and new != raw}
+
+    if request.method == "POST":
+        if not can_edit:
+            return HttpResponseForbidden("Detector positions are edited with one of the type’s HWDB roles, on a write instance.")
+        action = post.get("action") or ""
+        if action in ("family", "draw"):
+            fam_key, adding, like = (post.get("key") or "").strip().upper(), bool(post.get("new")), post.get("like") or ""
+            form = _positions_family_form(post)
+            new, errors = positions.put_family(raw, fam_key, form, new=adding, like=like)
+            if action == "draw":
+                errors = errors or positions.refusals(new)
+                return JsonResponse({"errors": errors, **({} if errors else _positions_picture(new, fam_key))})
+            preview = None if errors else _check(new)
+        elif action == "remove" and post.get("key") in raw["families"]:
+            preview = _check(positions.drop_family(raw, post["key"]))
+        elif action == "document":
+            new = {**raw, "document": {"name": (post.get("doc_name") or "").strip(), "url": (post.get("doc_url") or "").strip()}}
+            preview = _check(new)
+        elif action == "text":
+            as_text, form = True, {"text": post.get("text") or ""}
+            try:
+                new = json.loads(form["text"])
+                if not isinstance(new, dict):
+                    raise ValueError("the file is one JSON object")
+                preview = _check(positions.body(new))
+            except ValueError as e:
+                errors = [f"Not JSON — {e}"]
+        elif action == "restore" and post.get("image") in {v["image_id"] for v in vs[1:]}:
+            v = next(v for v in vs if v["image_id"] == post["image"])
+            old = production._load(api, v["image_id"])
+            if positions.normalize(old) is None:
+                errors = ["That version could not be read."]
+            else:
+                preview = _check(positions.body(old), f"Restored the version of {v['when']}")
+        elif action == "save":
+            reason = (post.get("reason") or "").strip()
+            try:
+                new = json.loads(post.get("raw") or "")
+            except ValueError:
+                new = None
+            if not isinstance(new, dict):
+                return HttpResponseBadRequest("Nothing to save.")
+            preview = _check(new, reason)
+            if post.get("base") != vs[0]["image_id"]:
+                errors = ["A newer version was saved meanwhile — make the change again on it."]
+                preview = None
+            elif preview["ok"] and not reason:
+                errors = ["Say why: the reason is the version’s comment in HWDB."]
+            elif preview["ok"]:
+                actor = activity.actor_of(request)
+                try:
+                    body = positions.write(api, part_type_id, new, f"{reason} — by {actor}", actor, timezone.localdate().isoformat())
+                    if body.get("status") != "OK":
+                        errors = [f"HWDB rejected it — {body.get('data') or body}"]
+                except requests.RequestException as e:
+                    errors = [f"HWDB rejected it — {_hwdb_error_detail(e)}"]
+                if not errors:
+                    positions.cache(inst, part_type_id, {**new, "updated_by": actor, "updated": timezone.localdate().isoformat()},
+                                    str(body.get("image_id") or ""))
+                    activity.log(inst, ActivityEvent.KIND_CURATION,
+                                 f"Detector positions of {part_type_id}: {preview['n_adds']} names added, {preview['n_removes']} removed — {reason}",
+                                 part_type_id=part_type_id, actor=actor)
+                    messages.success(request, f"Saved — version {len(vs) + 1} of {positions.file_name(part_type_id)}.")
+                    return redirect(back_url)
+        else:
+            return HttpResponseBadRequest("No such action.")
+        if action != "save" and preview and (preview["problems"] or preview["same"]):   # back to the form, which says why
+            errors, preview = preview["problems"] or ["Nothing changed."], None
+
+    cat = positions.normalize(raw)
+    fam = raw["families"].get(fam_key) if fam_key and not adding else None
+    like = like if adding and like in raw["families"] else ""
+    src = fam if fam is not None else raw["families"].get(like)   # the family the form shows: the one edited, or the one a new family starts from
+    bay_table = str(src["bay"].get("table") or "") if src and isinstance(src.get("bay"), dict) else ""
+    if (fam is not None or adding) and form is None:
+        f = src or {}
+        form = {"name": "" if like else f.get("name", ""), "prefix": "" if like else f.get("prefix", ""), "group": positions.group_of(raw, like or fam_key),
+                "types": " ".join(f.get("types") or []), "fields": positions.field_rows(f.get("fields")),
+                "table": positions.table_text((raw.get("tables") or {}).get(bay_table)), **positions.draw_form(f.get("draw"))}
+    return render(request, "explore/installation_positions_edit.html", {
+        "active_nav": "installation",
+        "sidebar": navigation.sidebar_tree(inst, {}),
+        "side_hidden": True,
+        "part_type_id": part_type_id,
+        "type_name": (node.name if node else "") or part_type_id,
+        "page_url": page_url, "back_url": back_url,
+        "can_edit": can_edit, "role_gate": role_gate, "errors": errors, "preview": preview,
+        "mode": "preview" if preview else "family" if (fam is not None or adding) else "text" if as_text else "list",
+        "fam_key": fam_key, "adding": adding, "form": form, "like": like,
+        "plans": positions.PLANS, "places": positions.PLACES, "no_rows": positions.NO_ROWS,
+        "picture": _positions_picture(raw, fam_key if fam is not None else like),   # a new family's: the one it starts from, until it has a code
+        "bay_table": bay_table,
+        "bay_shared": [k for k, f in raw["families"].items()
+                       if (adding or k != fam_key) and isinstance(f.get("bay"), dict) and f["bay"].get("table") == bay_table] if bay_table else [],
+        "groups": [gr[0] for gr in cat["groups"]],
+        "families": [{"group": gr[0], "key": k, "name": cat["families"][k]["name"], "prefix": cat["families"][k]["prefix"],
+                      "types": cat["families"][k]["types"], "n": len(positions.names(cat, k)),
+                      "fields": ", ".join(d["label"] for d in cat["families"][k]["fields"])}
+                     for gr in cat["groups"] for k in gr[1]],
+        "document": cat["document"],
+        "text": (form or {}).get("text") or json.dumps(raw, indent=1, ensure_ascii=False),
+        "versions": [{**v, "n": len(vs) - i} for i, v in enumerate(vs)], "file_name": positions.file_name(part_type_id),
     })
 
 

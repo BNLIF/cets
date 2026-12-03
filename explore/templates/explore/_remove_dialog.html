@@ -1,0 +1,37 @@
+{# The Remove question as the cable page asks it (cables.html, cc-rm-one): a dialog that names what goes, a line on what stays or follows, Cancel holding the focus, Remove in red. window.rmAsk({title, at, what, note}, yes) opens it; yes runs on Remove. The Detector Positions page's Remove and the catalogue editor's Remove family (#244). #}
+<style>
+  .rm-dlg { border: 1px solid var(--rule-hard); border-radius: var(--r-lg); background: var(--page); color: var(--body); padding: 0; width: min(420px, 94vw); }
+  .rm-dlg::backdrop { background: rgba(0, 0, 0, .45); }
+  .rm-dh { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--rule); }
+  .rm-dh h2 { margin: 0; font-size: 16px; color: var(--ink); }
+  .rm-db { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 16px 16px; font-size: 14px; }
+  .rm-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; overflow-wrap: anywhere; }
+  .rm-note { display: block; font-size: 12.5px; color: var(--dim); }
+  .rm-df { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--rule); }
+  .rm-dlg .btn { min-height: 44px; }
+  .rm-dlg .btn.rm-go, .rm-dlg .btn.rm-go:hover { background: var(--bad); border-color: var(--bad); color: #fff; }
+</style>
+<dialog class="rm-dlg" id="rm-dlg" aria-labelledby="rm-h">
+  <div class="rm-dh"><h2 id="rm-h"></h2><button type="button" class="btn btn-sm" data-rm-close aria-label="Close">&#x2715;</button></div>
+  <div class="rm-db">
+    <div class="rm-list"><b id="rm-at"></b><span class="mono" id="rm-what"></span></div>
+    <span class="rm-note" id="rm-note"></span>
+  </div>
+  <div class="rm-df">
+    <button type="button" class="btn" data-rm-close autofocus>Cancel</button>
+    <button type="button" class="btn rm-go" id="rm-go">Remove</button>
+  </div>
+</dialog>
+<script>
+(function () {
+  var d = document.getElementById("rm-dlg"), yes = null;
+  window.rmAsk = function (o, fn) {
+    ["h", "at", "what", "note"].forEach(function (k) { document.getElementById("rm-" + k).textContent = o[k === "h" ? "title" : k] || ""; });
+    yes = fn; d.showModal();
+  };
+  d.addEventListener("click", function (e) {
+    if (e.target.closest("[data-rm-close]")) return d.close();
+    if (e.target.closest("#rm-go")) { var f = yes; yes = null; d.close(); if (f) f(); }
+  });
+})();
+</script>

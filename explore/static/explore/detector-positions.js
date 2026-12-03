@@ -8,7 +8,7 @@
 "use strict";
 var app = document.getElementById("dp-app");
 if (!app) return;
-var D = JSON.parse(document.getElementById("dp-data").textContent), CAT = D.cat, FAM = CAT.families, DET = CAT.detector.digit;
+var D = JSON.parse(document.getElementById("dp-data").textContent), CAT, FAM, DET;
 var HELD = {}, TWICE = {}, UNKNOWN = [], AT = {}, NAMES = D.names || {}, PID = /^[A-Z]\d{11}-\d{5}$/, TYPE = /^[A-Z]\d{11}$/;
 /* who is where, as the server's table has it: HELD position → item, AT item → position */
 function take(j) {
@@ -24,8 +24,7 @@ function pad(n, w) { n = String(n); while (n.length < w) n = "0" + n; return n; 
 function copy(s) { var c = {}, x; for (x in s) c[x] = s[x]; return c; }
 
 /* ---------- the naming rule ---------- */
-var ALL = [], POS = {};
-CAT.groups.forEach(function (g) { g[1].forEach(function (k) { ALL.push(k); }); });
+var ALL, POS;
 function optsOf(f, d, s) { return d.alt.length && f.short.indexOf(s[f.fields[0].key]) >= 0 ? d.alt : d.options; }
 function cellN(f) { return Math.min(2, f.fields.length); }   /* the plan's cell: the first two fields */
 function cellDone(f, s) { for (var i = 0; i < cellN(f); i++) if (!s[f.fields[i].key]) return false; return true; }
@@ -51,15 +50,21 @@ function say(k, s, of) {
   return out.join(" · ");
 }
 function span(codes) { return /^\d+$/.test(codes[0]) ? codes[0] + " to " + codes[codes.length - 1] : codes.join(", "); }
-ALL.forEach(function (k) {
-  var f = FAM[k], out = [];
-  (function rec(i, s) {
-    if (i === f.fields.length) { var c = copy(s); out.push({id: nameOf(k, c), sel: c}); return; }
-    optsOf(f, f.fields[i], s).forEach(function (o) { s[f.fields[i].key] = o[0]; rec(i + 1, s); });
-    delete s[f.fields[i].key];
-  })(0, {});
-  POS[k] = out;
-});
+/* the catalogue the page works on, every family's positions spelled out; handed over again by the editor's draft (#244) */
+function setCat(cat) {
+  CAT = cat; FAM = CAT.families; DET = CAT.detector.digit; ALL = []; POS = {};
+  CAT.groups.forEach(function (g) { g[1].forEach(function (k) { ALL.push(k); }); });
+  ALL.forEach(function (k) {
+    var f = FAM[k], out = [];
+    (function rec(i, s) {
+      if (i === f.fields.length) { var c = copy(s); out.push({id: nameOf(k, c), sel: c}); return; }
+      optsOf(f, f.fields[i], s).forEach(function (o) { s[f.fields[i].key] = o[0]; rec(i + 1, s); });
+      delete s[f.fields[i].key];
+    })(0, {});
+    POS[k] = out;
+  });
+}
+setCat(D.cat);
 function byId(k, id) { var a = POS[k]; for (var i = 0; i < a.length; i++) if (a[i].id === id) return a[i]; return null; }
 
 /* what follows the prefix, read as family k's codes while it is typed → {k, sel, error, miss}; sel holds the parts read so far */
@@ -142,19 +147,19 @@ function drawPlan(k, cur) {
   if (f.draw.plan === "walls") {
     var sw = 34, xl = 46 + sw + 4, xr = W - 10 - sw - 4, y2 = T + 34, y3 = T + 34 + 68 + 4;
     var lng = fa.options.filter(function (o) { return f.short.indexOf(o[0]) < 0; }), n2 = lng.length, cw2 = (xr - xl) / n2;
-    h += '<rect class="hull" x="' + xl + '" y="' + y2 + '" width="' + (xr - xl - 2) + '" height="66" rx="2"/>' + txt((xl + xr) / 2, y2 + 16, "North wall", "faint") + txt((xl + xr) / 2, y2 + 58, "South wall", "faint");
-    lng.forEach(function (o, i) { var x = xl + (n2 - 1 - i) * cw2; h += txt(x + cw2 / 2 - 1, T - 7, o[0]) + cell(x, T, cw2, 32, o[0], "N") + cell(x, y3, cw2, 32, o[0], "S"); });
-    if (f.short.length === 2) [[f.short[0], xr + 4], [f.short[1], xl - 4 - sw]].forEach(function (p) { h += txt(p[1] + sw / 2 - 1, y2 - 5, p[0]) + cell(p[1], y2, sw, 34, p[0], "N") + cell(p[1], y2 + 34, sw, 34, p[0], "S"); });
+    h += '<rect class="hull" x="' + xl + '" y="' + y2 + '" width="' + (xr - xl - 2) + '" height="66" rx="2"/>' + txt((xl + xr) / 2, y2 + 16, "North wall", "faint ax-b") + txt((xl + xr) / 2, y2 + 58, "South wall", "faint ax-b");
+    lng.forEach(function (o, i) { var x = xl + (n2 - 1 - i) * cw2; h += txt(x + cw2 / 2 - 1, T - 7, o[0], "ax-a") + cell(x, T, cw2, 32, o[0], "N") + cell(x, y3, cw2, 32, o[0], "S"); });
+    if (f.short.length === 2) [[f.short[0], xr + 4], [f.short[1], xl - 4 - sw]].forEach(function (p) { h += txt(p[1] + sw / 2 - 1, y2 - 5, p[0], "ax-a") + cell(p[1], y2, sw, 34, p[0], "N") + cell(p[1], y2 + 34, sw, 34, p[0], "S"); });
     H = y3 + 32 + 8; h += tco(y2 + 34);
   } else {   /* a grid: the first field runs east to west, the second north to south */
     var L = 46, R = 40, wt = f.draw.spanW, tot = 0, acc = 0, m = fb.options.length, ch = m <= 2 ? 50 : 34, yb = T + m * ch;
     fa.options.forEach(function (o, i) { tot += wt ? wt[i] : 1; });
     fa.options.forEach(function (o, i) {
       var w = (wt ? wt[i] : 1) * (W - L - R) / tot; acc += w; var x = W - R - acc;
-      h += txt(x + w / 2 - 1, T - 7, o[0]);
+      h += txt(x + w / 2 - 1, T - 7, o[0], "ax-a");
       fb.options.forEach(function (c, j) { h += cell(x, T + j * ch, w, ch, o[0], c[0]); });
     });
-    fb.options.forEach(function (c, j) { h += txt(W - R + 20, T + j * ch + ch / 2 + 3, c[0]); });
+    fb.options.forEach(function (c, j) { h += txt(W - R + 20, T + j * ch + ch / 2 + 3, c[0], "ax-b"); });
     H = yb + 8; h += tco((T + yb) / 2);
   }
   h += txt(W - 18, 12, "N ↑");
@@ -234,7 +239,7 @@ function showPicked() {
 }
 
 /* ---------- the page ---------- */
-var fk = ALL[0], sel = {}, err = "", refocus = "", item = PID.test(D.item || "") ? D.item : "", rm = "", pend = "", picking = false, busy = false;
+var fk = ALL[0], sel = {}, err = "", refocus = "", item = PID.test(D.item || "") ? D.item : "", pend = "", picking = false, busy = false;
 function pidLink(pid) { return '<a class="mono" href="' + D.part_url.replace("X00000000000-00000", pid) + '">' + pid + "</a>"; }
 function famOf(type) { for (var i = 0; i < ALL.length; i++) if (FAM[ALL[i]].types.indexOf(type) >= 0) return ALL[i]; return ""; }
 function readout() {
@@ -243,7 +248,7 @@ function readout() {
   f.fields.forEach(function (d, i) {
     if (f.bay && f.bay.at === i) h += bay();
     var v = sel[d.key], dash = f.bay && i >= f.bay.at ? "-" : "";
-    h += '<div class="dp-rb' + (v ? "" : " unset") + '"><b>' + dash + (v || new Array(d.options[0][0].length + 1).join("·")) + "</b><span>" + esc(d.label.toLowerCase()) + "</span></div>";
+    h += '<div class="dp-rb' + (v ? "" : " unset") + '" data-i="' + i + '"><b>' + dash + (v || new Array(d.options[0][0].length + 1).join("·")) + "</b><span>" + esc(d.label.toLowerCase()) + "</span></div>";
   });
   if (f.bay && f.bay.at >= f.fields.length) h += bay();
   return h;
@@ -278,14 +283,12 @@ function problems() {
   UNKNOWN.forEach(function (u) { rows.push(pidLink(u.part_id) + ' names <span class="mono">' + esc(u.position) + "</span>, which is not a position"); });
   return rows.slice(0, 20).map(function (r) { return "<li>" + r + "</li>"; }).join("") + (rows.length > 20 ? "<li>and " + (rows.length - 20) + " more</li>" : "");
 }
-/* the picked position: free with Install, or its item with Remove — asked once more before it is written; no "next free":
+/* the picked position: free with Install, or its item with Remove — asked in a dialog before it is written; no "next free":
    which position comes next is the installer's to say (Chao 2026-12-02) */
 function stateOf() {
   var f = FAM[fk], id = err ? "" : nameOf(fk, sel), who = id ? HELD[id] : "", h = "";
-  if (rm !== id) rm = "";
   if (item && AT[item] !== id) h += '<div class="dp-held"><span class="dp-lbl">To install</span>' + pidLink(item) + "</div>";
   if (!id) return h + (item && !AT[item] ? '<p class="dp-hint">Pick a free position.</p>' : "");
-  if (who && rm) return h + '<div class="dp-warn">Remove <span class="mono">' + who + '</span> from here?</div><div class="dp-btns"><button type="button" class="btn btn-sm btn-primary" id="dp-rm-yes">Remove</button><button type="button" class="btn btn-sm" id="dp-rm-no">Keep</button></div>';
   if (who) return h + '<div class="dp-held"><span class="dp-lbl">Item</span>' + pidLink(who) + "</div>" +
     (TWICE[id] ? '<div class="dp-warn">Also named by ' + TWICE[id].filter(function (x) { return x !== who; }).map(pidLink).join(", ") + "</div>" : "") +
     '<div class="dp-btns">' + (D.can_place ? '<button type="button" class="btn btn-sm" id="dp-remove">Remove</button>' : "") + '<button type="button" class="btn btn-sm" id="dp-print">Print label</button></div>';
@@ -307,7 +310,7 @@ function placeRows() {
   box.hidden = !ok; if (!ok) return;
   list = scope(); list.forEach(function (p) { if (HELD[p.id]) n++; });
   c = cellOf(f, sel); if (!sub && f.fields.length > 1) delete c[f.fields[1].key];
-  $("dp-cap").textContent = say(fk, c) + " · " + n + " of " + list.length + " filled";
+  $("dp-cap").textContent = say(fk, c) + " · " + (D.draft ? list.length + " position" + (list.length === 1 ? "" : "s") : n + " of " + list.length + " filled");
   $("dp-print-all").hidden = !n;
   $("dp-rows").innerHTML = list.map(function (p) {
     var w = copy(p.sel), who = HELD[p.id]; delete w[f.fields[0].key]; if (sub) delete w[f.fields[1].key];
@@ -337,7 +340,7 @@ function refresh(src) {
   if (svg) { $("dp-place").innerHTML = svg; $("dp-place-cap").textContent = say(fk, cellOf(f, sel)); $("dp-place-note").textContent = f.draw.placeNote || ""; }
   placeRows();
   q = (id ? ["pos=" + encodeURIComponent(id)] : []).concat(item ? ["item=" + item] : []);
-  try { history.replaceState(null, "", q.length ? "?" + q.join("&") : location.pathname); } catch (e) { /* too many in a row: the address lags */ }
+  if (!D.draft) try { history.replaceState(null, "", q.length ? "?" + q.join("&") : location.pathname); } catch (e) { /* too many in a row: the address lags */ }
   if (refocus) { var el = app.querySelector(refocus); if (el) el.focus(); refocus = ""; }
 }
 function setFam(k) {
@@ -447,11 +450,14 @@ function doInstall() {
   });
 }
 function doRemove() {
-  var id = rm, pid = HELD[id]; if (busy || !pid) return; busy = true; toast("Writing to HWDB…");
-  post({action: "remove", part_id: pid, position: id}).then(function (j) {
-    busy = false; rm = "";
-    if (j.held) take(j);
-    refresh(); toast(j.ok ? "Removed " + pid : j.error || "Not removed", !j.ok);
+  var id = nameOf(fk, sel), pid = HELD[id]; if (busy || !pid) return;
+  window.rmAsk({title: "Remove from this position?", at: id, what: pid, note: "The item’s Detector Position is cleared in HWDB."}, function () {
+    busy = true; toast("Writing to HWDB…");
+    post({action: "remove", part_id: pid, position: id}).then(function (j) {
+      busy = false;
+      if (j.held) take(j);
+      refresh(); toast(j.ok ? "Removed " + pid : j.error || "Not removed", !j.ok);
+    });
   });
 }
 
@@ -486,9 +492,7 @@ app.addEventListener("click", function (e) {
   /* labels: the picked position's item, or every item of the picked place in the place's order — a free position has none */
   if (t.closest("#dp-print")) { x = nameOf(fk, sel); return window.plPrint([x], "", "Print label · " + x, HELD[x]); }
   if (t.closest("#dp-print-all")) { x = scope().map(function (p) { return p.id; }).filter(function (id) { return HELD[id]; }); return window.plPrint(x, "", "Print labels", $("dp-cap").textContent.replace(/ · [^·]*$/, "")); }
-  if (t.closest("#dp-remove")) { rm = nameOf(fk, sel); toast(""); refocus = "#dp-rm-no"; return refresh(); }
-  if (t.closest("#dp-rm-no")) { rm = ""; refocus = "#dp-remove"; return refresh(); }
-  if (t.closest("#dp-rm-yes")) return doRemove();
+  if (t.closest("#dp-remove")) return doRemove();
   if (t.closest("#dp-dlg-cancel")) return $("dp-dlg").close();
   if (t.closest("#dp-dlg-ok")) return doInstall();
   if ((x = t.closest("tr[data-pid]"))) { $("dp-pid").value = x.getAttribute("data-pid"); unpend(); dlgRows(); $("dp-dlg-ok").focus(); return; }
@@ -508,6 +512,16 @@ app.addEventListener("change", function (e) {
   if (e.target.id === "dp-fam-sel") { setFam(e.target.value); sel = {}; err = ""; refresh(); $("dp-fam-sel").focus(); return; }
   if (e.target.id === "dp-id" && !err && nameOf(fk, sel)) e.target.value = nameOf(fk, sel);   /* the name as the convention writes it */
 });
+/* the editor's picture (#244): one family of a catalogue not yet saved, drawn again with each change of its form —
+   the position picked is kept while the draft still has it, else the family's first */
+if (D.draft) {
+  window.dpDraft = function (cat, k) {
+    setCat(cat); fk = k; err = "";
+    sel = copy((byId(k, nameOf(k, sel)) || POS[k][0]).sel); refresh();
+  };
+  if (FAM[D.fam]) window.dpDraft(CAT, D.fam);
+  return;
+}
 setFam(fk);
 if (D.pos) { $("dp-id").value = D.pos; typed(D.pos, "type"); if (!err && nameOf(fk, sel)) $("dp-id").value = nameOf(fk, sel); }
 else if (item && AT[item]) typed(AT[item]);

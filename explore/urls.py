@@ -20,6 +20,7 @@ urlpatterns = [
     path("installation/<str:part_type_id>/edit/", views.explore_installation_edit_view, name="installation_edit"),
     path("installation/<str:part_type_id>/map/", views.explore_installation_map_view, name="installation_map"),   # #219: the 3D map
     path("installation/<str:part_type_id>/positions/", views.explore_installation_positions_view, name="installation_positions"),   # #241: the detector's catalogue of Detector Positions
+    path("installation/<str:part_type_id>/positions/edit/", views.explore_installation_positions_edit_view, name="installation_positions_edit"),   # #244: the catalogue's editor
     path("installation/<str:part_type_id>/units/", views.explore_installation_units_view, name="installation_units"),
     path("installation/<str:part_type_id>/units/<str:group>/", views.explore_installation_units_view, name="installation_units_of"),   # #218: one component's items, a page at a time   # #218: the plan's components as groups of their items
     path("status/<str:part_type_id>/", views.explore_production_status_view, name="production_status"),   # #199: one consortium, live

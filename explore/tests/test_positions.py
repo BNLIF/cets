@@ -7,8 +7,10 @@ item's Specs, the who-is-where table and its rebuild from HWDB, the item
 page's row; for the 3D map's names (#247); and for the installation
 plan (#248): the positions counted per component, the Units table's
 Position column, the checklist field that records a position, Install
-handing over to the plan's checklist; and for the labels (#250). HWDB
-is mocked.
+handing over to the plan's checklist; for the labels (#250); and for the
+catalogue's editor (#244): a family as a form and back, the preview of a
+change, what refuses one, a save with its reason, a version restored.
+HWDB is mocked.
 
     python manage.py test explore.tests.test_positions
 """
@@ -796,3 +798,390 @@ class LabelTest(TestCase):
         resp = self._go(_items_api(), PAGE + f"?labels={P1}&preview=1")
         self.assertEqual(resp.content[:4], b"\x89PNG")
 
+
+
+# ---- the editor (#244) ----------------------------------------------------------
+
+EDIT = PAGE + "edit/"
+
+
+def _form(raw, key, **change):
+    """Family ``key`` as the editor's form shows it."""
+    f = raw["families"][key]
+    return {"name": f["name"], "prefix": f.get("prefix", ""), "group": positions.group_of(raw, key),
+            "types": " ".join(f.get("types") or []), "fields": positions.field_rows(f["fields"]),
+            "table": positions.table_text((raw.get("tables") or {}).get((f.get("bay") or {}).get("table"))),
+            **positions.draw_form(f.get("draw")), **change}
+
+
+def _rows(*lines):
+    """Field rows written as ``key | label | options | note``."""
+    return [dict(zip(("key", "label", "options", "note"), ([c.strip() for c in line.split("|")] + ["", "", ""])[:4])) for line in lines]
+
+
+def _boxes(raw, upto):
+    """The CE boxes' rows with the box range ending at ``upto``."""
+    rows = positions.field_rows(raw["families"]["CEB"]["fields"])
+    rows[3]["options"] = f"01-{upto}"
+    return rows
+
+
+def _post(form):
+    """A family form as the page posts it: the field rows as four lists."""
+    out = {k: v for k, v in form.items() if k != "fields"}
+    for c in ("key", "label", "options", "note"):
+        out[f"f_{c}"] = [r[c] for r in form["fields"]]
+    return out
+
+
+class EditEngineTest(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.raw = positions.seed("fd2_vd")
+
+    def test_every_family_goes_through_its_form_unchanged(self):
+        for key, fam in self.raw["families"].items():
+            self.assertEqual(positions.parse_fields(positions.field_rows(fam["fields"]), fam["fields"]), (fam["fields"], []), key)
+            self.assertEqual(positions.put_family(self.raw, key, _form(self.raw, key)), (self.raw, []), key)
+        for name, table in self.raw["tables"].items():
+            self.assertEqual(positions.parse_table(positions.table_text(table)), (table, []), name)
+        self.assertEqual(positions.change(self.raw, self.raw), {"adds": [], "removes": [], "parts": []})
+
+    def test_a_range_made_longer_adds_its_names(self):
+        new, errors = positions.put_family(self.raw, "CEB", _form(self.raw, "CEB", fields=_boxes(self.raw, 13)))
+        self.assertEqual(errors, [])
+        ch = positions.change(self.raw, new)
+        self.assertEqual((len(ch["adds"]), ch["adds"][0], ch["removes"], ch["parts"]), (160, "CEB_201NNB113", [], ["CEB"]))
+        self.assertEqual(positions.problems(positions.normalize(new)), [])
+        self.assertEqual(self.raw["families"]["CEB"]["fields"][3]["options"], "01-12")   # the file given is left as it was
+        self.assertEqual(new["families"]["CEB"]["draw"], self.raw["families"]["CEB"]["draw"])   # what the form does not reach, too
+
+    def test_fields_that_are_not_fields(self):
+        for rows, said in ((_rows("9row | Row | 01-20"), "Field 1: a key is"), (_rows("row | Row | 1 to 20"), "Field 1: the options are"),
+                           (_rows("row | Row | 01-20", "row | Row | 01-02"), "Field 2: there is a field row already."),
+                           (_rows("row | Row | N=North, N=South"), "Field 1: the options are"), ([], "A family needs a field."),
+                           (_rows(" | | "), "A family needs a field.")):
+            new, errors = positions.put_family(self.raw, "CEB", _form(self.raw, "CEB", fields=rows))
+            self.assertIs(new, self.raw, rows)
+            self.assertTrue(errors[0].startswith(said), (rows, errors))
+        fields, errors = positions.parse_fields(_rows("wall | Wall | n = North wall , s", "", "side | | 1-4 | from the TCO"))
+        self.assertEqual((fields, errors), ([{"key": "wall", "label": "Wall", "options": {"N": "North wall", "S": "S"}},
+                                             {"key": "side", "label": "side", "options": "1-4", "note": "from the TCO"}], []))
+
+    def test_a_kept_field_keeps_its_alt_options(self):
+        key, fam = next((k, f) for k, f in self.raw["families"].items() if any("alt" in d for d in f["fields"]))
+        d = next(d for d in fam["fields"] if "alt" in d)
+        got, _ = positions.parse_fields([{**r, "label": "Renamed"} for r in positions.field_rows(fam["fields"])], fam["fields"])
+        self.assertEqual(next(g for g in got if g["key"] == d["key"])["alt"], d["alt"])
+
+    def test_a_family_added_moved_and_dropped(self):
+        form = {"name": "Camera", "group": "Cameras", "types": f"{CEB_T}, {OTHER_T.lower()}", "fields": _rows("n | Number | 01-04")}
+        new, errors = positions.put_family(self.raw, "cam", form, new=True)
+        self.assertEqual(errors, [])
+        self.assertEqual(new["families"]["CAM"], {"name": "Camera", "types": [CEB_T, OTHER_T],
+                                                  "fields": [{"key": "n", "label": "Number", "options": "01-04"}]})
+        self.assertEqual(new["groups"][-1], ["Cameras", ["CAM"]])
+        self.assertEqual(positions.change(self.raw, new)["adds"], ["CAM_201", "CAM_202", "CAM_203", "CAM_204"])
+        self.assertEqual(positions.put_family(new, "CAM", form, new=True)[1], ["There is a CAM family already."])
+        self.assertEqual(positions.put_family(self.raw, "CAM", form)[1], ["There is no CAM family."])
+        self.assertEqual(positions.put_family(self.raw, "2X", form, new=True)[1], ["A family’s code is capital letters and digits, a letter first."])
+        self.assertEqual(positions.put_family(self.raw, "CAM", {**form, "types": "D081", "prefix": "C4"}, new=True)[1],
+                         ["A prefix is capital letters.", "D081 is no type id — a letter and 11 digits."])
+        moved, _ = positions.put_family(new, "CAM", {**form, "group": "Roof", "prefix": "CM"})
+        self.assertEqual((moved["groups"][-1][0], moved["groups"][-1][1][-1], moved["families"]["CAM"]["prefix"]), ("Roof", "CAM", "CM"))
+        self.assertEqual(len(moved["groups"]), len(self.raw["groups"]))   # the group left empty is gone
+        self.assertEqual(positions.drop_family(moved, "CAM"), self.raw)
+
+    def test_a_new_family_started_from_another(self):
+        # the field cage modules: short walls with their own panel codes, a stack by panel and module
+        src = self.raw["families"]["FCM"]
+        new, errors = positions.put_family(self.raw, "FCX", _form(self.raw, "FCM", name="Field cage extra", prefix=""), new=True, like="FCM")
+        fam = new["families"]["FCX"]
+        self.assertEqual(errors, [])
+        self.assertEqual({**fam, "name": src["name"]}, src)                      # all of it came along — alt, short, draw — but the name
+        self.assertIsNot(fam["fields"], new["families"]["FCM"]["fields"])
+        self.assertEqual(new["families"]["FCM"], src)
+        self.assertEqual([n.replace("FCX_", "FCM_") for n in positions.names(positions.normalize(new), "FCX")], positions.names(positions.normalize(new), "FCM"))
+        self.assertEqual(positions.problems(positions.normalize(new)), [])
+        self.assertEqual(positions.group_of(new, "FCX"), "Walls")
+        # a family with another's prefix does not carry it over: the Top CRPs' copy is not a second CRP_
+        new, _ = positions.put_family(self.raw, "TX", _form(self.raw, "TCRP", prefix=""), new=True, like="TCRP")
+        self.assertNotIn("prefix", new["families"]["TX"])
+        # a penetration's copy reads the same line-and-bay table
+        new, _ = positions.put_family(self.raw, "BPX", _form(self.raw, "BPP"), new=True, like="BPP")
+        self.assertEqual((new["families"]["BPX"]["bay"], positions.names(positions.normalize(new), "BPX")[0]), (self.raw["families"]["BPP"]["bay"], "BPX_201N-O03"))
+        self.assertEqual(positions.put_family(self.raw, "FCX", _form(self.raw, "FCM"), new=True, like="NOPE")[1], ["There is no NOPE family to start from."])
+        self.assertEqual(positions.put_family(self.raw, "CEB", _form(self.raw, "CEB"), like="FCM"), (self.raw, []))   # only a new family's
+
+    def test_a_table_row_changed_is_every_familys_that_names_it(self):
+        table = positions.table_text(self.raw["tables"]["BPP"])
+        first = table.splitlines()[0]
+        code = first.split(" = ")[0]
+        new, errors = positions.put_family(self.raw, "BPP", _form(self.raw, "BPP", table=table.replace(first, f"{code} = Z99")))
+        self.assertEqual(errors, [])
+        ch = positions.change(self.raw, new)
+        self.assertEqual(ch["parts"], ["table BPP"])
+        self.assertEqual({n.split("_")[0] for n in ch["adds"]}, {"BPP", "BDEF", "PDSF"})
+        self.assertEqual(len(ch["adds"]), len(ch["removes"]))
+        self.assertTrue(positions.put_family(self.raw, "BPP", _form(self.raw, "BPP", table="01N = A3"))[1][0].startswith("Line 1: a row is"))
+
+    def test_size_counts_without_enumerating(self):
+        self.assertLess(positions.size(self.raw), positions.MAX_NAMES)
+        raw = copy.deepcopy(self.raw)
+        raw["families"]["CEB"]["fields"][3]["options"] = "01-2000000"
+        self.assertEqual(positions.size(raw) - positions.size(self.raw), 160 * (2000000 - 12))
+
+
+class EditPageTest(TestCase):
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user("w", "w@w.io", "pw"))
+        self.raw = _linked()
+
+    def _go(self, api, post=None, get="", roles=None):
+        m1, m2 = _mocked(api)
+        with m1, m2, mock.patch("explore.views._my_roles", return_value=roles):
+            return self.client.post(EDIT + get, post) if post is not None else self.client.get(EDIT + get)
+
+    def _family(self, key="CEB", **change):
+        return {"action": "family", "key": key, **_post(_form(self.raw, key, **change))}
+
+    def _boxes(self, upto):
+        return _boxes(self.raw, upto)
+
+    def test_a_type_without_a_catalogue_has_nothing_to_edit(self):
+        resp = self._go(_api())
+        self.assertRedirects(resp, PAGE, fetch_redirect_response=False)
+
+    def test_the_page_lists_families_and_versions(self):
+        api = _api([("img1", positions.seed("fd2_vd")), ("img2", self.raw)])
+        resp = self._go(api)
+        html = resp.content.decode()
+        self.assertEqual(DetectorPositions.objects.get().image_id, "img2")   # read from HWDB, kept
+        self.assertEqual(len(resp.context["families"]), 21)
+        ceb = next(f for f in resp.context["families"] if f["key"] == "CEB")
+        self.assertEqual((ceb["group"], ceb["name"], ceb["types"], ceb["n"], ceb["fields"]), ("CRP", "CE box", [CEB_T], 1920, "Row, Column, Half, Box"))
+        self.assertIn(f'<a href="{EDIT}?fam=CEB">Edit</a>', html)
+        self.assertIn(f'<a class="btn btn-sm" href="{EDIT}?new=1">+ Family</a>', html)
+        self.assertEqual([(v["n"], v["image_id"]) for v in resp.context["versions"]], [(2, "img2"), (1, "img1")])
+        self.assertEqual(html.count('name="action" value="restore"'), 1)   # the current version has none
+        self.assertNotIn("btn-primary", html)                             # nothing here writes
+        # the positions page links here
+        m1, m2 = _mocked(api)
+        with m1, m2, mock.patch("explore.views._my_roles", return_value=None):
+            self.assertIn(f'href="{EDIT}">&#9998; Edit positions</a>', self.client.get(PAGE).content.decode())
+
+    def test_a_family_opens_as_a_form_and_the_file_as_text(self):
+        api = _api([("img1", self.raw)])
+        resp = self._go(api, get="?fam=ceb")
+        self.assertEqual(resp.context["form"], _form(self.raw, "CEB"))
+        html = resp.content.decode()
+        self.assertIn('name="key" class="mono" value="CEB" readonly', html)
+        self.assertIn('<input type="text" name="f_options" class="mono opt" value="01-12"', html)
+        self.assertEqual(html.count('<input type="text" name="f_key"'), 5)   # its four fields, and the empty row "+ Field" adds
+        self.assertIn('<option value="ceb" selected>CE boxes — unit B1, B2 · box 01–12</option>', html)
+        self.assertNotIn('name="table"', html)
+        pic = resp.context["picture"]                     # the picture: the positions page's data, this family alone
+        self.assertEqual((pic["draft"], pic["fam"], pic["n"], list(pic["cat"]["families"]), pic["cat"]["groups"]), (True, "CEB", 1920, ["CEB"], [["", ["CEB"]]]))
+        self.assertIn('<script id="dp-data" type="application/json">', html)
+        resp = self._go(api, get="?fam=BDEF")
+        self.assertEqual((resp.context["bay_table"], resp.context["bay_shared"]), ("BPP", ["BPP", "PDSF"]))
+        self.assertIn('name="table"', resp.content.decode())
+        resp = self._go(api, get="?text=1")
+        self.assertEqual(json.loads(resp.context["text"]), positions.body(self.raw))
+        resp = self._go(api, get="?new=1")
+        self.assertEqual((resp.context["mode"], resp.context["adding"], resp.context["form"]["fields"], resp.context["picture"]["fam"]), ("family", True, [], ""))
+
+    def test_a_change_is_previewed_then_saved_with_its_reason(self):
+        api = _api([("img1", self.raw)])
+        resp = self._go(api, self._family(fields=self._boxes(13)))
+        pv = resp.context["preview"]
+        self.assertEqual((pv["n_adds"], pv["n_removes"], pv["parts"], pv["held"], pv["ok"], pv["base"]), (160, 0, ["CEB"], [], True, "img1"))
+        html = resp.content.decode()
+        self.assertIn("Adds 160 names, removes 0.", html)
+        self.assertIn("<li>CEB_201NNB113</li>", html)
+        self.assertIn('<button type="submit" class="btn btn-primary">Save to HWDB</button>', html)
+        api.post_component_type_image.assert_not_called()
+        save = {"action": "save", "base": pv["base"], "raw": pv["raw"]}
+        resp = self._go(api, save)                                   # no reason: asked for, nothing posted
+        self.assertEqual(resp.context["errors"], ["Say why: the reason is the version’s comment in HWDB."])
+        self.assertEqual(resp.context["mode"], "preview")
+        api.post_component_type_image.assert_not_called()
+        resp = self._go(api, {**save, "reason": "a 13th box per half"})
+        self.assertRedirects(resp, PAGE, fetch_redirect_response=False)
+        args, kw = api.post_component_type_image.call_args
+        posted = json.loads(args[1].getvalue())
+        self.assertEqual((args[0], args[2], kw["comments"]), (DET, FILE, "a 13th box per half — by w"))
+        self.assertEqual((posted["families"]["CEB"]["fields"][3]["options"], posted["updated_by"]), ("01-13", "w"))
+        row = DetectorPositions.objects.get()
+        self.assertEqual((row.image_id, len(positions.names(positions.normalize(row.data), "CEB"))), ("new", 2080))
+        ev = ActivityEvent.objects.get()
+        self.assertEqual((ev.kind, ev.part_type_id), (ActivityEvent.KIND_CURATION, DET))
+        self.assertIn("160 names added, 0 removed — a 13th box per half", ev.summary)
+
+    def test_a_position_an_item_is_at_cannot_be_taken_away(self):
+        api = _api([("img1", self.raw)])
+        DetectorPositionItem.objects.create(instance="dev", detector=DET, position="CEB_203NCB212", part_id=BOX1, part_type_id=CEB_T)
+        DetectorPositionItem.objects.create(instance="dev", detector=DET, position="CEB_203NCB211", part_id=BOX2, part_type_id=CEB_T)
+        resp = self._go(api, self._family(fields=self._boxes(11)))
+        pv = resp.context["preview"]
+        self.assertEqual((pv["n_removes"], pv["ok"]), (160, False))
+        self.assertEqual([(h["position"], h["part_id"]) for h in pv["held"]], [("CEB_203NCB212", BOX1)])
+        html = resp.content.decode()
+        self.assertIn(f'<a href="/hw/dev/part/{BOX1}/">{BOX1}</a>', html)
+        self.assertIn("1 removed position held by an item", html)
+        self.assertNotIn("Save to HWDB", html)
+        resp = self._go(api, {"action": "save", "base": "img1", "raw": pv["raw"], "reason": "r"})   # the Save posted all the same
+        self.assertEqual(resp.context["mode"], "preview")
+        resp = self._go(api, {"action": "remove", "key": "CEB"})
+        self.assertEqual(len(resp.context["preview"]["held"]), 2)
+        api.post_component_type_image.assert_not_called()
+
+    def test_what_is_no_catalogue_stays_in_its_form(self):
+        api = _api([("img1", self.raw)])
+        resp = self._go(api, self._family(fields=_rows("row | Row | 1 to 20")))
+        self.assertEqual((resp.context["mode"], resp.context["form"]["fields"]), ("family", _rows("row | Row | 1 to 20")))
+        self.assertTrue(resp.context["errors"][0].startswith("Field 1: the options are"))
+        self.assertIn('name="f_options" class="mono opt" value="1 to 20"', resp.content.decode())
+        resp = self._go(api, self._family())
+        self.assertEqual((resp.context["mode"], resp.context["errors"]), ("family", ["Nothing changed."]))
+        resp = self._go(api, self._family("BCRU", fields=positions.field_rows(self.raw["families"]["TCRP"]["fields"]), place=""))   # the Top CRPs' names twice
+        self.assertEqual(resp.context["mode"], "family")
+        self.assertIn("is named twice (TCRP, BCRU).", resp.context["errors"][0])
+        resp = self._go(api, self._family(fields=self._boxes(2000000)))
+        self.assertEqual(resp.context["errors"], ["This would make 320,002,905 names — a catalogue holds 50,000 at most."])
+        for text, said in (("{nope", "Not JSON — "), ("[1]", "Not JSON — the file is one JSON object"), ('{"families": 3}', "This is no catalogue"),
+                           ('{"families": {"A": {"fields": [{"key": "n", "options": "1-2"}], "bay": {"at": "x"}}}, "detector": {"digit": "2"}}',
+                            "This is no catalogue: a part of it")):
+            resp = self._go(api, {"action": "text", "text": text})
+            self.assertEqual((resp.context["mode"], resp.context["text"]), ("text", text))
+            self.assertTrue(resp.context["errors"][0].startswith(said), (text, resp.context["errors"]))
+        self.assertEqual(self._go(api, {"action": "nope"}).status_code, 400)
+        self.assertEqual(self._go(api, {"action": "save", "base": "img1", "raw": "[]", "reason": "r"}).status_code, 400)
+        api.post_component_type_image.assert_not_called()
+
+    def test_the_text_and_the_document_go_through_the_same_preview(self):
+        api = _api([("img1", self.raw)])
+        new = copy.deepcopy(self.raw)
+        del new["families"]["SST"]
+        new["groups"][3][1].remove("SST")
+        pv = self._go(api, {"action": "text", "text": json.dumps(new)}).context["preview"]
+        self.assertEqual((pv["n_adds"], pv["n_removes"], pv["parts"], pv["ok"]), (0, 16, ["SST", "groups"], True))
+        resp = self._go(api, {"action": "document", "doc_name": "EDMS 3327126 v1.1", "doc_url": "https://edms.cern.ch/document/3327126/1.1"})
+        pv = resp.context["preview"]
+        self.assertEqual((pv["n_adds"], pv["n_removes"], pv["parts"], pv["ok"]), (0, 0, ["document"], True))
+        self.assertIn("No position name changes.", resp.content.decode())
+        self.assertEqual(json.loads(pv["raw"])["document"], {"name": "EDMS 3327126 v1.1", "url": "https://edms.cern.ch/document/3327126/1.1"})
+
+    def test_a_save_on_an_older_version_is_refused(self):
+        api = _api([("img1", positions.seed("fd2_vd")), ("img2", self.raw)])   # someone linked the CE boxes meanwhile
+        new, _ = positions.put_family(positions.seed("fd2_vd"), "CEB", _form(positions.seed("fd2_vd"), "CEB", name="Cold box"))
+        resp = self._go(api, {"action": "save", "base": "img1", "raw": json.dumps(new), "reason": "r"})
+        self.assertEqual(resp.context["errors"], ["A newer version was saved meanwhile — make the change again on it."])
+        self.assertEqual(resp.context["mode"], "list")
+        api.post_component_type_image.assert_not_called()
+
+    def test_an_older_version_is_restored_as_a_new_one(self):
+        old = positions.seed("fd2_vd")
+        api = _api([("img1", {**old, "updated_by": "x", "updated": "2026-12-01"}), ("img2", self.raw)])
+        resp = self._go(api, {"action": "restore", "image": "img1"})
+        pv = resp.context["preview"]
+        self.assertEqual((pv["parts"], pv["n_adds"], pv["ok"], pv["reason"]), (["CEB"], 0, True, "Restored the version of 2026-12-01 10:00"))
+        self.assertIn('name="reason" value="Restored the version of 2026-12-01 10:00"', resp.content.decode())
+        self._go(api, {"action": "save", "base": pv["base"], "raw": pv["raw"], "reason": pv["reason"]})
+        self.assertEqual(positions.body(json.loads(api.post_component_type_image.call_args[0][1].getvalue())), old)
+        for image in ("img2", "img9"):   # the current one, one that is not this file's
+            self.assertEqual(self._go(api, {"action": "restore", "image": image}).status_code, 400)
+
+    def test_editing_needs_one_of_the_types_roles(self):
+        api = _api([("img1", self.raw)])
+        api.get_component_type.return_value = {"data": {"roles": [{"id": 9, "name": "tester"}]}}
+        resp = self._go(api, get="?fam=CEB", roles=[])
+        html = resp.content.decode()
+        self.assertIn("so the positions cannot be edited here", html)
+        self.assertIn('<fieldset class="pe-form" disabled>', html)
+        self.assertNotIn(">Preview</button>", html)
+        self.assertNotIn("Remove family", html)
+        self.assertNotIn("pe-add", html.split("</style>")[-1].split("<script>")[0])   # no "+ Field", no row buttons
+        self.assertEqual(resp.context["picture"]["fam"], "CEB")                         # the picture is there to look at
+        self.assertEqual(self._go(api, {**self._family(), "action": "draw"}, roles=[]).status_code, 403)
+        self.assertEqual(self._go(api, self._family(fields=self._boxes(13)), roles=[]).status_code, 403)
+        self.assertEqual(self._go(api, self._family(fields=self._boxes(13)), roles=[{"id": 9, "name": "tester"}]).context["mode"], "preview")
+        api.post_component_type_image.assert_not_called()
+
+    def test_hwdb_refusing_the_save_keeps_the_preview(self):
+        api = _api([("img1", self.raw)])
+        pv = self._go(api, self._family(name="Cold box")).context["preview"]
+        api.post_component_type_image.return_value = {"status": "ERROR", "data": "no"}
+        resp = self._go(api, {"action": "save", "base": "img1", "raw": pv["raw"], "reason": "r"})
+        self.assertEqual((resp.context["errors"], resp.context["mode"]), (["HWDB rejected it — no"], "preview"))
+        self.assertEqual(DetectorPositions.objects.get().image_id, "img1")
+        self.assertFalse(ActivityEvent.objects.exists())
+
+    def test_how_a_family_is_drawn_is_the_forms(self):
+        raw = self.raw
+        for key, fam in raw["families"].items():   # every family's drawing goes through the form unchanged
+            self.assertEqual(positions._draw(fam.get("draw"), positions.draw_form(fam.get("draw")), fam["fields"]), (fam["draw"], []), key)
+        self.assertEqual(positions.draw_form(raw["families"]["FCP"]["draw"]),
+                         {"plan": "walls", "place": "stack", "place_note": "", "stack_row": "-", "stack_col": "side"})
+        # the membrane PD modules: a stack by its last field, the gap the form does not reach kept
+        new, errors = positions.put_family(raw, "PDW", _form(raw, "PDW", stack_col="mod", stack_row="-", place_note="Seen from inside."))
+        self.assertEqual((errors, new["families"]["PDW"]["draw"]),
+                         ([], {"plan": "walls", "place": "stack", "gapAfter": 4, "stack": {"row": None, "col": "mod"}, "placeNote": "Seen from inside."}))
+        back, _ = positions.put_family(new, "PDW", _form(new, "PDW", stack_col="", stack_row="", place_note=""))
+        self.assertEqual(back, raw)
+        for change, said in (({"plan": "walls"}, "Along the walls, the second field’s codes are N and S."),
+                             ({"plan": "roof"}, "That is no way to draw a family."), ({"place": "moon"}, "That is no way to draw a family."),
+                             ({"place": "stack", "stack_row": "row"}, "A stack’s rows and columns are fields after the first two.")):
+            self.assertEqual(positions.put_family(raw, "CEB", _form(raw, "CEB", **change))[1], [said], change)
+        # a new family has no drawing to say until it is given one
+        form = {"name": "Camera", "fields": _rows("row | Row | 01-20", "wall | Wall | N=North wall, S=South wall", "n | Number | 1-3")}
+        self.assertNotIn("draw", positions.put_family(raw, "CAM", form, new=True)[0]["families"]["CAM"])
+        new, errors = positions.put_family(raw, "CAM", {**form, "plan": "walls", "place": "stack"}, new=True)
+        self.assertEqual((errors, new["families"]["CAM"]["draw"]), ([], {"plan": "walls", "place": "stack"}))
+
+    def test_the_picture_is_redrawn_from_the_form_and_writes_nothing(self):
+        api = _api([("img1", self.raw)])
+        resp = self._go(api, {**self._family(fields=self._boxes(13)), "action": "draw"})
+        j = resp.json()
+        self.assertEqual((j["errors"], j["draft"], j["fam"], j["n"], list(j["cat"]["families"])), ([], True, "CEB", 2080, ["CEB"]))
+        self.assertEqual(j["cat"]["families"]["CEB"]["fields"][3]["options"][-1], ["13", "box 13"])
+        self.assertEqual(j["cat"]["families"]["CEB"]["draw"]["place"], "ceb")
+        j = self._go(api, {**self._family(fields=_rows("row | Row | 1 to 20")), "action": "draw"}).json()   # what the form has wrong, no picture
+        self.assertEqual(list(j), ["errors"])
+        self.assertTrue(j["errors"][0].startswith("Field 1: the options are"))
+        j = self._go(api, {**self._family("BCRU", fields=positions.field_rows(self.raw["families"]["TCRP"]["fields"]), place=""), "action": "draw"}).json()
+        self.assertIn("is named twice (TCRP, BCRU).", j["errors"][0])                                       # and what the catalogue would
+        new = {"action": "draw", "new": "1", "key": "cam", "name": "Camera", "plan": "grid", "place": "",
+               **{k: v for k, v in _post({"fields": _rows("n | Number | 01-04")}).items()}}
+        j = self._go(api, new).json()
+        self.assertEqual((j["errors"], j["fam"], j["n"], j["cat"]["groups"]), ([], "CAM", 4, [["", ["CAM"]]]))
+        api.post_component_type_image.assert_not_called()
+        self.assertEqual(DetectorPositions.objects.get().data, self.raw)
+
+    def test_a_new_family_starts_from_an_existing_one(self):
+        api = _api([("img1", self.raw)])
+        resp = self._go(api, get="?new=1&from=FCM")
+        c, html = resp.context, resp.content.decode()
+        self.assertEqual((c["mode"], c["adding"], c["like"], c["fam_key"]), ("family", True, "FCM", ""))
+        self.assertEqual(c["form"], _form(self.raw, "FCM", name="", prefix=""))   # its fields, group and drawing; a name and a code of its own
+        self.assertEqual((c["picture"]["fam"], c["picture"]["n"]), ("FCM", 192))   # the picture: the one it starts from, until it has a code
+        self.assertIn('<option value="FCM" selected>FCM — Field cage module</option>', html)
+        self.assertIn(f'action="{EDIT}?new=1&amp;from=FCM"', html)
+        self.assertIn('name="key" class="mono" value="" required', html)
+        self.assertEqual(self._go(api, get="?new=1&from=NOPE").context["like"], "")
+        self.assertEqual(self._go(api, get="?fam=CEB&from=FCM").context["form"], _form(self.raw, "CEB"))   # only a new family's
+        post = {"action": "draw", "new": "1", "like": "FCM", "key": "fcx", **_post(_form(self.raw, "FCM", name="Field cage extra", prefix=""))}
+        j = self._go(api, post).json()
+        self.assertEqual((j["errors"], j["fam"], j["n"], j["cat"]["families"]["FCX"]["short"]), ([], "FCX", 192, ["00", "11"]))
+        pv = self._go(api, {**post, "action": "family"}).context["preview"]
+        self.assertEqual((pv["n_adds"], pv["n_removes"], pv["parts"], pv["ok"]), (192, 0, ["FCX", "groups"], True))
+        self.assertEqual(json.loads(pv["raw"])["families"]["FCX"]["fields"][2]["alt"], self.raw["families"]["FCM"]["fields"][2]["alt"])
+        resp = self._go(api, {**post, "action": "family", "key": "FCM"})                # a code that is taken: the form again, still from FCM
+        self.assertEqual((resp.context["errors"], resp.context["like"]), (["There is a FCM family already."], "FCM"))
+
+    def test_remove_family_asks_first(self):
+        html = self._go(_api([("img1", self.raw)]), get="?fam=CEB").content.decode()
+        self.assertIn('id="pe-rm" data-at="CEB" data-what="1920 positions">Remove family</button>', html)
+        self.assertIn('<dialog class="rm-dlg" id="rm-dlg"', html)
+        self.assertNotIn("rm-dlg", self._go(_api([("img1", self.raw)]), get="?new=1").content.decode())   # a new family has nothing to remove

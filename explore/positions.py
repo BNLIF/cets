@@ -52,6 +52,7 @@ from .models import DetectorPositionItem, DetectorPositions
 PTID_RX = production.PTID_RX
 SEEDS = {"fd2_vd": "FD2-VD (EDMS 3327126 v1.0)"}   # seed file → what the offer calls it
 _SEED_DIR = Path(__file__).parent / "documents" / "detector_positions"
+MAX_NAMES = 50_000          # names a catalogue may make (FD2-VD: 4,825) — what an edit is held to (``size``)
 KEY = "Detector Position"   # in an item's Item Specs DATA — the name is not yet agreed with Hajime
 HELD_PAGES = 40             # listing calls (500 items each) a linked type's items are read in, at most
 _RANGE_RX = re.compile(r"^(\d+)\s*-\s*(\d+)$")
@@ -304,6 +305,263 @@ def latest(api, part_type_id: str, have: DetectorPositions | None) -> dict | Non
     if not vs:
         return None
     return have.data if have and have.image_id == vs[0]["image_id"] else production._load(api, vs[0]["image_id"])
+
+
+# ---- editing (#244) -----------------------------------------------------------
+# The editor's forms work on the file as stored (``raw``), never on the
+# normalised catalogue: what a form does not reach — a field's ``alt``, a
+# family's ``short``, ``bay`` and ``draw`` — stays as it is.
+
+_FAM_RX, _PREFIX_RX = re.compile(r"^[A-Z][A-Z0-9]*$"), re.compile(r"^[A-Z]+$")
+_FIELD_RX, _CODE_RX, _LINE_BAY_RX = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$"), re.compile(r"^[A-Z0-9]+$"), re.compile(r"^[A-Z]\d\d$")
+
+
+def options_text(raw) -> str:
+    """A field's options as the form writes them: ``01-20``, or ``NN=North, NC=North Center``."""
+    if isinstance(raw, dict):
+        return ", ".join(f"{k}={v}" for k, v in raw.items())
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def parse_options(text: str):
+    """The form's options back as the file keeps them — a range as
+    written, else ``{code: words}`` (a code without words is its own);
+    None when it is neither."""
+    t = text.strip()
+    if _RANGE_RX.match(t):
+        return t
+    out = {}
+    for part in t.split(","):
+        code, _, words = part.partition("=")
+        code = code.strip().upper()
+        if not _CODE_RX.match(code) or code in out:
+            return None
+        out[code] = words.strip() or code
+    return out
+
+
+def field_rows(fields) -> list[dict]:
+    """A family's fields as the form's rows: ``{key, label, options, note}``, all text."""
+    return [{"key": str(d.get("key") or ""), "label": str(d.get("label") or ""), "options": options_text(d.get("options")),
+             "note": str(d.get("note") or "")} for d in fields or [] if isinstance(d, dict)]
+
+
+def parse_fields(rows, old=()) -> tuple[list[dict], list[str]]:
+    """The form's rows → ``(fields, errors)``; an empty row is none, and a
+    field that keeps its key keeps its ``alt`` options."""
+    olds = {d.get("key"): d for d in old or [] if isinstance(d, dict)}
+    out, errors = [], []
+    for n, row in enumerate(rows or [], 1):
+        key, label, opts, note = (str(row.get(k) or "").strip() for k in ("key", "label", "options", "note"))
+        if not (key or label or opts or note):
+            continue
+        options = parse_options(opts)
+        if not _FIELD_RX.match(key):
+            errors.append(f"Field {n}: a key is letters, digits and _, a letter first.")
+        elif options is None:
+            errors.append(f"Field {n}: the options are a range, “01-20”, or codes, “NN=North, NC=North Center”.")
+        elif any(d["key"] == key for d in out):
+            errors.append(f"Field {n}: there is a field {key} already.")
+        else:
+            d = {"key": key, "label": label or key, "options": options}
+            if note:
+                d["note"] = note
+            if "alt" in olds.get(key, {}):
+                d["alt"] = olds[key]["alt"]
+            out.append(d)
+    return out, errors
+
+
+def table_text(table) -> str:
+    """A line-and-bay table, a row a line: ``01N = A03``."""
+    return "\n".join(f"{k} = {v}" for k, v in (table or {}).items())
+
+
+def parse_table(text: str) -> tuple[dict, list[str]]:
+    out, errors = {}, []
+    for n, line in enumerate((text or "").splitlines(), 1):
+        if not line.strip():
+            continue
+        k, _, v = (c.strip().upper() for c in line.partition("="))
+        if not _CODE_RX.match(k) or not _LINE_BAY_RX.match(v):
+            errors.append(f"Line {n}: a row is “codes = line and bay”, as in “01N = A03”.")
+        elif k in out:
+            errors.append(f"Line {n}: {k} is already there.")
+        else:
+            out[k] = v
+    return out, errors
+
+
+def group_of(raw: dict, key: str) -> str:
+    return next((str(g[0]) for g in raw.get("groups") or [] if isinstance(g, list) and len(g) == 2 and key in (g[1] or [])), "")
+
+
+# How a family is drawn (the file's ``draw``; detector-positions.js draws it). The plan's cell is the first two
+# fields — the first runs east to west; the second north to south on a grid, or names the wall, N or S. The rest
+# are the positions of one place: a stack of slots by one field or two, or one of the convention's figures,
+# which are drawn for the keys and codes they are named with here.
+PLANS = [("grid", "Grid"), ("walls", "Along the walls")]
+PLACES = [("", "None"), ("stack", "Stack"), ("crp", "Two halves — unit B1, B2"), ("ceb", "CE boxes — unit B1, B2 · box 01–12"),
+          ("cpp", "Patch panels — unit B1, B2 · pp 01, 02"), ("quad", "Quadrants — q NW, NE, SW, SE"),
+          ("bundles", "Cable bundles — tray W, E · bun 1–4"), ("cross", "Flanges — fl 1, 2")]
+NO_ROWS = "-"   # the form's stack_row for a stack without rows (the file's ``"row": null``); "" is the last field's
+
+
+def draw_form(draw) -> dict:
+    """A family's ``draw`` as the form's five values."""
+    d = draw if isinstance(draw, dict) else {}
+    st = d.get("stack") if isinstance(d.get("stack"), dict) else {}
+    return {"plan": str(d.get("plan") or "grid"), "place": str(d.get("place") or ""), "place_note": str(d.get("placeNote") or ""),
+            "stack_row": NO_ROWS if "row" in st and st["row"] is None else str(st.get("row") or ""), "stack_col": str(st.get("col") or "")}
+
+
+def _draw(old, form: dict, fields: list[dict]) -> tuple[dict, list[str]]:
+    """``draw`` with the form's values in it; what the form does not
+    reach (``spanW``, ``gapAfter``, a stack's ``both``) stays."""
+    draw, errors = (dict(old) if isinstance(old, dict) else {}), []
+    was = draw_form(draw)
+    f = {k: str(form.get(k, was[k]) or "").strip() for k in was}
+    if f["plan"] not in dict(PLANS) or f["place"] not in dict(PLACES):
+        return draw, ["That is no way to draw a family."]
+    if f["plan"] == "walls" and (len(fields) < 2 or set(fields[1]["options"]) != {"N", "S"}):   # a range is a str: no set of N, S
+        errors.append("Along the walls, the second field’s codes are N and S.")
+    if f["plan"] != was["plan"] or "plan" in draw:
+        draw["plan"] = f["plan"]
+    for key, v in (("place", f["place"]), ("placeNote", f["place_note"])):
+        draw.pop(key, None)
+        if v:
+            draw[key] = v
+    if f["place"] == "stack":
+        sub = [d["key"] for d in fields[2:]]
+        st = dict(draw["stack"]) if isinstance(draw.get("stack"), dict) else {}
+        for key, v in (("row", f["stack_row"]), ("col", f["stack_col"])):
+            st.pop(key, None)
+            if v == NO_ROWS and key == "row":
+                st[key] = None
+            elif v in sub:
+                st[key] = v
+            elif v:
+                errors.append("A stack’s rows and columns are fields after the first two.")
+        draw.pop("stack", None)
+        if st:
+            draw["stack"] = st
+    return draw, errors
+
+
+def put_family(raw: dict, key: str, form: dict, new: bool = False, like: str = "") -> tuple[dict, list[str]]:
+    """The file with family ``key`` as the form has it — ``name``,
+    ``prefix``, ``group``, ``types`` (type ids, commas or spaces between),
+    ``fields`` (rows, ``parse_fields``), how it is drawn (``plan``,
+    ``place``, ``stack_row``, ``stack_col``, ``place_note``: ``_draw``)
+    and, for a family with a line-and-bay table, ``table``
+    (``parse_table``; the table is every family's that names it).
+    A ``new`` family may start as a copy of family ``like``: what the
+    form does not reach — its fields' ``alt`` options, its ``short``
+    walls, its ``bay`` and the rest of its ``draw`` — comes with it; its
+    prefix does not. ``(file, errors)``; with errors the file is unchanged."""
+    out, errors = json.loads(json.dumps(raw)), []
+    key = (key or "").strip().upper()
+    if not _FAM_RX.match(key):
+        return raw, ["A family’s code is capital letters and digits, a letter first."]
+    if new and key in out["families"]:
+        return raw, [f"There is a {key} family already."]
+    if not new and key not in out["families"]:
+        return raw, [f"There is no {key} family."]
+    if new and like and like not in out["families"]:
+        return raw, [f"There is no {like} family to start from."]
+    fam = out["families"].setdefault(key, json.loads(json.dumps(out["families"][like])) if new and like else {})
+    prefix = (form.get("prefix") or "").strip().upper() or key
+    if not _PREFIX_RX.match(prefix):
+        errors.append("A prefix is capital letters.")
+    types = [t for t in re.split(r"[\s,]+", (form.get("types") or "").upper()) if t]
+    errors += [f"{t} is no type id — a letter and 11 digits." for t in types if not PTID_RX.match(t)]
+    fields, ferr = parse_fields(form.get("fields"), fam.get("fields"))
+    errors += ferr
+    if not fields and not ferr:
+        errors.append("A family needs a field.")
+    draw, derr = _draw(fam.get("draw"), form, fields)
+    errors += [] if ferr else derr
+    bay = fam.get("bay") if isinstance(fam.get("bay"), dict) else None
+    if bay and bay.get("table"):
+        table, terr = parse_table(form.get("table") or "")
+        errors += terr
+        out.setdefault("tables", {})[str(bay["table"])] = table
+    if errors:
+        return raw, errors
+    fam.update(name=(form.get("name") or "").strip() or key, types=list(dict.fromkeys(types)), fields=fields)
+    fam.pop("prefix", None)
+    if prefix != key:
+        fam["prefix"] = prefix
+    if draw or "draw" in fam:
+        fam["draw"] = draw
+    group = (form.get("group") or "").strip() or group_of(raw, key) or "Other"
+    if group != group_of(raw, key):   # moved: off its group, to the end of the other — a group left empty goes
+        groups = [[g[0], [k for k in g[1] if k != key]] for g in out.get("groups") or [] if isinstance(g, list) and len(g) == 2]
+        there = next((g for g in groups if g[0] == group), None)
+        if there is None:
+            groups.append(there := [group, []])
+        there[1].append(key)
+        out["groups"] = [g for g in groups if g[1]]
+    return out, []
+
+
+def drop_family(raw: dict, key: str) -> dict:
+    out = json.loads(json.dumps(raw))
+    out["families"].pop(key, None)
+    out["groups"] = [g for g in ([g[0], [k for k in g[1] if k != key]] for g in out.get("groups") or []
+                                 if isinstance(g, list) and len(g) == 2) if g[1]]
+    return out
+
+
+def size(raw: dict) -> int:
+    """How many names the file would make, at most, without making them
+    — a range is counted by its ends — so that a slip in one ("01-2000000")
+    is refused before anything enumerates it."""
+    def n(o):
+        m = _RANGE_RX.match(o.strip()) if isinstance(o, str) else None
+        return max(0, int(m.group(2)) - int(m.group(1)) + 1) if m else len(o) if isinstance(o, dict) else 0
+    total = 0
+    for f in (raw.get("families") or {}).values():
+        k = 1
+        for d in (f.get("fields") or []) if isinstance(f, dict) else []:
+            k *= max(n(d.get("options")), n(d.get("alt"))) if isinstance(d, dict) else 0
+        total += k
+    return total
+
+
+def refusals(raw) -> list[str]:
+    """Why the file ``raw`` is no catalogue to save; [] when it is one.
+    The editor's Text tab can post anything, so what is not in the file's
+    shape is said to be no catalogue, not raised."""
+    try:
+        if isinstance(raw.get("families"), dict) and size(raw) > MAX_NAMES:
+            return [f"This would make {size(raw):,} names — a catalogue holds {MAX_NAMES:,} at most."]
+        cat = normalize(raw)
+        return problems(cat) if cat else ["This is no catalogue: it needs families."]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return ["This is no catalogue: a part of it is not in the file’s shape."]
+
+
+def body(raw: dict) -> dict:
+    """The file without the stamp a save adds — what two versions are compared by."""
+    return {k: v for k, v in raw.items() if k not in ("updated_by", "updated")}
+
+
+def change(old: dict, new: dict) -> dict:
+    """What a save of the file ``new`` over ``old`` does: the names it
+    ``adds`` and ``removes``, in their catalogue's order, and the parts of
+    the file that differ (``parts``: family codes, tables, "document",
+    "detector", "groups")."""
+    a, b = normalize(old), normalize(new)
+    was = [n for k in a["families"] for n in names(a, k)]
+    now = [n for k in b["families"] for n in names(b, k)]
+    was_set, now_set = set(was), set(now)
+    parts = [k for k in dict.fromkeys([*old.get("families", {}), *new.get("families", {})])
+             if old.get("families", {}).get(k) != new.get("families", {}).get(k)]
+    parts += [f"table {k}" for k in dict.fromkeys([*(old.get("tables") or {}), *(new.get("tables") or {})])
+              if (old.get("tables") or {}).get(k) != (new.get("tables") or {}).get(k)]
+    parts += [k for k in ("document", "detector", "groups") if old.get(k) != new.get(k)]
+    return {"adds": [n for n in now if n not in was_set], "removes": [n for n in was if n not in now_set], "parts": parts}
 
 
 # ---- items (#243) -------------------------------------------------------------

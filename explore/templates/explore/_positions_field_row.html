@@ -1,0 +1,7 @@
+{# One field of a family in the catalogue's editor (#244): key, label, options, note; its role on the drawing is written by the page's script. With r=None, the empty row "+ Field" adds. #}
+<div class="pe-fr"><span class="pe-role"></span><span class="btns">{% if can_edit %}<button type="button" class="pe-ib" data-mv="-1" title="Earlier in the name" aria-label="Move up">&uarr;</button><button type="button" class="pe-ib" data-mv="1" title="Later in the name" aria-label="Move down">&darr;</button><button type="button" class="pe-ib" data-rm title="Remove this field" aria-label="Remove field">&times;</button>{% endif %}</span>
+  <input type="text" name="f_key" class="mono" value="{{ r.key }}" placeholder="key" aria-label="Key" spellcheck="false" autocapitalize="none">
+  <input type="text" name="f_label" value="{{ r.label }}" placeholder="Label" aria-label="Label">
+  <input type="text" name="f_options" class="mono opt" value="{{ r.options }}" placeholder="01-20 or NN=North, NC=North Center" aria-label="Options" spellcheck="false">
+  <input type="text" name="f_note" class="note" value="{{ r.note }}" placeholder="note" aria-label="Note">
+</div>
