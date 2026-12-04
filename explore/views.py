@@ -2323,12 +2323,66 @@ def explore_type_items_view(request, part_type_id):
     })
 
 
-def _part_tree_rows(request, api, inst, cache: dict, kids: list[dict], level: int) -> list[dict]:
+def _part_tree_links(api, inst, pid: str, path: list[str], via: str) -> tuple[list[dict], str]:
+    """#254 (Hajime + Chao 2026-12-04): what a row of the Linked parts tree
+    opens to — every item ``pid`` is linked to, each a ``kind``:
+
+    - ``up``: the item it is inside (its ``/container``), first — Chao: "it
+      can also trace up to the parents". Not read for a row reached as a
+      plain part (``via`` ``part``): that one's container is the row above.
+      A cable's is its bundle; one that is among the cable's own connections
+      is no parent (the older row shape, ADR-0018) and is left out.
+    - ``part``: a sub-component; ``mount``: a cable whose END sits at one of
+      the item's positions.
+    - ``end``: for a cable, the device at each of its connected ENDs —
+      Hajime: "keep tracing when a cable is connected on both ends".
+
+    ``path`` is the branch from the page's item down to ``pid``. The item the
+    branch came from is left out; one further up the branch is listed but
+    cannot be opened again (``stop``) — his rule, by item, so a trace never
+    loops. One ``/subcomponents`` read, and the ``/container`` one. The note
+    is for a cable that leads no further."""
+    came = path[-2] if len(path) > 1 else ""
+    manifest = [m for m in current_manifest(api.get_subcomponents(pid).get("data") or []) if m["part_id"]]
+    peers = {m["part_id"] for m in manifest if m["peer"]}
+    kids = []
+    if via != "part":
+        try:
+            up = current_container(api.get_container(pid).get("data"))
+        except requests.RequestException:
+            up = None
+        if up and up["part_id"] and up["part_id"] != came and up["part_id"] not in peers:
+            at = up.get("functional_position")
+            kids.append({"part_id": up["part_id"], "type_name": up.get("type_name"), "kind": "up",
+                         "position": f"holds it at {at}" if at else "holds it"})
+    for m in manifest:
+        if m["part_id"] == came:
+            continue
+        at = m["functional_position"] or ""
+        if m["peer"]:
+            kind, position = "end", " → ".join(x for x in (m["via"], at) if x)
+        elif m["connection"]:
+            kind, position = "mount", " · ".join(x for x in (at, m["connection"]) if x)
+        else:
+            kind, position = "part", at
+        kids.append({"part_id": m["part_id"], "type_name": m["type_name"], "kind": kind, "position": position})
+    for k in kids:
+        k["stop"] = k["part_id"] in path
+    note = ""
+    if not any(k["kind"] == "end" for k in kids) and HierarchyNode.for_instance(inst).filter(
+            level=HierarchyNode.LEVEL_TYPE, part_type_id=pid.rsplit("-", 1)[0], category="cable").exists():
+        note = "No other end connected" if peers else "Not connected"
+    return kids, note
+
+
+def _part_tree_rows(request, api, inst, cache: dict, kids: list[dict], level: int, path=()) -> list[dict]:
     """#213 round 2 (Hajime's table 3): one level of an item's linked parts
     as rows — the manifest's type name and position, and each part's
     resources (``_item_resources``), the type's listing and schemas read
     once per type (``cache``), the records from the mirror in one query,
-    the posted summaries one images call per part."""
+    the posted summaries one images call per part. #254: a row carries how
+    it was reached (``kind``) and its branch (``path``), which its ▸ sends
+    back (``_part_tree_links``)."""
     pids = [k["part_id"] for k in kids]
     for k in kids:
         tid = k["part_id"].rsplit("-", 1)[0]
@@ -2343,7 +2397,8 @@ def _part_tree_rows(request, api, inst, cache: dict, kids: list[dict], level: in
         tid = k["part_id"].rsplit("-", 1)[0]
         res, tts = cache[tid]
         out.append({"pid": k["part_id"], "level": level, "label": k.get("type_name") or nm.get(tid) or tid,
-                    "position": k.get("functional_position") or "",
+                    "position": k.get("position") or k.get("functional_position") or "",
+                    "kind": k.get("kind") or "", "stop": bool(k.get("stop")), "path": ",".join([*path, k["part_id"]]),
                     **_item_resources(request, k["part_id"], res, tts, filled, es_posted)})
     return out
 
@@ -2358,7 +2413,10 @@ def explore_part_tree_view(request, part_id):
     time like the part page's Assembly card, so a top-level item never
     fans out into the whole detector (Chao). Live: one manifest read per
     expanded node, one listing and the schemas per new type; the
-    checklist records from the mirror."""
+    checklist records from the mirror. #254: a row opens to all the item
+    is linked to — its parts, a cable's other ENDs, the item it is inside
+    (``_part_tree_links``; ``&path=`` the row's branch, ``&via=`` how the
+    row was reached) — still one level a click."""
     inst = instance_of(request)
     page_url = _rev(request, "explore:part_tree", args=[part_id])
     try:
@@ -2377,15 +2435,19 @@ def explore_part_tree_view(request, part_id):
             level = max(1, min(int(request.GET.get("level") or 1), 30))
         except ValueError:
             level = 1
-        kids = [k for k in current_manifest(api.get_subcomponents(node).get("data") or []) if k["part_id"] and not k["peer"]]
-        return render(request, "explore/_part_tree_rows.html", {"rows": _part_tree_rows(request, api, inst, cache, kids, level)})
+        path = [p for p in (request.GET.get("path") or "").upper().split(",") if _POS_PID_RX.match(p)][-60:]
+        if not path or path[-1] != node:
+            path.append(node)
+        kids, note = _part_tree_links(api, inst, node, path, request.GET.get("via") or "part")
+        return render(request, "explore/_part_tree_rows.html", {
+            "rows": _part_tree_rows(request, api, inst, cache, kids, level, path), "note": note, "note_level": level})
     comp = api.get_component(part_id).get("data") or {}
     tid = part_id.rsplit("-", 1)[0]
-    kids = [k for k in current_manifest(api.get_subcomponents(part_id).get("data") or []) if k["part_id"] and not k["peer"]]
+    kids, note = _part_tree_links(api, inst, part_id, [part_id], "")
     root = _part_tree_rows(request, api, inst, cache, [{"part_id": part_id,
                                                         "type_name": (comp.get("component_type") or {}).get("name"),
                                                         "functional_position": ""}], 0)
-    rows = root + _part_tree_rows(request, api, inst, cache, kids, 1)
+    rows = root + _part_tree_rows(request, api, inst, cache, kids, 1, [part_id])
     return render(request, "explore/part_tree.html", {
         "active_nav": "hardware",
         "sidebar": navigation.sidebar_tree(inst, {}),
@@ -2397,6 +2459,7 @@ def explore_part_tree_view(request, part_id):
         "origin": _origin(request, inst),
         "rows": rows,
         "n_kids": len(kids),
+        "note": note, "note_level": 1,
     })
 
 

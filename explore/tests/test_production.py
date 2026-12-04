@@ -1230,12 +1230,12 @@ class PartTreePageTest(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertTemplateUsed(r, "explore/part_tree.html")
         self.assertIn("<h1>Linked parts <span", html)
-        self.assertIn("SiPM board · SN S1 · its sub-components", html)
+        self.assertIn("SiPM board · SN S1 · linked in HWDB, one level per ▸", html)
         # the item itself, then its direct sub-components (the unmounted one left out), each with its type's resources
-        self.assertIn(f'<tr data-level="0" data-pid="{self.ROOT}">', html)
+        self.assertIn(f'<tr data-path="{self.ROOT}" data-level="0" data-pid="{self.ROOT}">', html)
         self.assertIn(f'<a href="/hw/dev/part/{self.ROOT}/checklist/QC/" class="rs-open" title="No record yet — open to fill it">QC</a>', html)
         self.assertIn(f'<td class="cl-const"><a href="/hw/dev/part/{self.ROOT}/exec-summary/" class="rs-open" title="No summary posted yet — open to generate it">View summary</a></td>', html)
-        self.assertIn(f'<tr data-level="1" data-pid="{PDS}-00007">\n  <th scope="row" class="cl-rowlab" style="padding-left:18px;"><button type="button" class="ps-tog" aria-expanded="false" data-load="1" title="Its sub-components"></button><span class="rs-arrow" aria-hidden="true">&#8627;</span><a href="/hw/dev/part/{PDS}-00007/" title="The item’s page">PDS module</a><span class="rs-pos">Slot A</span></th>', html)
+        self.assertIn(f'<tr data-via="part" data-path="{self.ROOT},{PDS}-00007" data-level="1" data-pid="{PDS}-00007">\n  <th scope="row" class="cl-rowlab" style="padding-left:18px;"><button type="button" class="ps-tog" aria-expanded="false" data-load="1" title="Its sub-components"></button><span class="rs-arrow" aria-hidden="true">&#8627;</span><a href="/hw/dev/part/{PDS}-00007/" title="The item’s page">PDS module</a><span class="rs-pos">Slot A</span></th>', html)
         self.assertIn(f'<a href="/hw/dev/part/{PDS}-00007/checklist/Receiving/" title="Recorded 2026-09-04 — open to see or update it">Receiving<span class="rs-when">&#10003; 2026-09-04</span></a>', html)
         self.assertIn(f'<a href="/hw/dev/checklist/{PDS}/Assembly/">Assembly</a>', html)   # the type's procedure
         self.assertNotIn(f"{PDS}-00008", html)
@@ -1255,11 +1255,107 @@ class PartTreePageTest(TestCase):
             frag = r.content.decode()
         self.assertTemplateUsed(r, "explore/_part_tree_rows.html")
         self.assertNotIn("<html", frag)
-        self.assertIn(f'<tr data-level="2" data-pid="{SIPM}-00002">', frag)
+        self.assertIn(f'<tr data-via="part" data-path="{PDS}-00007,{SIPM}-00002" data-level="2" data-pid="{SIPM}-00002">', frag)   # no branch sent: the node alone
         self.assertIn('style="padding-left:36px;"', frag)
         self.assertIn(f'<a href="/hw/dev/part/{SIPM}-00002/checklist/QC/" class="rs-open"', frag)
         with m1, m2:
             self.assertEqual(self.client.get(f"{self.URL}?node={SIPM}-00002&level=3").content.decode().strip(), "")   # a leaf: no rows
+        self.assertEqual(api.get_container.call_count, 2)   # the page's own item, for each of the two page loads; a row reached as a part has the row above for its container
+
+    # #254: a row opens to all its item is linked to — through a cable to its other ENDs, and up to the item it is inside
+    CAB = "D08100400009"
+    C1, C2, C3 = f"{CAB}-00001", f"{CAB}-00002", f"{CAB}-00003"
+    FAR, BOX = f"{PDS}-00009", f"{PDS}-00050"
+
+    def _cabled(self):
+        _node(self.CAB, instance="dev", component_type_name="FC cable", category="cable")
+        api = self._api()
+        subs = {self.ROOT: [{"part_id": f"{PDS}-00007", "type_name": "PDS module", "functional_position": "Slot A"},
+                            {"part_id": f"{self.C1}.Near:1", "type_name": "FC cable", "functional_position": "Port 1"}],
+                # a cable's own rows are its connections: the device, its position, the cable's END : connector
+                self.C1: [{"part_id": f"{self.ROOT}.Port 1", "type_name": "SiPM board", "cable_connector": "Near:1"},
+                          {"part_id": f"{self.FAR}.Socket", "type_name": "PDS module", "cable_connector": "Far:1"}],
+                self.FAR: [{"part_id": f"{self.C1}.Far:1", "type_name": "FC cable", "functional_position": "Socket"},
+                           {"part_id": f"{self.C2}.Near:1", "type_name": "FC cable", "functional_position": "Socket 2"},
+                           {"part_id": f"{SIPM}-00003", "type_name": "SiPM board", "functional_position": "Sensor"}],
+                self.C2: [{"part_id": f"{self.FAR}.Socket 2", "type_name": "PDS module", "cable_connector": "Near:1"},
+                          {"part_id": f"{self.ROOT}.Port 2", "type_name": "SiPM board", "cable_connector": "Far:1"}],
+                self.C3: []}
+        inside = {self.ROOT: (self.BOX, "Bay 3"), self.FAR: (f"{PDS}-00060", ""), self.BOX: (f"{PDS}-00070", "Rack"),
+                  self.C2: (self.FAR, "")}   # the older row shape: a cable's "container" is one of its connections
+        api.get_subcomponents.side_effect = lambda pid: {"data": subs.get(pid, [])}
+        api.get_container.side_effect = lambda pid: {"data": [{"container": {"part_id": inside[pid][0], "component_type": {"name": "PDS module"}},
+                                                               "functional_position": inside[pid][1], "created": "2026-11-01"}] if pid in inside else []}
+        return api
+
+    def _open(self, api, node, path, via, level=2):
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            return self.client.get(f"{self.URL}?node={node}&level={level}&path={','.join(path)}&via={via}").content.decode()
+
+    def test_a_row_opens_up_to_its_container_and_through_a_cable(self):
+        api = self._cabled()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        # the item it is inside comes first; a part; a cable at one of its positions, with the cable's END
+        up, part, cable = (html.index(f'data-pid="{p}"') for p in (self.BOX, f"{PDS}-00007", self.C1))
+        self.assertLess(up, part)
+        self.assertLess(part, cable)
+        self.assertIn(f'<tr data-via="up" data-path="{self.ROOT},{self.BOX}" data-level="1" data-pid="{self.BOX}">', html)
+        self.assertIn('title="What it is linked to"></button><span class="rs-arrow" aria-hidden="true">&#8593;</span>', html)
+        self.assertIn('<span class="rs-pos">holds it at Bay 3</span>', html)
+        self.assertIn(f'<tr data-via="part" data-path="{self.ROOT},{PDS}-00007" data-level="1" data-pid="{PDS}-00007">', html)
+        self.assertIn(f'<tr data-via="mount" data-path="{self.ROOT},{self.C1}" data-level="1" data-pid="{self.C1}">', html)
+        self.assertIn('title="Its other ends"></button>', html)
+        self.assertIn('<span class="rs-pos">Port 1 · Near:1</span>', html)
+        self.assertEqual((api.get_subcomponents.call_count, api.get_container.call_count), (1, 1))
+        # the cable: the device at its other END; the one the branch came from is left out
+        frag = self._open(api, self.C1, [self.ROOT, self.C1], "mount")
+        self.assertIn(f'<tr data-via="end" data-path="{self.ROOT},{self.C1},{self.FAR}" data-level="2" data-pid="{self.FAR}">', frag)
+        self.assertIn('aria-hidden="true">&#8596;</span>', frag)
+        self.assertIn('<span class="rs-pos">Far:1 → Socket</span>', frag)
+        self.assertEqual(frag.count("<tr"), 1)
+        self.assertNotIn("rs-note", frag)
+        # that device: the item it is inside, its other cable and its part — not the cable the branch came by
+        frag = self._open(api, self.FAR, [self.ROOT, self.C1, self.FAR], "end", 3)
+        self.assertEqual([p for p in (f"{PDS}-00060", self.C2, f"{SIPM}-00003", self.C1) if f'data-pid="{p}"' in frag], [f"{PDS}-00060", self.C2, f"{SIPM}-00003"])
+        self.assertIn('<span class="rs-pos">holds it</span>', frag)
+        # its other cable leads back to the page's item, which cannot be opened again; the cable's "container" is a connection, no parent
+        frag = self._open(api, self.C2, [self.ROOT, self.C1, self.FAR, self.C2], "mount", 4)
+        self.assertEqual(frag.count("<tr"), 1)
+        self.assertIn(f'data-level="4" data-pid="{self.ROOT}">', frag)
+        self.assertIn('<span class="ps-tog ps-tog-none"></span><span class="rs-arrow" aria-hidden="true">&#8596;</span>', frag)
+        self.assertIn('<span class="rs-pos">Far:1 → Port 2 · already above</span>', frag)
+        self.assertNotIn("data-load", frag)
+        # up again from the item it is inside: that one's own container, and its parts without the one below
+        frag = self._open(api, self.BOX, [self.ROOT, self.BOX], "up")
+        self.assertIn(f'<tr data-via="up" data-path="{self.ROOT},{self.BOX},{PDS}-00070" data-level="2" data-pid="{PDS}-00070">', frag)
+        self.assertIn("holds it at Rack", frag)
+
+    def test_a_cable_that_leads_no_further_says_so(self):
+        api = self._cabled()
+        calls = api.get_container.call_count
+        frag = self._open(api, self.C3, [self.ROOT, self.C3], "part")   # a free cable, in a bundle
+        self.assertIn('<tr class="rs-note" data-level="2">', frag)
+        self.assertIn("Not connected", frag)
+        self.assertEqual(api.get_container.call_count, calls)   # reached as a part: no read of its container
+        api.get_subcomponents.side_effect = lambda pid: {"data": [{"part_id": f"{self.ROOT}.Port 1", "type_name": "SiPM board", "cable_connector": "Near:1"}]}
+        frag = self._open(api, self.C1, [self.ROOT, self.C1], "mount")
+        self.assertIn("No other end connected", frag)
+        self.assertEqual(frag.count("<tr"), 1)
+        # an item that is no cable and holds nothing: no rows, no line
+        api.get_subcomponents.side_effect = lambda pid: {"data": []}
+        self.assertEqual(self._open(api, f"{SIPM}-00002", [self.ROOT, f"{PDS}-00007", f"{SIPM}-00002"], "part", 3).strip(), "")
+        # the page of a cable itself: its connections, each to follow
+        api = self._cabled()
+        api.get_component.return_value = {"data": {"component_type": {"name": "FC cable"}}}
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(f"/hw/dev/part/{self.C1}/parts/").content.decode()
+        self.assertIn(f'<tr data-via="end" data-path="{self.C1},{self.ROOT}" data-level="1" data-pid="{self.ROOT}">', html)
+        self.assertIn(f'<tr data-via="end" data-path="{self.C1},{self.FAR}" data-level="1" data-pid="{self.FAR}">', html)
+        self.assertNotIn("Nothing linked to this item", html)
 
 
 class TypePageTest(TestCase):

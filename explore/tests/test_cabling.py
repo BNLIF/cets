@@ -613,6 +613,9 @@ class PartPageLinkTest(TestCase):
 
     def test_a_cables_own_page_does_not(self):
         self.assertNotIn(">Cable connections</a>", self._page(INSTALLED))
+        # #254: every item's page leads to its Linked parts page, which follows its cables and its containers
+        for pid in (FLANGE, INSTALLED):
+            self.assertIn(f'href="/hw/dev/part/{pid}/parts/" title="What this item is linked to', self._page(pid))
 
 
 class CablePictureTest(TestCase):

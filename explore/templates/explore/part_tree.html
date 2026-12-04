@@ -27,6 +27,7 @@
   .rs-table a.rs-open { color: var(--dim); }
   .rs-table a .rs-when { color: var(--good); font-family: var(--font-mono); font-size: 11.5px; margin-left: 4px; }
   .rs-table .ps-tog.rs-busy::before { content: "\00B7\00B7\00B7"; letter-spacing: -1px; }
+  .rs-table tr.rs-note th { font-weight: 400; color: var(--dim); }
 </style>
 {% include "explore/_checklist_style.html" %}
 
@@ -41,9 +42,9 @@
   </div>
   {% for m in messages %}<div class="es-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
   <h1>Linked parts <span class="mono" style="font-size:.7em; font-weight:400; color:var(--dim);">{{ part_id }}</span></h1>
-  <p class="es-sub">{{ type_name }}{% if serial %} · SN {{ serial }}{% endif %} · its sub-components as linked in HWDB, one level at a time — a row’s ▸ loads its own.</p>
+  <p class="es-sub">{{ type_name }}{% if serial %} · SN {{ serial }}{% endif %} · linked in HWDB, one level per ▸: its sub-components, a cable’s other ends (↔), the item it is inside (↑).</p>
 
-  {% if not n_kids %}<p class="ps-empty">No sub-components linked to this item.</p>{% endif %}
+  {% if not n_kids and not note %}<p class="ps-empty">Nothing linked to this item.</p>{% endif %}
   <div class="tbl-scroll"><table class="cl-table cl-gridlines ps-table rs-table" id="pt-table">
     <thead><tr><th>Linked hierarchy</th><th>Part ID</th><th>QA/QC checklists</th><th>Procedures</th><th>Exec summary</th></tr></thead>
     <tbody>{% include "explore/_part_tree_rows.html" %}</tbody>
@@ -66,7 +67,7 @@
     if (b.dataset.load) {
       if (b.classList.contains("rs-busy")) return;
       b.classList.add("rs-busy");
-      fetch(base + "?node=" + encodeURIComponent(tr.dataset.pid) + "&level=" + (+tr.dataset.level + 1), {headers: {"X-Requested-With": "fetch"}})
+      fetch(base + "?node=" + encodeURIComponent(tr.dataset.pid) + "&level=" + (+tr.dataset.level + 1) + "&path=" + encodeURIComponent(tr.dataset.path || "") + "&via=" + (tr.dataset.via || "part"), {headers: {"X-Requested-With": "fetch"}})
         .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
         .then(function (html) {
           b.classList.remove("rs-busy"); delete b.dataset.load;
