@@ -718,6 +718,23 @@ class CablingGuideTest(TestCase):
         H.objects.filter(part_type_id=WARM).delete()                                        # the mirror's word alone
         self.assertFalse(self._call("get", self.NAMES, {"cabling": 1}).json()["cabling_guide"])
 
+    def test_the_lazy_answer_lists_the_types_roles(self):
+        # Hajime 2026-12-04: the type page's Roles line — the roles the type lists, the account's own marked; one read with the guide's
+        inner = self.api.get_component_type.side_effect
+        self.api.get_component_type.side_effect = lambda t: {"data": {**inner(t)["data"], "roles": [{"id": 3, "name": "type-manager"}, {"id": 24, "name": "PDS-coordinator"}]}}
+        with mock.patch("explore.views._my_roles", return_value=[{"id": 24, "name": "PDS-coordinator"}]):
+            got = self._call("get", self.NAMES, {"roles": 1, "cabling": 1}).json()
+        self.assertEqual(got["roles"], [{"name": "type-manager", "mine": False}, {"name": "PDS-coordinator", "mine": True}])
+        self.assertTrue(got["cabling_guide"])
+        self.assertEqual(self.api.get_component_type.call_count, 1)
+        with mock.patch("explore.views._my_roles", return_value=None):   # the account's roles unknown: none marked
+            self.assertEqual(self._call("get", self.NAMES, {"roles": 1}).json()["roles"],
+                             [{"name": "type-manager", "mine": False}, {"name": "PDS-coordinator", "mine": False}])
+        self.api.get_component_type.side_effect = lambda t: {"data": {"roles": []}}
+        self.assertEqual(self._call("get", self.NAMES, {"roles": 1}).json(), {"checklists": [], "roles": []})   # a type that lists none
+        self.api.get_component_type.side_effect = requests.ConnectionError("down")
+        self.assertEqual(self._call("get", self.NAMES, {"roles": 1, "cabling": 1}).json(), {"checklists": [], "cabling_guide": False})   # not read: no line
+
     def test_the_answer_is_no_without_one_of_the_types_roles(self):
         inner = self.api.get_component_type.side_effect
         self.api.get_component_type.side_effect = lambda t: {"data": {**inner(t)["data"], "roles": [{"id": 3, "name": "type-manager"}]}}
@@ -736,7 +753,11 @@ class CablingGuideTest(TestCase):
         html = self.client.get(url).content.decode()
         self.assertIn(f'<dt id="cg-dt" hidden>Cabling</dt><dd id="cg-dd" class="span" hidden><a href="/hw/cables/picture/{sipm}/" target="_blank"', html)
         self.assertIn('>Cabling Guide <span aria-hidden="true">', html)
-        self.assertIn('(cgDd ? "?cabling=1" : "")', html)                                   # asked for only where the line is
+        self.assertIn('"?roles=1" + (cgDd ? "&cabling=1" : "")', html)                      # asked for only where the line is; the roles on every type's page
+        # Hajime 2026-12-04: the Roles pair, unseen until HWDB answers; Chao: on the Subcomponents line, its right half
+        self.assertIn('<dt id="ro-dt" class="ro-wait">Roles</dt><dd id="ro-dd" class="ro-wait" title="HWDB roles — an account needs one of them to create, edit, link or test this type’s items"></dd>', html)
+        self.assertIn('<dt>Subcomponents</dt><dd><a href=', html)
+        self.assertLess(html.index("<dt>Subcomponents</dt>"), html.index('<dt id="ro-dt"'))
         # Chao 2026-11-23: system and subsystem in one field, no Test events line
         self.assertIn('<dt>System</dt><dd>FD-VD TDE (57) <span class="crumbs-sep">›</span> Digital electronics (2)</dd>', html)
         self.assertNotIn("<dt>Subsystem</dt>", html)
@@ -745,6 +766,7 @@ class CablingGuideTest(TestCase):
         html = self.client.get(url).content.decode()
         self.assertNotIn('id="cg-dd"', html)
         self.assertIn('<dt>System</dt><dd class="span">FD-VD TDE (57) ', html)               # no Items cell beside it
+        self.assertIn('<dt id="ro-dt" hidden>Roles</dt><dd id="ro-dd" class="span" hidden title=', html)   # no Subcomponents line: the roles on a line of their own
         ConsortiumTypeOverride.objects.all().delete()
         with override_settings(HWDB_WRITE_INSTANCES=[]):
             self.assertNotIn('id="cg-dd"', self.client.get(url).content.decode())

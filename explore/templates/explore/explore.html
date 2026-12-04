@@ -85,6 +85,8 @@
   .panel-meta .linkish { font: inherit; color: var(--accent-ink); background: none; border: 0;
     padding: 0; cursor: pointer; text-decoration: underline; }
   .panel-meta dd.span { grid-column: 2 / -1; }
+  .panel-meta .ro-wait { visibility: hidden; }   /* the Roles pair before HWDB answers: in its cells, unseen */
+  @media (max-width: 700px) { .panel-meta .ro-wait { display: none; } }   /* one pair per line there: no empty line */
   .panel-meta .sep { color: var(--faint); margin: 0 6px; }
   /* the Plan row: a small table, a row per status tracker (Chao 2026-10-27) */
   .panel-meta table.pl-mini { border-collapse: collapse; font-size: 12px; margin: 1px 0 2px; }
@@ -224,8 +226,11 @@
         {% endif %}
         {# Anselmo 2026-12-01: what the type is made of, its subcomponents to the bottom — read from HWDB on its own page, so the mirror-only render shows a link and no count #}
         {# the editor's link sits here too (Chao 2026-12-01), for those who may use it; a cable type has no tree — its connectors are drawn below — so its line is the editor's alone #}
-        {% if not is_consortium %}{% if leaf.category != "cable" or can_edit_positions %}<dt>Subcomponents</dt><dd class="span">{% if leaf.category != "cable" %}<a href="{% url 'explore:type_tree' part_type_id=leaf.part_type_id %}" title="What an item of this type is made of — its subcomponents, and theirs">View tree</a>{% endif %}{% if can_edit_positions %}{% if leaf.category != "cable" %}<span class="sep">·</span>{% endif %}<a href="{% url 'explore:box_type' part_type_id=leaf.part_type_id %}" target="_blank" rel="noopener" title="Type-level change: add, edit or delete the type’s subcomponents (HWDB administrator flag), or clone it into a new type (architect flag)">&#9888; Edit <span aria-hidden="true">&#x2197;</span></a>{% endif %}</dd>{% endif %}{% endif %}
+        {% if not is_consortium %}{% if leaf.category != "cable" or can_edit_positions %}<dt>Subcomponents</dt><dd>{% if leaf.category != "cable" %}<a href="{% url 'explore:type_tree' part_type_id=leaf.part_type_id %}" title="What an item of this type is made of — its subcomponents, and theirs">View tree</a>{% endif %}{% if can_edit_positions %}{% if leaf.category != "cable" %}<span class="sep">·</span>{% endif %}<a href="{% url 'explore:box_type' part_type_id=leaf.part_type_id %}" target="_blank" rel="noopener" title="Type-level change: add, edit or delete the type’s subcomponents (HWDB administrator flag), or clone it into a new type (architect flag)">&#9888; Edit <span aria-hidden="true">&#x2197;</span></a>{% endif %}</dd>{% endif %}{% endif %}
         {# #110: fill-out links for the type's consortium checklists — each opens the PID chooser (scan / items table / new item). Filled lazily so the mirror-only render never waits on HWDB; no checklists = no row. #}
+        {# Hajime 2026-12-04: the HWDB roles the type lists — an account needs one of them for any write to its items; filled by the Checklists row's lazy request (?roles=1), the mirror holds none; the ones the account holds are bold with a tick. Chao, the same day: on the Subcomponents line, its right half — so until HWDB answers the pair keeps its cells, unseen (ro-wait), or the lines after it would move up into them; a type without a Subcomponents line has it as a line of its own, hidden until then #}
+        {% if is_consortium or leaf.category == "cable" and not can_edit_positions %}<dt id="ro-dt" hidden>Roles</dt><dd id="ro-dd" class="span" hidden title="HWDB roles — an account needs one of them to create, edit, link or test this type’s items"></dd>
+        {% else %}<dt id="ro-dt" class="ro-wait">Roles</dt><dd id="ro-dd" class="ro-wait" title="HWDB roles — an account needs one of them to create, edit, link or test this type’s items"></dd>{% endif %}
         <dt id="cl-names-dt" hidden>Checklists</dt><dd id="cl-names-dd" class="span" hidden
             data-names-url="{% url 'explore:checklist_names' part_type_id=leaf.part_type_id %}"
             data-open-url="{% url 'explore:type_checklist' part_type_id=leaf.part_type_id name='__N__' %}"></dd>
@@ -665,12 +670,21 @@
     });
     // #110: the Checklists row — filled after render so the page never waits
     // on HWDB; an empty list (no checklists, or FNAL not linked) keeps it hidden
-    var clDd = document.getElementById("cl-names-dd"), cgDd = document.getElementById("cg-dd");
-    if (clDd) fetch(clDd.getAttribute("data-names-url") + (cgDd ? "?cabling=1" : ""))
+    var clDd = document.getElementById("cl-names-dd"), cgDd = document.getElementById("cg-dd"), roDd = document.getElementById("ro-dd");
+    function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+    if (clDd) fetch(clDd.getAttribute("data-names-url") + "?roles=1" + (cgDd ? "&cabling=1" : ""))
         .then(function (r) { return r.json(); })
         .then(function (j) {
             var names = j.checklists || [];
             if (cgDd && j.cabling_guide) cgDd.hidden = document.getElementById("cg-dt").hidden = false;
+            // the Roles pair: shown once HWDB has answered; a type that lists none shows a dash
+            if (roDd && j.roles) {
+                roDd.innerHTML = j.roles.length ? j.roles.map(function (r) {
+                    return r.mine ? '<b title="Your account holds this role">' + esc(r.name) + ' &#10003;</b>' : esc(r.name);
+                }).join('<span class="sep">·</span> ') : "—";
+                var roDt = document.getElementById("ro-dt");
+                roDd.hidden = roDt.hidden = false; roDd.classList.remove("ro-wait"); roDt.classList.remove("ro-wait");
+            }
             if (!names.length) return;
             var open = clDd.getAttribute("data-open-url");
             clDd.innerHTML = names.map(function (n) {

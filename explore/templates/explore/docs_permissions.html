@@ -26,7 +26,7 @@
   <h1>Who may write what</h1>
   <p class="dd-sub">HWDB decides every write; the Explorer only warns before one it expects to be refused. An account has three
     things that matter: it is <b>active</b> (everyone who can sign in), it may hold the <b>administrator</b> and <b>architect</b> flags,
-    and it holds zero or more <b>roles</b>. A component type lists the roles that may write to it. The
+    and it holds zero or more <b>roles</b>. A component type lists the roles that may write to it. A type’s page shows them on its <b>Roles</b> line, read from HWDB as the page opens, the ones your account holds in bold with a tick. The
     <a href="https://dune.github.io/computing-HWDB/02-Introduction-HWDB/index.html" target="_blank" rel="noopener">training site</a>
     introduces the flags; the rules below are what the database applies.</p>
 
@@ -46,7 +46,7 @@
     <tr><td>Create a test type on a type</td><td>one of the type’s roles</td></tr>
     <tr><td>Edit a type (positions, connectors, roles, manufacturers)</td><td>the <b>administrator</b> flag</td></tr>
     <tr><td>Create a type or a subsystem</td><td>the <b>architect</b> flag</td></tr>
-    <tr><td>Grant a role, a flag, or add roles to a type</td><td>an HWDB administrator, in the <a href="{{ hwdb_ui_base }}" target="_blank" rel="noopener">HWDB web UI</a>; the Explorer cannot do it</td></tr>
+    <tr><td>Grant a role, a flag, or add roles to a type</td><td>an HWDB administrator, in the <a href="{{ hwdb_ui_base }}" target="_blank" rel="noopener">HWDB web UI</a>; the Explorer does one of these only — a production table’s <span class="dd-ui">Roles</span> page adds a role to the table’s types</td></tr>
   </table>
   <p>Roles are per instance: the development and production databases keep separate accounts, roles and flags. Holding the
     architect flag on dev says nothing about prod.</p>

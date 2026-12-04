@@ -7309,15 +7309,27 @@ def explore_checklist_names_view(request, part_type_id):
         return JsonResponse({"checklists": []})
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
     out = {"checklists": [r["name"] for r in checklistforms.active(api, part_type_id)]}
-    # #235: the type page's Cabling Guide link, asked for with ?cabling=1 — one read of the type's record:
-    # a position accepts a cable type (the mirror's word) and the account holds one of the type's roles
-    if request.GET.get("cabling"):
+    # one read of the type's record serves the two things asked of it:
+    # #235, ?cabling=1 — the type page's Cabling Guide link: a position accepts a cable type (the mirror's word)
+    # and the account holds one of the type's roles;
+    # Hajime 2026-12-04, ?roles=1 — the type page's Roles line: the roles the type lists, HWDB's gate on every
+    # write to its items, each marked when the account holds it (the mirror has no roles; the Item View was
+    # left out — Chao: "only add to type view. using live read"); left out of the answer when the read fails
+    if request.GET.get("cabling") or request.GET.get("roles"):
         try:
             record = api.get_component_type(part_type_id).get("data") or {}
-            out["cabling_guide"] = (cabling.takes_cables(inst, record.get("connectors") or {})
-                                    and _type_role_gate(request, inst, api, part_type_id, record) is None)
         except requests.RequestException:
-            out["cabling_guide"] = False
+            record = None
+        if request.GET.get("cabling"):
+            try:
+                out["cabling_guide"] = record is not None and (cabling.takes_cables(inst, record.get("connectors") or {})
+                                                               and _type_role_gate(request, inst, api, part_type_id, record) is None)
+            except requests.RequestException:
+                out["cabling_guide"] = False
+        if request.GET.get("roles") and record is not None:
+            mine = {r["id"] for r in _my_roles(request, inst, api) or []}
+            out["roles"] = [{"name": str(r.get("name") or r["id"]), "mine": r["id"] in mine}
+                            for r in record.get("roles") or [] if isinstance(r, dict) and r.get("id") is not None]
     return JsonResponse(out)
 
 
