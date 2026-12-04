@@ -40,6 +40,8 @@
   .pe-f input[type=text], .pe-f input[type=url], .pe-f textarea { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); width: 100%; box-sizing: border-box; }
   .pe-f input[readonly] { color: var(--dim); background: var(--page); }
   .pe-f textarea { font-family: var(--font-mono); font-size: 12.5px; min-height: 130px; resize: vertical; white-space: pre; }
+  .pe-check { align-self: end; padding-bottom: 5px; font-size: 13px; color: var(--body); }
+  .pe-check label { display: flex; gap: 6px; align-items: center; }
   .pe-f select { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); width: 100%; box-sizing: border-box; }
   /* a family: its form, and its picture — the positions page's drawing of what the form says */
   .pe-wb { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 12fr); gap: 18px; align-items: start; }
@@ -151,6 +153,7 @@
         <div class="pe-f half"><label for="pe-name">Name</label><input type="text" id="pe-name" name="name" value="{{ form.name }}"></div>
         <div class="pe-f half"><label for="pe-group">Group</label><input type="text" id="pe-group" name="group" value="{{ form.group }}" list="pe-groups"><datalist id="pe-groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist></div>
         <div class="pe-f half"><label for="pe-types">Component types</label><input type="text" id="pe-types" name="types" class="mono" value="{{ form.types }}" placeholder="D08100100001 D08100200001" spellcheck="false"></div>
+        <div class="half pe-check"><label><input type="checkbox" name="many" value="1"{% if form.many %} checked{% endif %}> Any item, many to a position</label></div>
         <div class="wide">
           <p class="pe-sec">Fields, in the name’s order</p>
           <div class="pe-rows" id="pe-rows">{% for r in form.fields %}{% include "explore/_positions_field_row.html" %}{% endfor %}</div>
@@ -277,13 +280,13 @@
         <td class="mono">{{ f.key }}</td>
         <td>{{ f.name }}</td>
         <td class="mono">{{ f.prefix }}</td>
-        <td class="mono">{{ f.types|join:" " }}</td>
+        <td class="mono">{% if f.many %}<span style="font-family: var(--font-sans); color: var(--dim);">any item</span>{% else %}{{ f.types|join:" " }}{% endif %}</td>
         <td>{{ f.fields }}</td>
         <td class="num">{{ f.n }}</td>
         <td class="act"><a href="{{ page_url }}?fam={{ f.key }}">{% if can_edit %}Edit{% else %}Open{% endif %}</a></td>
       </tr>{% endfor %}
     </table></div>
-    {% if can_edit %}<div class="pe-actions"><a class="btn btn-sm" href="{{ page_url }}?new=1">+ Family</a></div>{% endif %}
+    {% if can_edit %}<div class="pe-actions"><a class="btn btn-sm" href="{{ page_url }}?new=1">+ Family</a>{% if generic %}<form method="post" action="{{ page_url }}">{% csrf_token %}<input type="hidden" name="action" value="generic"><button type="submit" class="btn btn-sm" id="pe-generic" title="The cryostat as a grid of voxels that any item may be put at, many to a position">+ Generic: {{ generic|join:", " }}</button></form>{% endif %}</div>{% endif %}
     {% endif %}
     <p class="pe-file"><span class="mono">{{ file_name }}</span> on the type in HWDB</p>
   </div>

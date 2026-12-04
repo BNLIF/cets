@@ -7,7 +7,9 @@
    built here — and takes the family's component types and the items of the who-is-where table (D.dp.held). A drawn
    place may hold several positions (a bottom CRP its two halves, a PD string its eight modules). The kinds that
    are no family (DAQ racks, the HV extender), and every kind on a type without a catalogue, keep names and links
-   of their own, as before. */
+   of their own, as before.
+   #245: a catalogue with the voxel family (VOX, any item, many to a voxel — D.dp.many) has a grid to switch on:
+   the cryostat cut by the CRPs' rows and columns and into the family's levels, a voxel a position like the others. */
 (function(){
 "use strict";
 var D=JSON.parse(document.getElementById("im-data").textContent);
@@ -24,7 +26,8 @@ var KINDS=[
  {id:"pds",name:"Membrane PD string",fam:"PDW"},{id:"sst",name:"CRP support structure",fam:"SST"},{id:"tcrp",name:"Top CRP",fam:"TCRP"},{id:"cath",name:"Cathode module",fam:"CAT"},
  {id:"fc",name:"Field cage module",fam:"FCM"},{id:"bcrp",name:"Bottom CRP",fam:"BCRU"},{id:"bcru",name:"Bottom CRU (half CRP)",fam:"BCRU"}
 ];
-var DP=D.dp, HELD=DP?DP.held:{};   /* #247: the catalogue's families and who is where; null on a type without one */
+var DP=D.dp, HELD=DP?DP.held:{}, MANY=DP?(DP.many||{}):{};   /* #247: the catalogue's families and who is where; null on a type without one */
+if(DP&&DP.families.VOX&&DP.families.VOX.many) KINDS.push({id:"vox",name:"Voxel",fam:"VOX",many:true});
 var KBY={}; KINDS.forEach(function(k){ KBY[k.id]=k; k.pos=[]; k.dp=(DP&&k.fam&&DP.families[k.fam])||null; k.type=k.dp?"":(D.links[k.id]||""); });
 var ITEMS={}, statusNote="reading HWDB…";   /* type id → {position name: part id}, the page's status read for the kinds with a link of their own */
 function typeName(id){ return D.names[id]||""; }
@@ -39,9 +42,10 @@ function pos(kind,name,step,c,picks){ var k=KBY[kind], p={i:POS.length,name:name
   POS.push(p); k.pos.push(p); return p.i; }
 function pad(n){ return (n<10?"0":"")+n; }
 /* the item at each of the position's names ("" for none) */
-function pidsOf(p){ if(p.ids) return p.ids.map(function(id){ return HELD[id]||""; }); var t=KBY[p.kind].type; return [(t&&ITEMS[t]&&ITEMS[t][p.name])||""]; }
-function stOf(p){ var a=pidsOf(p), n=a.filter(Boolean).length; return !n?"pend":n===a.length?"inst":"part"; }
+function pidsOf(p){ if(KBY[p.kind].many) return MANY[p.ids[0]]||[]; if(p.ids) return p.ids.map(function(id){ return HELD[id]||""; }); var t=KBY[p.kind].type; return [(t&&ITEMS[t]&&ITEMS[t][p.name])||""]; }
+function stOf(p){ var a=pidsOf(p), n=a.filter(Boolean).length; if(KBY[p.kind].many) return n?"inst":"pend"; return !n?"pend":n===a.length?"inst":"part"; }
 var STL={inst:"Installed",pend:"Pending",part:"Part installed"};
+function nItems(n){ return n+" item"+(n===1?"":"s"); }
 
 var mode="status", sel=-1, T=0, cur=-1, playing=false, stopAt=END, dirty=true, openKind={}, pickKind="", pickType="";
 var reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -61,7 +65,7 @@ $("prev").addEventListener("click",function(){ setMode("plan"); goStep(Math.max(
 $("next").addEventListener("click",function(){ setMode("plan"); goStep(Math.min(N-1,cur+1)); });
 function showCap(){
   if(mode==="status"){
-    var c={inst:0,part:0,pend:0}; POS.forEach(function(p){c[stOf(p)]++});
+    var c={inst:0,part:0,pend:0}; POS.forEach(function(p){ if(!KBY[p.kind].many) c[stOf(p)]++; });
     $("cap").innerHTML='<div class="im-legend"><span><i class="im-sw" style="background:var(--good)"></i>Installed '+c.inst+'</span>'+(DP?'<span><i class="im-sw" style="background:var(--im-part)"></i>Part installed '+c.part+'</span>':"")+'<span><i class="im-sw" style="background:var(--surface-2)"></i>Pending '+c.pend+'</span><span><i class="im-sw" style="background:var(--im-pick)"></i>Selected</span>'+(statusNote?'<span class="im-none">'+esc(statusNote)+"</span>":"")+"</div>";
     chips.forEach(function(ch){ ch.classList.remove("done"); ch.removeAttribute("aria-current"); });
   } else {
@@ -195,8 +199,35 @@ for(i=0;i<19;i++)for(j=0;j<4;j++){ var b0=rowT(i)+rowDur*(.15+.2*j), bp=[rowX(i)
 n=0; [1,2].forEach(function(jj){ [-.73,.73].forEach(function(dx,h){ var c0=12.62+n*.08; n++; var bp=[rowX(19)+dx,.3,colZ(jj)];
   add(gCRP,{p:bp,s:[1.44,.12,3.3],f:[-5,3,-colZ(jj)*.8],t0:c0,t1:c0+.1,step:12,pos:pos("bcru","BCRU "+rc(19,jj)+(h?"b":"a"),12,bp,[pad(20),COL[jj],h?"B1":"B2"])}); }); });   /* B1 is the east half */
 
+/* #245: the voxels — rows and columns the CRPs', the outer ones out to the walls; levels the family's: 0 the 3 m above the roof, the others
+   the cryostat in equal heights from the roof down (five put the middle one at the cathode). Drawn with the grid on alone: the lattice, the voxels of the level shown (faint), and of every level those holding an item or picked */
+var VOX=KBY.vox, gridOn=false, gridLvl=0, lattice=null;
+if(VOX){ (function(){
+  var lv=[], key, c, l, xb=[], zb=[], yb=[], ys=[], pts=[], nIn, kIn=0;
+  for(key in VOX.dp.index){ c=key.split("|")[2]; if(lv.indexOf(c)<0) lv.push(c); }
+  for(i=0;i<=20;i++) xb.push(i===0?hx:i===20?-hx:30-3*i);
+  for(j=0;j<=4;j++) zb.push(j===0?-hz:j===4?hz:-6.75+3.375*j);
+  nIn=lv.filter(function(c){ return c!=="0"; }).length;
+  lv.forEach(function(c){ var b=c==="0"?[H+4,H+1]:[H-H*kIn/nIn,H-H*(kIn+1)/nIn]; if(c!=="0") kIn++; yb.push(b);
+    b.forEach(function(y){ if(ys.indexOf(y)<0) ys.push(y); }); });
+  VOX.levels=lv; VOX.inside=nIn; gridLvl=lv[0]==="0"&&lv.length>1?1:0;
+  /* drawn over the model, not hidden by it: the grid is a way to read the volume, and the roof's equipment would cover it */
+  function over(c,o){ var g=group(BOX,c,new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:o,depthWrite:false,depthTest:false})); g.over=1; return g; }
+  var gSoft=over(0x6f8fc8,.2), gFull=over(0x3f8a55,.62);
+  for(i=0;i<20;i++)for(j=0;j<4;j++)for(l=0;l<lv.length;l++){
+    if(!VOX.dp.index[pad(i+1)+"|"+COL[j]+"|"+lv[l]]) continue;
+    var ctr=[(xb[i]+xb[i+1])/2,(yb[l][0]+yb[l][1])/2,(zb[j]+zb[j+1])/2], sz=[xb[i]-xb[i+1],yb[l][0]-yb[l][1],zb[j+1]-zb[j]], sc=[sz[0]-.16,sz[1]-.16,sz[2]-.16];
+    p=pos("vox","",-1,ctr,[pad(i+1),COL[j],lv[l]]); POS[p].size=sz; POS[p].lvl=l;
+    add(gSoft,{p:ctr,s:sc,vox:1,pos:p}); add(gFull,{p:ctr,s:sc,vox:2,pos:p}); }
+  xb.forEach(function(x){ ys.forEach(function(y){ pts.push(x,y,-hz,x,y,hz); }); zb.forEach(function(z){ yb.forEach(function(b){ pts.push(x,b[1],z,x,b[0],z); }); }); });
+  zb.forEach(function(z){ ys.forEach(function(y){ pts.push(-hx,y,z,hx,y,z); }); });
+  var geo=new THREE.BufferGeometry(); geo.setAttribute("position",new THREE.Float32BufferAttribute(pts,3));
+  lattice=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color:0x1c1812,transparent:true,opacity:.3,depthTest:false})); lattice.renderOrder=4; lattice.visible=false; scene.add(lattice);
+})(); }
+
 var meshes=[];
 groups.forEach(function(g){ g.mesh=new THREE.InstancedMesh(g.geo,g.mat,g.specs.length); g.mesh.frustumCulled=false; g.mesh.userData.g=g;
+  if(g.over) g.mesh.renderOrder=5;
   for(var q=0;q<g.specs.length;q++) g.mesh.setColorAt(q,g.base); scene.add(g.mesh); meshes.push(g.mesh); });
 
 /* ---------- camera ---------- */
@@ -223,7 +254,7 @@ function endPtr(e){ var q=ptrs[e.pointerId]; delete ptrs[e.pointerId]; lastPinch
   if(q&&q.moved<5&&e.type==="pointerup"&&q.b===0){
     var rct=canvas.getBoundingClientRect(); ndc.set((e.clientX-rct.left)/rct.width*2-1,-((e.clientY-rct.top)/rct.height)*2+1);
     ray.setFromCamera(ndc,camera); var hits=ray.intersectObjects(meshes,false), found=-1;
-    for(var h=0;h<hits.length;h++){ var s=hits[h].object.userData.g.specs[hits[h].instanceId]; if(s&&s.vis&&s.pos>=0){ found=s.pos; break; } }
+    for(var h=0;h<hits.length;h++){ var s=hits[h].object.userData.g.specs[hits[h].instanceId]; if(s&&s.vis&&s.pos>=0&&(s.vox||found<0)){ found=s.pos; if(s.vox||!gridOn) break; } }   /* with the grid on a click is a voxel's, whatever part is in front */
     select(found,false);
   } }
 canvas.addEventListener("pointerup",endPtr); canvas.addEventListener("pointercancel",endPtr);
@@ -241,7 +272,8 @@ function apply(){
   var status=mode==="status";
   for(var gi=0;gi<groups.length;gi++){ var g=groups[gi],me=g.mesh;
     for(var q=0;q<g.specs.length;q++){ var s=g.specs[q],x=s.p[0],y=s.p[1],z=s.p[2],sy=s.s[1],col=g.base;
-      if(status){
+      if(s.vox){ var full=s.pos===sel||stOf(POS[s.pos])==="inst"; s.vis=gridOn&&(s.vox===2?full:!full&&POS[s.pos].lvl===gridLvl); }
+      else if(status){
         s.vis=s.pos>=0||(!s.floor&&!s.lift&&s.step<=6);
         if(s.pos>=0) col=cSt[stOf(POS[s.pos])];
       } else {
@@ -271,6 +303,16 @@ function cutaway(){ var c=camera.position;
   var see=roofUser===null?(mode==="status"||cur>=3):roofUser;
   if(see!==roofSee){ roofSee=see; $("roof").setAttribute("aria-pressed",String(see)); }
   fade(mRoof,see,.13); }
+/* the grid's switch and its levels; a voxel picked from the list or the address switches it on at its level */
+function setGrid(on,l){ if(!VOX)return; gridOn=on; if(l!==undefined) gridLvl=l; lattice.visible=on; dirty=true;
+  $("vox").setAttribute("aria-pressed",String(on)); $("lvls").hidden=!on;
+  [].forEach.call($("lvls").querySelectorAll("button"),function(b,q){ b.setAttribute("aria-pressed",String(q===gridLvl)); });
+  if(!on&&sel>=0&&KBY[POS[sel].kind].many) select(-1,false); }
+function lvlSay(c,q){ var k=q-(VOX.levels[0]==="0"?1:0), n=VOX.inside; return c==="0"?" · above the roof":k===0?" · top":k===n-1?" · bottom":n%2&&k===(n-1)/2?" · middle":""; }
+if(VOX){ $("grid").hidden=false;
+  $("lvls").innerHTML='<span class="im-note">Level</span>'+VOX.levels.map(function(c,q){ return '<button type="button" class="btn btn-sm" data-l="'+q+'" aria-pressed="false" title="Level '+esc(c)+lvlSay(c,q)+'">'+esc(c)+"</button>"; }).join("");
+  $("vox").addEventListener("click",function(){ setGrid(!gridOn); });
+  $("lvls").addEventListener("click",function(e){ var b=e.target.closest("button"); if(b) setGrid(true,+b.dataset.l); }); }
 var roofUser=null, roofSee=null;
 $("roof").addEventListener("click",function(){ roofUser=!roofSee; });
 var cw=0,ch=0;
@@ -285,7 +327,8 @@ function frame(now){ var dt=last===null?0:Math.min(.1,(now-last)/1000); last=now
 
 /* ---------- side panel ---------- */
 function select(i,fly){ sel=i; dirty=true;
-  if(i>=0){ var p=POS[i]; openKind[p.kind]=true; if(fly) goal={t:new THREE.Vector3(p.c[0],p.c[1],p.c[2]),r:30*fit(),th:cam.th,ph:cam.ph}; }
+  if(i>=0&&KBY[POS[i].kind].many) setGrid(true,POS[i].lvl);
+  if(i>=0){ var p=POS[i]; openKind[p.kind]=true; if(fly) goal={t:new THREE.Vector3(p.c[0],p.c[1],p.c[2]),r:(p.size?58:30)*fit(),th:cam.th,ph:cam.ph}; }
   renderSel(); renderKinds();
   if(i>=0&&!fly){ var el=document.querySelector('.im-plist button[aria-current="true"]'); if(el&&el.scrollIntoView) el.scrollIntoView({block:"nearest"}); } }
 function typeLink(t){ return '<a class="im-tid" href="'+D.type_url+t+'">'+t+"</a> "+esc(typeName(t)); }
@@ -294,6 +337,12 @@ function posUrl(id){ return DP.url+"?pos="+encodeURIComponent(id); }
 function renderSel(){
   if(sel<0){ $("sel").innerHTML=""; return; }
   var p=POS[sel],k=KBY[p.kind],pids=pidsOf(p),ts=typesOf(k),n=pids.filter(Boolean).length,many=pids.length>1;
+  if(k.many){ $("sel").innerHTML='<div class="im-card"><div class="im-nm">'+esc(p.name)+'</div><dl class="im-kv">'+
+    "<dt>Kind</dt><dd>"+esc(k.name)+"</dd>"+
+    '<dt>Size</dt><dd title="Along the rows × across the columns × height">'+p.size[0].toFixed(1)+" × "+p.size[2].toFixed(1)+" × "+p.size[1].toFixed(1)+" m</dd>"+
+    "<dt>Items</dt><dd>"+(n||'<span class="im-none">none yet</span>')+"</dd></dl>"+
+    (n?'<ul class="im-ids im-many">'+pids.map(function(pid){ return "<li>"+itemLink(pid)+"</li>"; }).join("")+"</ul>":"")+
+    '<a href="'+posUrl(p.ids[0])+'">Open in Detector Positions ▸</a></div>'; return; }
   $("sel").innerHTML='<div class="im-card"><div class="im-nm">'+esc(p.name)+'</div><dl class="im-kv">'+
     "<dt>Kind</dt><dd>"+esc(k.name)+"</dd>"+
     "<dt>Type</dt><dd>"+(ts.length?ts.map(typeLink).join("<br>"):'<span class="im-none">not linked</span>')+"</dd>"+
@@ -313,15 +362,15 @@ function renderKinds(){
     if(q&&!list.length)list=k.pos;
     var op=!!openKind[k.id]||(!!q&&list.length<k.pos.length), inst=0, tot=0, ts=typesOf(k);
     k.pos.forEach(function(p){ var a=pidsOf(p); tot+=a.length; inst+=a.filter(Boolean).length; });   /* counted in positions: a place of several counts each */
-    h+='<div class="im-kind"><div class="im-krow"><button class="im-tog" type="button" data-open="'+k.id+'" aria-expanded="'+op+'" aria-label="Show positions of '+esc(k.name)+'">'+(op?"▾":"▸")+'</button><span class="im-kname">'+esc(k.name)+'</span><span class="im-kcount">'+inst+" / "+tot+'</span><div class="im-klink">'+
-      (ts.length?ts.map(function(t){ return (D.can_edit?'<button class="im-tchip" type="button" data-pick="'+k.id+'" data-t="'+t+'" title="'+(k.dp?"Remove this type, or add another":"Change the linked type")+'">'+t+"</button>":'<span class="im-tid">'+t+"</span>")+"<span>"+esc(typeName(t))+"</span>"; }).join("")
+    h+='<div class="im-kind"><div class="im-krow"><button class="im-tog" type="button" data-open="'+k.id+'" aria-expanded="'+op+'" aria-label="Show positions of '+esc(k.name)+'">'+(op?"▾":"▸")+'</button><span class="im-kname">'+esc(k.name)+'</span><span class="im-kcount">'+(k.many?nItems(inst):inst+" / "+tot)+'</span><div class="im-klink">'+
+      (k.many?'<span class="im-none">any item</span>':ts.length?ts.map(function(t){ return (D.can_edit?'<button class="im-tchip" type="button" data-pick="'+k.id+'" data-t="'+t+'" title="'+(k.dp?"Remove this type, or add another":"Change the linked type")+'">'+t+"</button>":'<span class="im-tid">'+t+"</span>")+"<span>"+esc(typeName(t))+"</span>"; }).join("")
                :'<span class="im-none">no HWDB type</span>'+(D.can_edit?'<button class="btn btn-sm" type="button" data-pick="'+k.id+'">Link type</button>':""))+"</div>";
     if(pickKind===k.id){
       h+='<div class="im-pick"><input type="search" id="im-tq" placeholder="Type name or ID" aria-label="Find a component type"><ul id="im-tlist"></ul>'+(pickType?'<button class="btn btn-sm" type="button" data-unlink="'+k.id+'" data-t="'+pickType+'" style="justify-self:start">Remove link</button>':"")+"</div>";
     }
     h+="</div>";
     if(op){ h+='<ul class="im-plist">'+list.map(function(p){ var st=stOf(p), a=pidsOf(p);
-      return '<li><button type="button" data-pos="'+p.i+'" aria-current="'+(p.i===sel)+'"><i class="im-dot" style="background:var(--'+(st==="inst"?"good":st==="part"?"im-part":"surface-2")+')"></i><span>'+esc(p.name)+'</span><span class="im-none">'+(st==="inst"?"installed":st==="part"?a.filter(Boolean).length+" of "+a.length:"")+"</span></button></li>"; }).join("")+"</ul>"; }
+      return '<li><button type="button" data-pos="'+p.i+'" aria-current="'+(p.i===sel)+'"><i class="im-dot" style="background:var(--'+(st==="inst"?"good":st==="part"?"im-part":"surface-2")+')"></i><span>'+esc(p.name)+'</span><span class="im-none">'+(k.many?(a.length?nItems(a.length):""):st==="inst"?"installed":st==="part"?a.filter(Boolean).length+" of "+a.length:"")+"</span></button></li>"; }).join("")+"</ul>"; }
     h+="</div>";
   });
   $("kinds").innerHTML=h||'<p class="im-note" style="padding:8px">No position matches.</p>';
@@ -331,8 +380,8 @@ function renderRest(){
   if(!DP)return; var used={}, h="";
   KINDS.forEach(function(k){ if(k.dp) used[k.fam]=1; });
   DP.order.forEach(function(key){ var f=DP.families[key], n=0, tot=0, c; if(used[key])return;
-    for(c in f.index){ tot++; if(HELD[f.index[c]]) n++; }
-    h+='<a href="'+DP.url+"?fam="+key+'"><span>'+esc(f.name)+'</span><span class="im-kcount">'+n+" / "+tot+"</span></a>"; });
+    for(c in f.index){ tot++; n+=f.many?(MANY[f.index[c]]||[]).length:HELD[f.index[c]]?1:0; }
+    h+='<a href="'+DP.url+"?fam="+key+'"><span>'+esc(f.name)+'</span><span class="im-kcount">'+(f.many?nItems(n):n+" / "+tot)+"</span></a>"; });
   $("rest").innerHTML=h;
 }
 /* the type picker: the instant search's types, off the mirror */
@@ -389,7 +438,7 @@ function refreshTable(){
   if(!DP)return; var b=$("refresh"); if(b)b.disabled=true; statusNote="reading HWDB…"; showCap();
   post(DP.url,{action:"refresh"}).then(function(j){
     if(b)b.disabled=false;
-    if(j.held) HELD=j.held;
+    if(j.held){ HELD=j.held; MANY=j.many||{}; }
     statusNote=j.held?((j.failed||[]).length?"not read: "+j.failed.join(", "):""):(j.error||"HWDB could not be read"); redraw(); });
 }
 if($("refresh")) $("refresh").addEventListener("click",refreshTable);

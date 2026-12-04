@@ -22,6 +22,10 @@
   #im-stage { position: relative; min-height: 260px; overflow: hidden; background: var(--bg); }
   #im-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
   .im-roof { position: absolute; top: 10px; right: 10px; } .im-roof[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .im-grid { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; max-width: calc(100% - 170px); }
+  .im-grid > span { display: flex; gap: 4px; align-items: center; } .im-grid [hidden] { display: none; }
+  .im-grid .btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .im-ids.im-many { max-height: 190px; overflow: auto; }
   .im-hint { position: absolute; left: 12px; bottom: 8px; font-size: 12px; color: var(--dim); pointer-events: none; }
   #im-nogl[hidden] { display: none; }
   #im-nogl { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: var(--bg); }
@@ -96,6 +100,7 @@
       <div id="im-stage">
         <canvas id="im-gl" aria-label="3D model of the FD-VD cryostat. Drag to orbit, scroll to zoom, click a part to select its position."></canvas>
         <button type="button" class="btn btn-sm im-roof" id="im-roof" aria-pressed="false">See-through roof</button>
+        <div class="im-grid" id="im-grid" hidden><button type="button" class="btn btn-sm" id="im-vox" aria-pressed="false">Voxel grid</button><span id="im-lvls" role="group" aria-label="Level" hidden></span></div>
         <div class="im-hint">Drag to orbit · scroll to zoom · right-drag to pan · click a part</div>
         <div id="im-nogl" hidden>This model needs WebGL, which is not available in this browser.</div>
       </div>

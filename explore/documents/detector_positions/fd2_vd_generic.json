@@ -1,0 +1,49 @@
+{
+ "group": "Generic",
+ "families": {
+  "VOX": {
+   "name": "Voxel",
+   "many": true,
+   "types": [],
+   "fields": [
+    {
+     "key": "row",
+     "label": "Row",
+     "options": "01-20",
+     "note": "01 = furthest from the TCO; 3.0 m each"
+    },
+    {
+     "key": "col",
+     "label": "Column",
+     "options": {
+      "NN": "North",
+      "NC": "North Center",
+      "SC": "South Center",
+      "SS": "South"
+     },
+     "note": "3.4 m each"
+    },
+    {
+     "key": "level",
+     "label": "Level",
+     "options": {
+      "0": "above the roof",
+      "1": "top",
+      "2": "upper",
+      "3": "middle (cathode)",
+      "4": "lower",
+      "5": "bottom"
+     },
+     "note": "0 = above the roof; 1 to 5 in the cryostat, 2.8 m each, 3 at the cathode"
+    }
+   ],
+   "draw": {
+    "plan": "grid",
+    "place": "stack",
+    "stack": {
+     "row": "level"
+    }
+   }
+  }
+ }
+}

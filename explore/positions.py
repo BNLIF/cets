@@ -51,6 +51,7 @@ from .models import DetectorPositionItem, DetectorPositions
 
 PTID_RX = production.PTID_RX
 SEEDS = {"fd2_vd": "FD2-VD (EDMS 3327126 v1.0)"}   # seed file → what the offer calls it
+GENERIC = {"2": "fd2_vd_generic"}                   # detector digit → the file of its generic families (#245)
 _SEED_DIR = Path(__file__).parent / "documents" / "detector_positions"
 MAX_NAMES = 50_000          # names a catalogue may make (FD2-VD: 4,825) — what an edit is held to (``size``)
 KEY = "Detector Position"   # in an item's Item Specs DATA — the name is not yet agreed with Hajime
@@ -66,6 +67,30 @@ def file_name(part_type_id: str) -> str:
 
 def seed(name: str) -> dict:
     return json.loads((_SEED_DIR / f"{name}.json").read_text())
+
+
+def with_generic(raw: dict) -> dict:
+    """#245: the file with its detector's generic families in it — the
+    voxels any item may be put at, many to one (``"many": true``),
+    which no convention names: the cryostat cut by the CRPs' rows and
+    columns and into levels from the roof down, the middle one the
+    cathode's, and a level above the roof — in a group of
+    their own at the end; a family the file has already is left as it
+    is. The file itself when its detector has none."""
+    det = raw.get("detector") if isinstance(raw.get("detector"), dict) else {}
+    name = GENERIC.get(str(det.get("digit") or ""))
+    if not name:
+        return raw
+    gen = seed(name)
+    add = {k: f for k, f in gen["families"].items() if k not in raw.get("families", {})}
+    if not add:
+        return raw
+    groups = [list(g) for g in raw.get("groups") or []]
+    there = next((g for g in groups if g[0] == gen["group"]), None)
+    if there is None:
+        groups.append(there := [gen["group"], []])
+    there[1] = [*there[1], *add]
+    return {**raw, "families": {**raw["families"], **add}, "groups": groups}
 
 
 # ---- the file → a catalogue ---------------------------------------------------
@@ -104,6 +129,7 @@ def normalize(raw) -> dict | None:
             "bay": bay and {"at": int(bay.get("at") or 0), "by": [str(k) for k in bay.get("by") or []],
                             "table": str(bay.get("table") or "")},
             "types": [t for t in (str(v).strip().upper() for v in f.get("types") or []) if PTID_RX.match(t)],
+            "many": bool(f.get("many")),   # #245: any item may be put at its positions, many to one
             "draw": f.get("draw") if isinstance(f.get("draw"), dict) else {},
         }
     groups, seen = [], set()
@@ -451,6 +477,7 @@ def _draw(old, form: dict, fields: list[dict]) -> tuple[dict, list[str]]:
 def put_family(raw: dict, key: str, form: dict, new: bool = False, like: str = "") -> tuple[dict, list[str]]:
     """The file with family ``key`` as the form has it — ``name``,
     ``prefix``, ``group``, ``types`` (type ids, commas or spaces between),
+    ``many`` (any item, many to a position: #245),
     ``fields`` (rows, ``parse_fields``), how it is drawn (``plan``,
     ``place``, ``stack_row``, ``stack_col``, ``place_note``: ``_draw``)
     and, for a family with a line-and-bay table, ``table``
@@ -489,6 +516,9 @@ def put_family(raw: dict, key: str, form: dict, new: bool = False, like: str = "
     if errors:
         return raw, errors
     fam.update(name=(form.get("name") or "").strip() or key, types=list(dict.fromkeys(types)), fields=fields)
+    fam.pop("many", None)
+    if form.get("many"):
+        fam["many"] = True
     fam.pop("prefix", None)
     if prefix != key:
         fam["prefix"] = prefix
@@ -542,6 +572,11 @@ def refusals(raw) -> list[str]:
         return ["This is no catalogue: a part of it is not in the file’s shape."]
 
 
+def generic_names(cat: dict) -> list[str]:
+    """Every position any item may take (#245)."""
+    return [n for k, f in cat["families"].items() if f["many"] for n in names(cat, k)]
+
+
 def body(raw: dict) -> dict:
     """The file without the stamp a save adds — what two versions are compared by."""
     return {k: v for k, v in raw.items() if k not in ("updated_by", "updated")}
@@ -571,19 +606,29 @@ def types_of(cat: dict) -> list[str]:
     return list(dict.fromkeys(t for f in cat["families"].values() for t in f["types"]))
 
 
-def families_of(cat: dict, part_type_id: str) -> list[str]:
-    return [k for g in cat["groups"] for k in g[1] if part_type_id in cat["families"][k]["types"]]
+def families_of(cat: dict, part_type_id: str, generic: bool = False) -> list[str]:
+    """The families that take the type; with ``generic``, after them the
+    ones any item may be put at (#245)."""
+    keys, fams = [k for g in cat["groups"] for k in g[1]], cat["families"]
+    own = [k for k in keys if part_type_id in fams[k]["types"]]
+    return own + ([k for k in keys if fams[k]["many"] and k not in own] if generic else [])
 
 
-def detector_of(inst: str, part_type_id: str) -> str:
+def detector_of(inst: str, part_type_id: str, generic: bool = False) -> str:
     """The detector type whose catalogue has a family taking this type,
-    "" for none — off the local copies, read as stored."""
+    "" for none — off the local copies, read as stored. With ``generic``,
+    failing that, the detector whose catalogue has positions any item may
+    take — when one catalogue has them: between two, the type does not
+    say which."""
+    any_item = []
     for row in DetectorPositions.for_instance(inst).order_by("part_type_id"):
         fams = row.data.get("families") if isinstance(row.data, dict) else None
-        if any(isinstance(f, dict) and part_type_id in (f.get("types") or [])
-               for f in (fams.values() if isinstance(fams, dict) else [])):
+        fams = [f for f in (fams.values() if isinstance(fams, dict) else []) if isinstance(f, dict)]
+        if any(part_type_id in (f.get("types") or []) for f in fams):
             return row.part_type_id
-    return ""
+        if any(f.get("many") for f in fams):
+            any_item.append(row.part_type_id)
+    return any_item[0] if generic and len(any_item) == 1 else ""
 
 
 def position_of(comp: dict) -> str:
@@ -622,28 +667,40 @@ def clear(inst: str, detector: str, part_id: str) -> None:
     DetectorPositionItem.objects.filter(instance=inst, detector=detector, part_id=part_id).delete()
 
 
-def rebuild(inst: str, detector: str, found: dict) -> None:
+def rebuild(inst: str, detector: str, found: dict, items: dict | None = None) -> None:
     """The table as HWDB has it: ``found`` is ``{type id: held(...)}``; a
     type that could not be read (None) keeps its rows. Rows of types no
-    family takes any more go."""
+    family takes any more go — but for ``items`` (#245), ``{part id:
+    position}`` of items of such types (none of ``found``'s) read one by
+    one, which sit at positions any item may take: one that names a
+    position has its row, one that could not be read (None) keeps the
+    row it had."""
+    items = items or {}
     rows = DetectorPositionItem.objects.filter(instance=inst, detector=detector)
-    rows.exclude(part_type_id__in=[t for t, got in found.items() if got is None]).delete()
+    (rows.exclude(part_type_id__in=[t for t, got in found.items() if got is None])
+         .exclude(part_id__in=[pid for pid, name in items.items() if name is None]).delete())
     DetectorPositionItem.objects.bulk_create(
         [DetectorPositionItem(instance=inst, detector=detector, part_id=pid, position=name, part_type_id=t)
-         for t, got in found.items() if got is not None for pid, name in dict(got).items()])
+         for t, got in found.items() if got is not None for pid, name in dict(got).items()]
+        + [DetectorPositionItem(instance=inst, detector=detector, part_id=pid, position=name, part_type_id=pid.rsplit("-", 1)[0])
+           for pid, name in items.items() if name])
 
 
 def state(cat: dict, inst: str, detector: str) -> dict:
     """Who is where, for the pages: ``held`` ``{position: part id}`` of
     the catalogue's names; ``twice`` the positions more than one item
     names (the first by part id holds it), ``unknown`` the items naming
-    what the catalogue does not have."""
-    known = {n for k in cat["families"] for n in names(cat, k)}
-    out = {"held": {}, "twice": {}, "unknown": []}
+    what the catalogue does not have; ``many`` ``{position: [part ids]}``
+    of the positions any item may take (#245), which are in neither of
+    the first two."""
+    known = {n: f["many"] for k, f in cat["families"].items() for n in names(cat, k)}
+    out = {"held": {}, "twice": {}, "unknown": [], "many": {}}
     for pid, name in (DetectorPositionItem.for_instance(inst).filter(detector=detector)
                       .order_by("part_id").values_list("part_id", "position")):
         if name not in known:
             out["unknown"].append({"part_id": pid, "position": name})
+        elif known[name]:
+            out["many"].setdefault(name, []).append(pid)
         elif name in out["held"]:
             out["twice"].setdefault(name, [out["held"][name]]).append(pid)
         else:

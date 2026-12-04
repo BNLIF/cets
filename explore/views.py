@@ -1302,6 +1302,7 @@ def explore_installation_units_view(request, part_type_id, group=""):
 
 _POS_PID_RX = re.compile(r"^[A-Z]\d{11}-\d{5}$")
 _POS_ITEMS = 50   # items the Install dialog lists at a time
+_POS_REREAD = 300  # items of unlinked types a Refresh from HWDB reads one by one (#245)
 
 
 def _label_sheets() -> dict:
@@ -1326,11 +1327,12 @@ def _position_labels(request, api, inst, part_type_id, cat) -> HttpResponse:
     g = request.GET
     _show, code, sheet = _label_options(g)
     asked = [n for n in (x.strip() for x in (g.get("labels") or "").split(",")) if n][:500]
-    held = positions.state(cat, inst, part_type_id)["held"]
+    st = positions.state(cat, inst, part_type_id)
     own = (g.get("pid") or "").strip().upper()
     if len(asked) == 1 and _POS_PID_RX.match(own) and not positions.parse(cat, asked[0])[2]:
-        held = {**held, asked[0]: own}
-    pairs = [(n, held[n]) for n in asked if n in held]
+        pairs = [(asked[0], own)]
+    else:   # the item at each position; at one any item may take (#245), every item there
+        pairs = [(n, pid) for n in asked for pid in ([st["held"][n]] if n in st["held"] else st["many"].get(n, []))]
     nm = production.names(inst, sorted({pid[:12] for _n, pid in pairs}))
     jobs = [cabling.label_job(pid, nm.get(pid[:12]) or "", [n], "both", code, bool(g.get("name")), sheet) for n, pid in pairs]
     if g.get("preview"):
@@ -1369,19 +1371,21 @@ def _checklist_position(request, inst, part_id) -> dict | None:
     """#248: what a checklist's detector position field needs for an item
     — ``detector`` (the type whose catalogue takes the item's type),
     ``cat``, the positions it may take (``free``: the families of its
-    type, less those another item holds), where it is now (``at``) and
-    the positions page's ``url``. None when no catalogue takes the type.
-    Off the local copy and the who-is-where table."""
+    type, less those another item holds, then the positions any item may
+    take, #245), where it is now (``at``) and the positions page's
+    ``url``. None when no catalogue takes the type. Off the local copy
+    and the who-is-where table."""
     ptid = part_id.rsplit("-", 1)[0]
-    detector = positions.detector_of(inst, ptid)
+    detector = positions.detector_of(inst, ptid, generic=True)
     cat = positions.cached(inst, detector) if detector else None
     if not cat:
         return None
-    held = positions.state(cat, inst, detector)["held"]
+    st = positions.state(cat, inst, detector)
+    held = st["held"]
     return {"detector": detector, "cat": cat,
-            "free": [n for k in positions.families_of(cat, ptid) for n in positions.names(cat, k)
-                     if held.get(n, part_id) == part_id],
-            "at": next((n for n, pid in held.items() if pid == part_id), ""),
+            "free": [n for k in positions.families_of(cat, ptid, generic=True) for n in positions.names(cat, k)
+                     if cat["families"][k]["many"] or held.get(n, part_id) == part_id],
+            "at": next((n for n, pid in held.items() if pid == part_id), "") or next((n for n, pids in st["many"].items() if part_id in pids), ""),
             "url": _rev(request, "explore:installation_positions", args=[detector])}
 
 
@@ -1454,9 +1458,10 @@ def _positions_place(request, api, inst, part_type_id, cat):
     written or dropped, the rest as read, and the table told. Gated on the
     item's type's roles, as any write of the item. Install is refused for
     a type the family does not take and for a position another item
-    holds; an item that HWDB has at another position is asked about first
-    (``{"at": …}``) and moved with ``move=1``. Every answer past the
-    item's read carries ``positions.state``."""
+    holds — neither for a family any item may be put at, many to a
+    position (#245); an item that HWDB has at another position is asked
+    about first (``{"at": …}``) and moved with ``move=1``. Every answer
+    past the item's read carries ``positions.state``."""
     pid, removing = (request.POST.get("part_id") or "").strip().upper(), request.POST.get("action") == "remove"
     if not _POS_PID_RX.match(pid):
         return JsonResponse({"error": "Not a PID"}, status=400)
@@ -1464,7 +1469,7 @@ def _positions_place(request, api, inst, part_type_id, cat):
     if err:
         return JsonResponse({"error": err}, status=400)
     name, fam, ptid = positions.name_of(cat, key, picks), cat["families"][key], pid.rsplit("-", 1)[0]
-    if not removing and ptid not in fam["types"]:
+    if not removing and not fam["many"] and ptid not in fam["types"]:
         return JsonResponse({"error": f"{pid} is not of a type {fam['name']} takes"}, status=400)
     gate = _type_role_gate(request, inst, api, ptid)
     if gate:
@@ -1491,8 +1496,8 @@ def _positions_place(request, api, inst, part_type_id, cat):
         positions.clear(inst, part_type_id, pid)
         activity.log(inst, ActivityEvent.KIND_SPEC, f"{pid} removed from {name}", part_id=pid, part_type_id=ptid, actor=actor)
         return answer(ok=True)
-    holder = (DetectorPositionItem.for_instance(inst).filter(detector=part_type_id, position=name)
-              .exclude(part_id=pid).values_list("part_id", flat=True).first())
+    holder = None if fam["many"] else (DetectorPositionItem.for_instance(inst).filter(detector=part_type_id, position=name)
+                                       .exclude(part_id=pid).values_list("part_id", flat=True).first())
     if holder:
         return answer(409, error=f"{name} is held by {holder}")
     if now == name:   # HWDB has it there already: the table was behind
@@ -1564,7 +1569,12 @@ def explore_installation_positions_view(request, part_type_id):
         if action == "refresh":   # a read of HWDB into the local table: anyone signed in
             tids = positions.types_of(cat)
             got = parts.fetch_map(api, positions.held, tids)
-            positions.rebuild(inst, part_type_id, {t: got.get(t) for t in tids})
+            # #245: the items of other types at the positions any item may take — no type's listing has them, so each
+            # the table knows is read by itself (the first _POS_REREAD; the rest keep their rows as they are)
+            rest = list(DetectorPositionItem.for_instance(inst).filter(detector=part_type_id, position__in=positions.generic_names(cat))
+                        .exclude(part_type_id__in=tids).order_by("part_id").values_list("part_id", flat=True))
+            read = parts.fetch_map(api, lambda c, pid: positions.position_of(c.get_component(pid).get("data") or {}), rest[:_POS_REREAD])
+            positions.rebuild(inst, part_type_id, {t: got.get(t) for t in tids}, {pid: read.get(pid) for pid in rest})
             return JsonResponse({"ok": True, **positions.state(cat, inst, part_type_id),
                                  "failed": [t for t in tids if got.get(t) is None]})
         if not writable:
@@ -1635,7 +1645,7 @@ _POS_SHOWN = 300   # names a preview lists of those a save adds or removes
 
 def _positions_family_form(post) -> dict:
     """The editor's family form as ``positions.put_family`` takes it: its fields a row each."""
-    form = {k: post[k] for k in ("name", "prefix", "group", "types", "table", "plan", "place", "stack_row", "stack_col", "place_note") if k in post}
+    form = {k: post[k] for k in ("name", "prefix", "group", "types", "many", "table", "plan", "place", "stack_row", "stack_col", "place_note") if k in post}
     cols = ("key", "label", "options", "note")
     form["fields"] = [dict(zip(cols, r)) for r in zip(*(post.getlist(f"f_{k}") for k in cols))]
     return form
@@ -1741,6 +1751,8 @@ def explore_installation_positions_edit_view(request, part_type_id):
             preview = None if errors else _check(new)
         elif action == "remove" and post.get("key") in raw["families"]:
             preview = _check(positions.drop_family(raw, post["key"]))
+        elif action == "generic":   # #245: the detector's generic families, those the file lacks
+            preview = _check(positions.with_generic(raw))
         elif action == "document":
             new = {**raw, "document": {"name": (post.get("doc_name") or "").strip(), "url": (post.get("doc_url") or "").strip()}}
             preview = _check(new)
@@ -1803,7 +1815,7 @@ def explore_installation_positions_edit_view(request, part_type_id):
     if (fam is not None or adding) and form is None:
         f = src or {}
         form = {"name": "" if like else f.get("name", ""), "prefix": "" if like else f.get("prefix", ""), "group": positions.group_of(raw, like or fam_key),
-                "types": " ".join(f.get("types") or []), "fields": positions.field_rows(f.get("fields")),
+                "types": " ".join(f.get("types") or []), "many": "1" if f.get("many") else "", "fields": positions.field_rows(f.get("fields")),
                 "table": positions.table_text((raw.get("tables") or {}).get(bay_table)), **positions.draw_form(f.get("draw"))}
     return render(request, "explore/installation_positions_edit.html", {
         "active_nav": "installation",
@@ -1816,13 +1828,14 @@ def explore_installation_positions_edit_view(request, part_type_id):
         "mode": "preview" if preview else "family" if (fam is not None or adding) else "text" if as_text else "list",
         "fam_key": fam_key, "adding": adding, "form": form, "like": like,
         "plans": positions.PLANS, "places": positions.PLACES, "no_rows": positions.NO_ROWS,
+        "generic": [k for k in positions.with_generic(raw)["families"] if k not in raw["families"]],   # #245: what "+ Generic" would add
         "picture": _positions_picture(raw, fam_key if fam is not None else like),   # a new family's: the one it starts from, until it has a code
         "bay_table": bay_table,
         "bay_shared": [k for k, f in raw["families"].items()
                        if (adding or k != fam_key) and isinstance(f.get("bay"), dict) and f["bay"].get("table") == bay_table] if bay_table else [],
         "groups": [gr[0] for gr in cat["groups"]],
         "families": [{"group": gr[0], "key": k, "name": cat["families"][k]["name"], "prefix": cat["families"][k]["prefix"],
-                      "types": cat["families"][k]["types"], "n": len(positions.names(cat, k)),
+                      "types": cat["families"][k]["types"], "many": cat["families"][k]["many"], "n": len(positions.names(cat, k)),
                       "fields": ", ".join(d["label"] for d in cat["families"][k]["fields"])}
                      for gr in cat["groups"] for k in gr[1]],
         "document": cat["document"],
@@ -1926,10 +1939,11 @@ def explore_installation_map_view(request, part_type_id):
     positions_url = _rev(request, "explore:installation_positions", args=[part_type_id])
     cat, dp = positions.cached(inst, part_type_id), None
     if cat:
-        held = positions.state(cat, inst, part_type_id)["held"]
-        dp = {"url": positions_url, "held": held, "order": [k for g in cat["groups"] for k in g[1]], "families": {}}
+        st = positions.state(cat, inst, part_type_id)
+        dp = {"url": positions_url, "held": st["held"], "many": st["many"],   # many: who is at the positions any item may take (#245)
+              "order": [k for g in cat["groups"] for k in g[1]], "families": {}}
         for key, fam in cat["families"].items():   # every family's names, the undrawn ones' for their counts
-            dp["families"][key] = {"name": fam["name"], "types": fam["types"], "index": positions.index(cat, key)}
+            dp["families"][key] = {"name": fam["name"], "types": fam["types"], "many": fam["many"], "index": positions.index(cat, key)}
     types = list(links.values()) + (positions.types_of(cat) if cat else [])
     return render(request, "explore/installation_map.html", {
         "active_nav": "installation",
@@ -3835,7 +3849,7 @@ def explore_part_view(request, part_id):
     can_edit_item = inst in settings.HWDB_WRITE_INSTANCES
     editing = can_edit_item and request.GET.get("edit") == "1"
     # #243: the Detector Positions page of the detector whose catalogue takes this item's type
-    detector = positions.detector_of(inst, ptid)
+    detector = positions.detector_of(inst, ptid, generic=True)   # #245: or the one with positions any item may take
     positions_url = _rev(request, "explore:installation_positions", args=[detector]) if detector else ""
     # single-item twins of the sheet uploader (Chao 2026-09-25): ?test=1 posts one
     # test record from a JSON file or pasted JSON, ?attach=1 attaches files

@@ -354,7 +354,7 @@ def summary(rows: list[dict]) -> dict:
 
 MAP_PAGES = 4   # listing calls (500 items each) a linked type's positions are read from
 # #247: the families of a Detector Positions catalogue the drawing draws — installation-map.js, KINDS' fam
-MAP_FAMILIES = ("BPP", "TEP", "PDW", "SST", "TCRP", "CAT", "FCM", "BCRU")
+MAP_FAMILIES = ("BPP", "TEP", "PDW", "SST", "TCRP", "CAT", "FCM", "BCRU", "VOX")   # VOX: the voxels any item may be at (#245)
 
 
 def map_name(part_type_id: str) -> str:

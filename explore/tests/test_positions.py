@@ -7,7 +7,8 @@ item's Specs, the who-is-where table and its rebuild from HWDB, the item
 page's row; for the 3D map's names (#247); and for the installation
 plan (#248): the positions counted per component, the Units table's
 Position column, the checklist field that records a position, Install
-handing over to the plan's checklist; for the labels (#250); and for the
+handing over to the plan's checklist; for the labels (#250); for the
+positions any item may take, many to one (#245); and for the
 catalogue's editor (#244): a family as a form and back, the preview of a
 change, what refuses one, a save with its reason, a version restored.
 HWDB is mocked.
@@ -341,7 +342,7 @@ class ItemsEngineTest(TestCase):
         for pid, name in ((BOX1, P1), (BOX2, P1), (BOX3, "CEB_299XX")):
             positions.place("dev", DET, pid, name)
         self.assertEqual(positions.state(cat, "dev", DET), {
-            "held": {P1: BOX1}, "twice": {P1: [BOX1, BOX2]}, "unknown": [{"part_id": BOX3, "position": "CEB_299XX"}]})
+            "held": {P1: BOX1}, "twice": {P1: [BOX1, BOX2]}, "unknown": [{"part_id": BOX3, "position": "CEB_299XX"}], "many": {}})
 
     def test_detector_of_a_linked_type(self):
         positions.cache("dev", DET, _linked(), "img1")
@@ -400,7 +401,7 @@ class ItemsPageTest(TestCase):
     def test_install_writes_the_specs_key_and_the_table(self):
         api = _items_api({BOX1: {"Serial": "kept"}})
         resp = self._go(api, {"action": "install", "part_id": BOX1, "position": "ceb 203ncb206"})   # read loosely
-        self.assertEqual(resp.json(), {"ok": True, "moved": "", "held": {P1: BOX1}, "twice": {}, "unknown": []})
+        self.assertEqual(resp.json(), {"ok": True, "moved": "", "held": {P1: BOX1}, "twice": {}, "unknown": [], "many": {}})
         self.assertEqual(api.specs[BOX1], {"Serial": "kept", positions.KEY: P1})
         row = DetectorPositionItem.objects.get()
         self.assertEqual((row.detector, row.position, row.part_id, row.part_type_id, row.set_by), (DET, P1, BOX1, CEB_T, "w"))
@@ -453,7 +454,7 @@ class ItemsPageTest(TestCase):
         positions.place("dev", DET, f"{CEB_T}-00009", P2)                        # gone in HWDB since
         resp = self._go(api, {"action": "refresh"})
         self.assertEqual(resp.json(), {"ok": True, "failed": [], "held": {P1: BOX1}, "twice": {P1: [BOX1, BOX2]},
-                                       "unknown": [{"part_id": BOX3, "position": "CEB_299XX"}]})
+                                       "unknown": [{"part_id": BOX3, "position": "CEB_299XX"}], "many": {}})
         # a listing that fails keeps the type's rows and says so
         api._make_request.side_effect = requests.ConnectionError("down")
         resp = self._go(api, {"action": "refresh"})
@@ -553,7 +554,7 @@ class MapTest(TestCase):
         from explore import installation
         js = open(finders.find("explore/installation-map.js")).read()
         self.assertEqual(set(re.findall(r'fam:"([A-Z]+)"', js)), set(installation.MAP_FAMILIES))
-        cat = positions.normalize(positions.seed("fd2_vd"))
+        cat = positions.normalize(positions.with_generic(positions.seed("fd2_vd")))   # with the voxels, which no convention names (#245)
         self.assertLessEqual(set(installation.MAP_FAMILIES), set(cat["families"]))
 
     def test_positions_page_knows_the_drawn_families(self):
@@ -809,7 +810,7 @@ def _form(raw, key, **change):
     """Family ``key`` as the editor's form shows it."""
     f = raw["families"][key]
     return {"name": f["name"], "prefix": f.get("prefix", ""), "group": positions.group_of(raw, key),
-            "types": " ".join(f.get("types") or []), "fields": positions.field_rows(f["fields"]),
+            "types": " ".join(f.get("types") or []), "many": "1" if f.get("many") else "", "fields": positions.field_rows(f["fields"]),
             "table": positions.table_text((raw.get("tables") or {}).get((f.get("bay") or {}).get("table"))),
             **positions.draw_form(f.get("draw")), **change}
 
@@ -1185,3 +1186,186 @@ class EditPageTest(TestCase):
         self.assertIn('id="pe-rm" data-at="CEB" data-what="1920 positions">Remove family</button>', html)
         self.assertIn('<dialog class="rm-dlg" id="rm-dlg"', html)
         self.assertNotIn("rm-dlg", self._go(_api([("img1", self.raw)]), get="?new=1").content.decode())   # a new family has nothing to remove
+
+
+# ---- positions any item may take (#245) -----------------------------------------
+
+CABLE1, CABLE2 = "D08100500001-00001", "D08100500001-00002"   # a type no family takes
+G1, G2 = "VOX_207NN1", "VOX_207NN4"   # two voxels of one column: under the roof, under the cathode
+
+
+def _generic():
+    return positions.with_generic(_linked())
+
+
+class GenericEngineTest(TestCase):
+    def test_the_generic_families_are_added_once_in_a_group_of_their_own(self):
+        raw = _linked()
+        new = positions.with_generic(raw)
+        cat = positions.normalize(new)
+        self.assertEqual(new["groups"][-1], ["Generic", ["VOX"]])
+        self.assertEqual(new["groups"][:-1], raw["groups"])
+        self.assertEqual((cat["families"]["VOX"]["many"], len(positions.names(cat, "VOX"))), (True, 480))   # 20 rows, 4 columns, 6 levels: above the roof, and five in the cryostat
+        self.assertEqual((positions.names(cat, "VOX")[0], positions.names(cat, "VOX")[-1]), ("VOX_201NN0", "VOX_220SS5"))
+        self.assertEqual(positions.problems(cat), [])
+        self.assertEqual(positions.parse(cat, "vox 207 nn 1")[:2], ("VOX", {"row": "07", "col": "NN", "level": "1"}))
+        self.assertEqual(positions.index(cat, "VOX")["07|NN|1"], G1)   # what the 3D map finds a voxel by
+        self.assertIs(positions.with_generic(new), new)
+        self.assertEqual(len(positions.generic_names(cat)), 480)
+        self.assertFalse(any(f["many"] for f in positions.normalize(raw)["families"].values()))
+        # a file that has one of them keeps its own; a detector without generic families is left alone
+        mine = copy.deepcopy(raw)
+        mine["families"]["VOX"] = {"name": "Mine", "fields": [{"key": "n", "options": "1-2"}]}
+        self.assertIs(positions.with_generic(mine), mine)
+        other = {**raw, "detector": {"name": "FD1-HD", "digit": "1"}}
+        self.assertIs(positions.with_generic(other), other)
+
+    def test_any_type_goes_to_them_after_its_own_families(self):
+        cat = positions.normalize(_generic())
+        self.assertEqual(positions.families_of(cat, CEB_T), ["CEB"])                       # the plan's count: its own alone
+        self.assertEqual(positions.families_of(cat, CEB_T, generic=True), ["CEB", "VOX"])
+        self.assertEqual(positions.families_of(cat, "D08100500001", generic=True), ["VOX"])
+        self.assertEqual(positions.families_of(cat, "D08100500001"), [])
+        self.assertEqual(positions.types_of(cat), [CEB_T])
+
+    def test_which_detector_an_item_of_any_type_goes_to(self):
+        positions.cache("dev", DET, _linked(), "a")
+        self.assertEqual((positions.detector_of("dev", CEB_T, generic=True), positions.detector_of("dev", "D08100500001", generic=True)), (DET, ""))
+        positions.cache("dev", DET, _generic(), "b")
+        self.assertEqual((positions.detector_of("dev", "D08100500001", generic=True), positions.detector_of("dev", "D08100500001")), (DET, ""))
+        positions.cache("dev", "Z00100600009", positions.with_generic(positions.seed("fd2_vd")), "c")   # a second detector with them: which is not said
+        self.assertEqual((positions.detector_of("dev", "D08100500001", generic=True), positions.detector_of("dev", CEB_T, generic=True)), ("", DET))
+
+    def test_many_items_at_one_position_are_no_problem(self):
+        cat = positions.normalize(_generic())
+        for pid, name in ((BOX1, P1), (BOX2, P1), (BOX3, G1), (CABLE1, G1), (CABLE2, G2)):
+            positions.place("dev", DET, pid, name)
+        self.assertEqual(positions.state(cat, "dev", DET), {"held": {P1: BOX1}, "twice": {P1: [BOX1, BOX2]}, "unknown": [],
+                                                            "many": {G1: [BOX3, CABLE1], G2: [CABLE2]}})
+
+    def test_the_family_form_says_many(self):
+        raw = _generic()
+        self.assertEqual(positions.put_family(raw, "VOX", _form(raw, "VOX")), (raw, []))
+        one, _ = positions.put_family(raw, "VOX", _form(raw, "VOX", many=""))
+        self.assertNotIn("many", one["families"]["VOX"])
+        many, _ = positions.put_family(raw, "SST", _form(raw, "SST", many="1"))
+        self.assertIs(many["families"]["SST"]["many"], True)
+        self.assertEqual(positions.change(raw, many), {"adds": [], "removes": [], "parts": ["SST"]})
+
+
+class GenericPageTest(TestCase):
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user("w", "w@w.io", "pw"))
+        positions.cache("dev", DET, _generic(), "img1")
+
+    def _go(self, api, post=None, get="", url=PAGE):
+        m1, m2 = _mocked(api)
+        with m1, m2, mock.patch("explore.views._my_roles", return_value=None):
+            return self.client.post(url, post) if post is not None else self.client.get(url + get)
+
+    def _api(self, specs=None):
+        return _items_api(specs if specs is not None else {}, stored=[("img1", _generic())])
+
+    def test_items_of_any_type_share_a_position(self):
+        api = self._api()
+        for pid in (CABLE1, BOX1, CABLE2):
+            resp = self._go(api, {"action": "install", "part_id": pid, "position": "vox 207nn1"})
+            self.assertEqual((resp.status_code, resp.json().get("ok")), (200, True), (pid, resp.json()))
+        self.assertEqual(resp.json()["many"], {G1: [BOX1, CABLE1, CABLE2]})
+        self.assertEqual((resp.json()["held"], resp.json()["twice"]), ({}, {}))
+        self.assertEqual({pid: d[positions.KEY] for pid, d in api.specs.items()}, {CABLE1: G1, BOX1: G1, CABLE2: G1})
+        self.assertIn(f"{CABLE1} installed at {G1}", [e.summary for e in ActivityEvent.objects.all()])
+        # one name an item: to a second segment it is asked about, then moved; a family of its own still refuses another type
+        resp = self._go(api, {"action": "install", "part_id": CABLE2, "position": G2})
+        self.assertEqual(resp.json()["at"], G1)
+        resp = self._go(api, {"action": "install", "part_id": CABLE2, "position": G2, "move": "1"})
+        self.assertEqual(resp.json()["many"], {G1: [BOX1, CABLE1], G2: [CABLE2]})
+        self.assertEqual(self._go(api, {"action": "install", "part_id": CABLE1, "position": P1}).status_code, 400)
+        # Remove names the item
+        resp = self._go(api, {"action": "remove", "part_id": CABLE1, "position": G1})
+        self.assertEqual((resp.json()["ok"], resp.json()["many"]), (True, {G1: [BOX1], G2: [CABLE2]}))
+        self.assertNotIn(positions.KEY, api.specs[CABLE1])
+
+    def test_the_page_carries_who_is_at_them(self):
+        positions.place("dev", DET, CABLE1, G1)
+        positions.place("dev", DET, BOX1, G1)
+        resp = self._go(self._api(), get=f"?pos={G1}")
+        page = resp.context["page"]
+        self.assertEqual((page["many"], page["held"], page["cat"]["families"]["VOX"]["many"], page["cat"]["families"]["CEB"]["many"]),
+                         ({G1: [BOX1, CABLE1]}, {}, True, False))
+        self.assertEqual((resp.context["n_families"], resp.context["n_positions"]), (22, 5305))
+
+    def test_refresh_reads_the_items_no_types_listing_has(self):
+        # the table: a cable at a roof segment (its type is no family's), one HWDB has moved, one HWDB has taken off, one that cannot be read
+        specs = {BOX1: {positions.KEY: G1}, CABLE1: {positions.KEY: G1}, CABLE2: {positions.KEY: G2}, "D08100500001-00003": {}}
+        api = self._api(specs)
+        for pid, name in ((CABLE1, G1), (CABLE2, G1), ("D08100500001-00003", G1), ("D08100500001-00004", G2), ("D08100600001-00001", P2)):
+            positions.place("dev", DET, pid, name)
+        was = api.get_component.side_effect
+
+        def get(pid):
+            if pid.endswith("-00004"):
+                raise requests.ConnectionError("down")
+            return was(pid)
+        api.get_component.side_effect = get
+        resp = self._go(api, {"action": "refresh"})
+        self.assertEqual(resp.json()["many"], {G1: [BOX1, CABLE1], G2: [CABLE2, "D08100500001-00004"]})
+        self.assertEqual((resp.json()["held"], resp.json()["failed"]), ({}, []))   # the unlinked type's row at a family's own position goes, as before
+        self.assertEqual(sorted(c.args[0] for c in api.get_component.call_args_list), [CABLE1, CABLE2, "D08100500001-00003", "D08100500001-00004"])
+
+    def test_labels_of_everyone_at_a_position(self):
+        for pid, name in ((BOX1, P1), (CABLE1, G1), (CABLE2, G1)):
+            positions.place("dev", DET, pid, name)
+        with mock.patch("explore.views.labels.build_pdf", return_value=b"%PDF") as pdf:
+            self._go(self._api(), get=f"?labels={G1},{P1},{G2}")
+            self.assertEqual([(d["part_id"], d["lines"]) for _l, d in pdf.call_args[1]["pairs"]], [(CABLE1, [G1]), (CABLE2, [G1]), (BOX1, [P1])])
+            self._go(self._api(), get=f"?labels={G1}&pid={CABLE2}")   # one of them, named
+            self.assertEqual([d["part_id"] for _l, d in pdf.call_args[1]["pairs"]], [CABLE2])
+
+    def test_an_item_of_any_type_has_the_way_from_its_page_and_its_checklist(self):
+        api = self._api({CABLE1: {}})
+        html = self._go(api, url=f"/hw/dev/part/{CABLE1}/").content.decode()
+        self.assertIn(f'href="{PAGE}?item={CABLE1}"', html)
+        with self.subTest("checklist field"):
+            from explore import views
+            req = mock.Mock(resolver_match=None)
+            with mock.patch("explore.views._rev", return_value=PAGE):
+                positions.place("dev", DET, BOX2, P2)
+                positions.place("dev", DET, CABLE2, G1)
+                spot = views._checklist_position(req, "dev", CABLE1)
+                self.assertEqual((spot["detector"], len(spot["free"]), spot["free"][0], spot["at"]), (DET, 480, "VOX_201NN0", ""))
+                self.assertEqual(views._checklist_position(req, "dev", CABLE2)["at"], G1)
+                box = views._checklist_position(req, "dev", BOX1)
+                self.assertEqual((len(box["free"]), P2 in box["free"], G1 in box["free"]), (1919 + 480, False, True))
+
+    def test_the_map_carries_the_voxels_and_who_is_in_them(self):
+        for pid in (CABLE1, BOX1):
+            positions.place("dev", DET, pid, G1)
+        positions.place("dev", DET, CABLE2, G2)
+        dp = self._go(self._api(), url=MAP).context["map"]["dp"]
+        self.assertEqual((dp["many"], dp["held"]), ({G1: [BOX1, CABLE1], G2: [CABLE2]}, {}))
+        self.assertEqual((dp["families"]["VOX"]["many"], dp["families"]["CEB"]["many"], dp["families"]["VOX"]["index"]["07|NN|4"]), (True, False, G2))
+        self.assertEqual(dp["order"][-1], "VOX")
+        self.assertIn("VOX", self._go(self._api(), get=f"?pos={G1}").context["page"]["drawn"])   # Show on 3D map, for a voxel
+
+    def test_the_editor_offers_the_generic_families_and_the_flag(self):
+        positions.cache("dev", DET, _linked(), "img1")
+        api = _api([("img1", _linked())])
+        resp = self._go(api, url=EDIT)
+        self.assertEqual(resp.context["generic"], ["VOX"])
+        self.assertIn('id="pe-generic"', resp.content.decode())
+        pv = self._go(api, {"action": "generic"}, url=EDIT).context["preview"]
+        self.assertEqual((pv["n_adds"], pv["n_removes"], pv["parts"], pv["ok"]), (480, 0, ["VOX", "groups"], True))
+        positions.cache("dev", DET, _generic(), "img1")
+        api = _api([("img1", _generic())])
+        resp = self._go(api, url=EDIT)
+        self.assertEqual((resp.context["generic"], [f["key"] for f in resp.context["families"] if f["many"]]), ([], ["VOX"]))
+        self.assertNotIn("pe-generic", resp.content.decode())
+        self.assertEqual(self._go(api, {"action": "generic"}, url=EDIT).context["errors"], ["Nothing changed."])
+        html = self._go(api, url=EDIT + "?fam=VOX").content.decode()
+        self.assertIn('<input type="checkbox" name="many" value="1" checked>', html)
+        self.assertIn('<input type="checkbox" name="many" value="1">', self._go(api, url=EDIT + "?fam=CEB").content.decode())
+        raw = _generic()
+        post = {"action": "family", "key": "SST", **_post(_form(raw, "SST", many="1"))}
+        pv = self._go(api, post, url=EDIT).context["preview"]
+        self.assertEqual((pv["parts"], json.loads(pv["raw"])["families"]["SST"]["many"]), (["SST"], True))
