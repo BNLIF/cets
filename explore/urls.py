@@ -25,6 +25,7 @@ urlpatterns = [
     path("installation/<str:part_type_id>/units/<str:group>/", views.explore_installation_units_view, name="installation_units_of"),   # #218: one component's items, a page at a time   # #218: the plan's components as groups of their items
     path("status/<str:part_type_id>/", views.explore_production_status_view, name="production_status"),   # #199: one consortium, live
     path("status/<str:part_type_id>/export.<str:fmt>", views.explore_production_export_view, name="production_export"),   # the table as a .csv or .xlsx file (Chao 2026-12-03)
+    path("status/<str:part_type_id>/roles/", views.explore_production_roles_view, name="production_roles"),   # a role onto every type of the table — administrators (Chao 2026-12-04)
     path("status/<str:part_type_id>/resources/", views.explore_production_resources_view, name="production_resources"),   # #213: the list as a table of resources, generated
     path("status/<str:part_type_id>/resources/edit/", views.explore_production_resources_edit_view, name="production_resources_edit"),   # #231: its own columns of links, and the checklists left out
     path("exec-summary/<str:part_type_id>/", views.explore_type_es_view, name="type_es"),   # #213: the type's items, each with its ES

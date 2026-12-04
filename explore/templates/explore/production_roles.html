@@ -1,0 +1,82 @@
+{% extends 'explore/base.html' %}
+{% block title %}Roles · {{ type_name }} · HWDB Explorer{% endblock %}
+
+{% block content %}
+<style>
+  .es-page { padding: 22px 30px 56px; max-width: 1100px; }
+  .es-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 14px; }
+  .es-crumbs a { color: var(--accent-ink); text-decoration: none; }
+  .es-crumbs a:hover { text-decoration: underline; }
+  .es-crumbs .sep { color: var(--faint); margin: 0 7px; }
+  .es-page h1 { font-size: 1.35rem; color: var(--ink); margin: 0 0 2px; }
+  .es-sub { color: var(--dim); font-size: 13px; margin: 0 0 14px; }
+  .mono { font-family: var(--font-mono); }
+  .es-flash { border-radius: var(--r-lg); padding: 10px 15px; font-size: 13px; margin-bottom: 14px; overflow-wrap: anywhere;
+    color: var(--good); background: color-mix(in oklch, var(--good) 8%, var(--page)); border: 1px solid color-mix(in oklch, var(--good) 35%, var(--rule)); }
+  .es-flash.error { color: var(--bad, #a33); background: color-mix(in oklch, var(--bad, #a33) 8%, var(--page));
+    border: 1px solid color-mix(in oklch, var(--bad, #a33) 35%, var(--rule)); }
+  .es-btn.primary { color: var(--accent-contrast, #fff); background: var(--accent-ink); border: 1px solid var(--accent-ink); }
+  .es-btn.primary:disabled { opacity: .45; cursor: default; }
+  .pr-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 14px; font-size: 13.5px; }
+  .pr-bar select { font: inherit; font-size: 13.5px; padding: 4px 8px; }
+  .pr-table { border-collapse: collapse; font-size: 13.5px; }
+  .pr-table th { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--rule-hard); }
+  .pr-table td { padding: 6px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  .pr-table td a { color: var(--accent-ink); text-decoration: none; }
+  .pr-table td a:hover { text-decoration: underline; }
+  .pr-table .pr-dim { color: var(--faint); }
+  .pr-table .pr-add { color: var(--accent-ink); font-weight: 600; }
+  .pr-table .pr-bad { color: var(--bad, #a33); overflow-wrap: anywhere; }
+  .pr-note { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
+</style>
+{% include "explore/_checklist_style.html" %}
+{# Chao 2026-12-04: a role onto the table's own type and every type its component list names — for the consortium's coordinators, who need a role of a type to set its plan; administrators only; adding only — HWDB's API does not take a role off a type, so the Type ID links the type's page in HWDB, where one is removed #}
+
+<div class="es-page">
+  <div class="es-crumbs">
+    <a href="{% url 'explore:production_overview' %}">Production</a>
+    <span class="sep">›</span><a href="{{ status_url }}">{{ type_name }}</a>
+    <span class="sep">›</span>Roles
+  </div>
+  {% for m in messages %}<div class="es-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
+  <div style="display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;">
+    <h1>Roles · {{ type_name }}</h1>
+    <span class="mono" style="font-size:12px; color:var(--dim);">{{ part_type_id }}</span>
+  </div>
+  <p class="es-sub">Adds one role to the table’s own type and to every type in its component list. A type’s other roles stay; to remove one, open the type in HWDB from its Type ID.</p>
+
+  <form method="get" class="pr-bar">
+    <label for="pr-role">Role</label>
+    <select id="pr-role" name="role" onchange="this.form.submit()">
+      <option value="">—</option>
+      {% for r in roles %}<option value="{{ r.id }}"{% if r.id == role.id %} selected{% endif %}>{{ r.name }}</option>{% endfor %}
+    </select>
+    <input type="hidden" name="coord" value="0">
+    <label><input type="checkbox" name="coord" value="1" autocomplete="off" onchange="this.form.submit()"{% if coord_only %} checked{% endif %}> coordinator roles only</label>
+    <noscript><button type="submit" class="es-btn quiet">Show</button></noscript>
+  </form>
+
+  <div class="tbl-scroll"><table class="pr-table">
+    <thead><tr><th>Type</th><th>Type ID</th><th>Roles now</th>{% if role %}<th>{{ role.name }}</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for r in rows %}<tr>
+      <td>{% if r.url %}<a href="{{ r.url }}">{{ r.name|default:r.type }}</a>{% else %}{{ r.name|default:r.type }}{% endif %}{% if r.own %} <span class="pr-dim">· the table’s own type</span>{% endif %}</td>
+      <td class="mono">{% if r.hwdb_url %}<a href="{{ r.hwdb_url }}" target="_blank" rel="noopener" title="This type in HWDB">{{ r.type }} &#x2197;</a>{% else %}{{ r.type }}{% endif %}</td>
+      {% if r.error %}<td class="pr-bad"{% if role %} colspan="2"{% endif %}>not read — {{ r.error }}</td>
+      {% else %}<td>{% if r.roles %}{{ r.roles|join:", " }}{% else %}<span class="pr-dim">none</span>{% endif %}</td>
+      {% if role %}<td>{% if r.has %}<span class="pr-dim">has it</span>{% else %}<span class="pr-add">to add</span>{% endif %}</td>{% endif %}{% endif %}
+    </tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% if left_out %}<p class="pr-note">Left out — rows that show another table’s plan: <span class="mono">{{ left_out|join:", " }}</span></p>{% endif %}
+
+  {% if role %}
+  <form method="post" class="pr-bar" style="margin-top:16px;">
+    {% csrf_token %}
+    <input type="hidden" name="role" value="{{ role.id }}">
+    {% if not coord_only %}<input type="hidden" name="coord" value="0">{% endif %}
+    <button type="submit" name="action" value="add" class="es-btn primary"{% if not n_add %} disabled{% endif %}>Add {{ role.name }} to {{ n_add }} type{{ n_add|pluralize }}</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

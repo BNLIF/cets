@@ -63,7 +63,8 @@
         {% if c.rows %}<a class="hc-cons-open" href="{% url 'explore:production_export' part_type_id=c.part_type_id fmt='csv' %}" title="The whole table as a CSV file — every row and column">Export .csv</a>
         <a class="hc-cons-open" href="{% url 'explore:production_export' part_type_id=c.part_type_id fmt='xlsx' %}" title="The whole table as an Excel file — every row and column">Export .xlsx</a>{% endif %}
         {% if can_edit %}<a class="hc-cons-open" href="{{ c.list_url }}?next={% url 'explore:production_overview' %}%3Fc%3D{{ c.part_type_id }}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>{% endif %}
-        <a class="hc-cons-open" href="{{ c.url }}" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></h2>
+        {% if is_admin %}<a class="hc-cons-open" href="{{ c.roles_url }}" title="Give a role to every type of this table — administrators">Roles</a>
+        {% endif %}<a class="hc-cons-open" href="{{ c.url }}" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></h2>
       {% if c.links %}<p class="ps-link">{% for k in c.links %}<a href="{{ k.url }}" target="_blank" rel="noopener">{{ k.label|default:k.url }} &#x2197;</a>{% endfor %}</p>{% endif %}
       {% if c.rows %}{% include "explore/_production_table.html" with rows=c.rows consortium=c.part_type_id tree=c.tree cols=c.cols %}
       {% elif c.rows is not None %}<p class="ps-empty">No component list on this type yet — <a href="{{ c.list_url }}">add the component types</a> it reports.</p>

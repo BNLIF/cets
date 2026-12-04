@@ -13,12 +13,13 @@ import json
 from datetime import date
 from unittest import mock
 
+import requests
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 
 from explore import checklistforms, navigation, production
-from explore.models import ConsortiumTypeOverride, HwdbComponentEvent, HwdbTestEvent, ProductionCount, ProductionList, ProductionPlan
+from explore.models import ActivityEvent, ConsortiumTypeOverride, HwdbComponentEvent, HwdbTestEvent, ProductionCount, ProductionList, ProductionPlan
 from explore.tests.test_events import _node
 from hwdb.api_client import FnalDbApiClient
 
@@ -840,6 +841,144 @@ class ListPageTest(TestCase):
         self.assertIn("Component list saved — 1 types.", html)
         self.assertIn("is not a consortium type — set it in the Category dropdown", html)
         self.assertFalse(ConsortiumTypeOverride.objects.exists())
+
+
+class RolesPageTest(TestCase):
+    """Chao 2026-12-04: a consortium's coordinator role onto the table's own
+    type and every type its component list names — administrators."""
+    URL = f"/hw/dev/status/{PTID}/roles/"
+    OTHER = "Z00100600009"   # a row that shows another table's plan
+
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user("r", "r@r.io", "pw"))
+        _node(PTID, instance="dev", component_type_name="FD2-VD PDS")
+        _node(SIPM, instance="dev", component_type_name="SiPM board")
+        ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
+
+    def _api(self, admin=True):
+        api = _api(lst={"rows": [{"folder": True, "label": "Boards"}, {"type": SIPM, "level": 1}, {"type": PDS, "level": 1},
+                                 {"type": SIPM, "level": 1}, {"type": self.OTHER, "plan_of": "Z00100600003", "level": 1}]})
+        api.whoami.return_value = {"data": {"administrator": admin, "username": "chaoz"}}
+        api.get_roles.return_value = {"data": [{"id": 24, "name": "PDS-coordinator"}, {"id": 13, "name": "SiPM_test"}, {"id": 22, "name": "APA-coordinator"}]}
+        self.records = {
+            PTID: {"id": 2242, "part_type_id": PTID, "full_name": "Z.Sandbox.x.FD2-VD PDS", "comments": "virtual", "roles": [], "manufacturers": [{"id": 7, "name": "BNL"}],
+                   "connectors": {"Slot": SIPM}, "properties": {"specifications": [{"datasheet": {"A": 1}}]}},
+            SIPM: {"part_type_id": SIPM, "full_name": "D.PDS.x.SiPM board", "comments": None, "roles": [{"id": 13, "name": "SiPM_test"}],
+                   "manufacturers": [{"id": 7, "name": "BNL"}, {"id": 27, "name": "HPK"}], "properties": {"specifications": []}},
+            PDS: {"part_type_id": PDS, "full_name": "Z.PDS.x.PDS module", "roles": [{"id": 24, "name": "PDS-coordinator"}], "manufacturers": []}}
+
+        def get(tid):
+            if tid not in self.records:
+                raise requests.HTTPError("404 no such type")
+            return {"data": self.records[tid]}
+
+        def patch(tid, payload):
+            if tid == SIPM and self.refuse:
+                return {"status": "ERROR", "data": "Not authorized"}
+            if self.deaf:
+                return {"status": "OK"}   # HWDB says OK and changes nothing
+            self.records[tid]["roles"] = [{"id": i, "name": {24: "PDS-coordinator", 13: "SiPM_test"}[i]} for i in payload["roles"]]
+            return {"status": "OK"}
+        self.refuse = self.deaf = False
+        api.get_component_type.side_effect = get
+        api.patch_component_type.side_effect = patch
+        return api
+
+    def test_the_link_is_the_administrators(self):
+        production.cache_list("dev", PTID, production.normalize_list(LIST))
+        for admin in (False, True):
+            self.client.session.flush()
+            self.client.force_login(get_user_model().objects.get(username="r"))
+            api = self._api(admin)
+            m1, m2 = _mocked(api)
+            with m1, m2, mock.patch("explore.views._is_architect", return_value=False):
+                overview = self.client.get("/hw/dev/status/").content.decode()
+                status = self.client.get(f"/hw/dev/status/{PTID}/").content.decode()
+                page = self.client.get(self.URL)
+            link = f'<a class="hc-cons-open" href="{self.URL}" title="Give a role to every type of this table — administrators">Roles</a>'
+            button = f'<a class="es-btn quiet" style="text-decoration:none;" href="{self.URL}" title="Give a role to every type of this table — administrators">Roles</a>'
+            if admin:
+                self.assertIn(link, overview)
+                self.assertIn(button, status)
+                self.assertEqual(page.status_code, 200)
+            else:
+                self.assertNotIn(">Roles</a>", overview)
+                self.assertNotIn(">Roles</a>", status)
+                self.assertEqual(page.status_code, 403)
+                with m1, m2:
+                    self.assertEqual(self.client.post(self.URL, {"role": "24"}).status_code, 403)
+                api.patch_component_type.assert_not_called()
+
+    def test_shows_who_lacks_the_role_and_adds_it(self):
+        api = self._api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+            self.assertIn('<option value="22">APA-coordinator</option><option value="24">PDS-coordinator</option>\n', html)   # the coordinator roles, until the tick is cleared
+            self.assertIn('<input type="checkbox" name="coord" value="1" autocomplete="off" onchange="this.form.submit()" checked> coordinator roles only', html)
+            self.assertNotIn("SiPM_test</option>", html)
+            self.assertNotIn('class="pr-add"', self.client.get(self.URL + "?role=13").content.decode())   # a role the select does not offer is not picked
+            html = self.client.get(self.URL + "?role=13&coord=0").content.decode()
+            self.assertIn('<option value="24">PDS-coordinator</option><option value="13" selected>SiPM_test</option>', html)
+            self.assertIn('onchange="this.form.submit()"> coordinator roles only', html)
+            self.assertIn('<input type="hidden" name="coord" value="0">\n    <button type="submit" name="action" value="add"', html)   # the tick's state goes with a save
+            html = self.client.get(self.URL + "?role=24&coord=0&coord=1").content.decode()   # ticked again: the hidden 0, then the box's 1
+            self.assertNotIn("SiPM_test</option>", html)
+            html = self.client.get(self.URL).content.decode()
+            self.assertIn("FD2-VD PDS</a> <span class=\"pr-dim\">· the table’s own type</span>", html)   # the table's own type first
+            self.assertEqual(html.count(f'<td class="mono">{SIPM}</td>'), 1)   # a type listed twice, once
+            self.assertIn(f'<td class="mono"><a href="https://dbweb2.fnal.gov:8443/cdbdev/edit/ctype/2242" target="_blank" rel="noopener" title="This type in HWDB">{PTID} &#x2197;</a></td>', html)   # the type's page in HWDB, by the record's number
+            self.assertIn(f'Left out — rows that show another table’s plan: <span class="mono">{self.OTHER}</span>', html)
+            self.assertNotIn('<form method="post"', html)   # no role picked: nothing to add
+            self.assertEqual(self.client.post(self.URL, {}).status_code, 302)
+            api.patch_component_type.assert_not_called()
+            html = self.client.get(self.URL + "?role=24").content.decode()
+            self.assertIn('<option value="24" selected>PDS-coordinator</option>', html)
+            self.assertIn('<td>SiPM_test</td>\n      <td><span class="pr-add">to add</span></td>', html)
+            self.assertIn('<td>PDS-coordinator</td>\n      <td><span class="pr-dim">has it</span></td>', html)
+            self.assertNotIn("Remove", html)   # adding only: HWDB's API does not take a role off a type
+            self.assertIn('<button type="submit" name="action" value="add" class="es-btn primary">Add PDS-coordinator to 2 types</button>', html)
+            r = self.client.post(self.URL, {"role": "24"})
+            self.assertEqual(r["Location"], self.URL + "?role=24")
+            sent = {c.args[0]: c.args[1] for c in api.patch_component_type.call_args_list}
+            self.assertEqual(sorted(sent), sorted([PTID, SIPM]))   # not the one that has it, not the other table's
+            # the type as it is, the role added: the roles and manufacturers kept, the connectors left out
+            self.assertEqual(sent[SIPM], {"comments": None, "manufacturers": [7, 27], "name": "D.PDS.x.SiPM board", "part_type_id": SIPM,
+                                          "properties": {"specifications": {"datasheet": {}}}, "roles": [13, 24]})
+            self.assertEqual(sent[PTID], {"comments": "virtual", "manufacturers": [7], "name": "Z.Sandbox.x.FD2-VD PDS", "part_type_id": PTID,
+                                          "properties": {"specifications": {"datasheet": {"A": 1}}}, "roles": [24]})
+            html = self.client.get(r["Location"]).content.decode()
+            self.assertIn("PDS-coordinator added to 2 types.", html)
+            self.assertIn('<td>PDS-coordinator, SiPM_test</td>\n      <td><span class="pr-dim">has it</span></td>', html)
+            self.assertIn('class="es-btn primary" disabled>Add PDS-coordinator to 0 types</button>', html)
+            ev = ActivityEvent.objects.get()
+            self.assertEqual((ev.actor, ev.part_type_id, ev.summary),
+                             ("r", PTID, f"Role PDS-coordinator added to 2 of the types of production table {PTID}: {PTID}, {SIPM}"))
+            api.patch_component_type.reset_mock()
+            html = self.client.get(self.client.post(self.URL, {"role": "24"})["Location"]).content.decode()
+            api.patch_component_type.assert_not_called()   # a second run writes nothing
+            self.assertIn("Every type has PDS-coordinator already.", html)
+
+    def test_a_refusal_and_a_type_not_read_are_said(self):
+        api = self._api()
+        self.refuse = True
+        del self.records[PDS]
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL + "?role=24").content.decode()
+            self.assertIn('<td class="pr-bad" colspan="2">not read — ', html)
+            self.assertIn("Add PDS-coordinator to 2 types", html)
+            html = self.client.get(self.client.post(self.URL, {"role": "24"})["Location"]).content.decode()
+            self.assertIn("PDS-coordinator added to 1 type.", html)
+            self.assertIn(f"Not changed, 2: {SIPM} — Not authorized; {PDS} — ", html)
+            self.assertEqual(self.records[SIPM]["roles"], [{"id": 13, "name": "SiPM_test"}])
+            # HWDB's OK is not taken at its word (Chao on dev 2026-12-04: an OK that changed nothing): the type is read again
+            self.refuse, self.deaf = False, True
+            ActivityEvent.objects.all().delete()
+            html = self.client.get(self.client.post(self.URL, {"role": "22"})["Location"]).content.decode()
+            self.assertIn(f"{SIPM} — HWDB answered OK but did not add the role (role ids sent: 13, 22)", html)
+            self.assertNotIn("APA-coordinator added", html)
+            self.assertFalse(ActivityEvent.objects.exists())
 
 
 class DetectorPagesTest(TestCase):

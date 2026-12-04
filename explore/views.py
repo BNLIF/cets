@@ -452,6 +452,7 @@ def explore_production_overview_view(request):
         "status_types": status_types,
         "detectors": detectors if len(detectors) > 1 else [],
         "can_edit": inst in settings.HWDB_WRITE_INSTANCES,   # Chao 2026-11-04: the ✎ on a row without a plan, as on the live page
+        "is_admin": bool(status_types) and inst in settings.HWDB_WRITE_INSTANCES and _is_admin(request, inst),   # Chao 2026-12-04: Roles on a table's heading line
     })
 
 
@@ -558,6 +559,153 @@ def explore_production_export_view(request, part_type_id, fmt):
     return resp
 
 
+def _each_type(inst, bearer, tids, work) -> list:
+    """``work(api, type id)`` for each type, six at a time, a client per
+    worker — the results in the types' order."""
+    tls = local()
+
+    def _init():
+        tls.client = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    with ThreadPoolExecutor(max_workers=6, initializer=_init) as pool:
+        return list(pool.map(lambda t: work(tls.client, t), tids))
+
+
+def _type_record(api, tid):
+    """A type's record, or the words of why it could not be read."""
+    try:
+        data = api.get_component_type(tid).get("data")
+    except requests.RequestException as e:
+        return str(_hwdb_error_detail(e))
+    return data if isinstance(data, dict) else str(data or "no record")
+
+
+def _add_type_role(api, tid, role_id: int) -> tuple[str, str]:
+    """Add a role to a type's roles and leave the rest of the type as it is
+    (Hajime 2026-12-04: "we should keep the existing info when patching …
+    connectors, specs, manufacturers, and roles") — the type read fresh,
+    its envelope echoed with the role appended, the connectors left out as
+    for a datasheet change (HWDB refuses their echo once items hold the
+    positions). HWDB's "OK" is not taken at its word: the type is read
+    again, and a role that is still missing is an error that says what was
+    sent. Adding only — the PATCH does not take a role away: one left out of
+    the list stays on the type (Chao on dev 2026-12-04, Hajime the same; the
+    question is with Vladimir), so a role is removed in HWDB's own pages.
+    ``("done" | "same" | "error", HWDB's words)``."""
+    record = _type_record(api, tid)
+    if not isinstance(record, dict):
+        return "error", record
+    payload = _type_patch_envelope(record, {})
+    del payload["connectors"]
+    if role_id in payload["roles"]:
+        return "same", ""
+    payload["roles"].append(role_id)
+    try:
+        body = api.patch_component_type(tid, payload)
+    except requests.RequestException as e:
+        return "error", str(_hwdb_error_detail(e))
+    if body.get("status") != "OK":
+        return "error", str(body.get("data") or body)
+    after = _type_record(api, tid)
+    if not isinstance(after, dict):
+        return "error", f"changed, but not read back — {after}"
+    if role_id not in _type_patch_envelope(after, {})["roles"]:
+        return "error", f"HWDB answered OK but did not add the role (role ids sent: {', '.join(str(r) for r in payload['roles'])})"
+    return "done", ""
+
+
+@login_not_required
+@fnal_login_required
+def explore_production_roles_view(request, part_type_id):
+    """Chao 2026-12-04 (Slack, with Anselmo and Hajime): each consortium has
+    a ``<consortium>-coordinator`` role in HWDB for those who keep its
+    production table, and setting a type's plan needs a role of that type —
+    so the role goes onto the table's own type and onto every type its
+    component list names. This page does that for HWDB administrators: pick
+    a role, see which of the types lack it, add it to those. Adding only:
+    HWDB's API does not take a role off a type, so each Type ID links the
+    type's page in HWDB, where one is removed. Rows
+    that show another table's plan (``plan_of``) are left out — that plan is
+    the other table's coordinators' to set. The select offers the
+    ``-coordinator`` roles unless the tick beside it is cleared (``coord=0``).
+    A type's other roles are never touched."""
+    inst = instance_of(request)
+    page_url = _rev(request, "explore:production_roles", args=[part_type_id])
+    try:
+        bearer = mint_for(request)
+    except FnalLinkRequired:
+        link = reverse("hwdb:link")
+        return redirect(f"{link}?{urlencode({'next': request.get_full_path(), 'reason': 'expired'})}")
+    except FnalUnavailable:
+        messages.error(request, FNAL_UNAVAILABLE)
+        return redirect(_rev(request, "explore:production_overview"))
+    api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    if inst not in settings.HWDB_WRITE_INSTANCES or not _is_admin(request, inst, api):
+        return HttpResponseForbidden("Giving the types of a table a role needs the HWDB administrator flag, on a write instance.")
+    rows, _links, _vs = production.read_table(api, part_type_id)
+    rows = rows or []
+    tids = list(dict.fromkeys([part_type_id] + [r["type"] for r in rows if r["type"] and not r["plan_of"]]))
+    left_out = sorted({r["type"] for r in rows if r["type"] and r["plan_of"]} - set(tids))
+    try:
+        listed = api.get_roles().get("data")
+    except requests.RequestException as e:
+        messages.error(request, f"HWDB’s roles could not be read — {_hwdb_error_detail(e)}")
+        listed = None
+    roles = sorted(({"id": r["id"], "name": str(r.get("name") or r["id"])} for r in listed or []
+                    if isinstance(r, dict) and isinstance(r.get("id"), int)), key=lambda r: r["name"].lower())
+    # the tick: a hidden coord=0 sits before the checkbox's coord=1, so the last value says whether it is
+    # ticked and none at all (a first visit) means ticked
+    coord_only = (request.POST.getlist("coord") or request.GET.getlist("coord") or ["1"])[-1] != "0"
+    shown = [r for r in roles if r["name"].lower().endswith("-coordinator")] if coord_only else roles
+    picked = request.POST.get("role") or request.GET.get("role") or ""
+    role = next((r for r in shown if str(r["id"]) == picked), None)
+    keep = {} if coord_only else {"coord": "0"}
+
+    if request.method == "POST":
+        if role is None:
+            messages.error(request, "Pick a role first.")
+            return redirect(page_url)
+        back = f"{page_url}?{urlencode({'role': role['id'], **keep})}"
+        results = _each_type(inst, bearer, tids, lambda a, t: _add_type_role(a, t, role["id"]))
+        done = [t for t, (state, _d) in zip(tids, results) if state == "done"]
+        refused = [f"{t} — {detail}" for t, (state, detail) in zip(tids, results) if state == "error"]
+        if done:
+            messages.success(request, f"{role['name']} added to {len(done)} type{'s' if len(done) != 1 else ''}.")
+            activity.log(inst, ActivityEvent.KIND_CURATION,
+                         f"Role {role['name']} added to {len(done)} of the types of production table {part_type_id}: {', '.join(done)}",
+                         part_type_id=part_type_id, actor=activity.actor_of(request))
+        elif not refused:
+            messages.success(request, f"Every type has {role['name']} already.")
+        if refused:
+            more = f" … and {len(refused) - 8} more" if len(refused) > 8 else ""
+            messages.error(request, f"Not changed, {len(refused)}: " + "; ".join(refused[:8]) + more)
+        return redirect(back)
+
+    node = HierarchyNode.for_instance(inst).filter(
+        level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
+    nm = production.names(inst, tids)
+    table = []
+    for tid, rec in zip(tids, _each_type(inst, bearer, tids, _type_record)):
+        has = [r for r in (rec.get("roles") or []) if isinstance(r, dict)] if isinstance(rec, dict) else []
+        table.append({"type": tid, "name": nm.get(tid) or "", "own": tid == part_type_id,
+                      "url": navigation.leaf_path_for(inst, tid) or "",
+                      # Chao 2026-12-04: the type's own page in HWDB, to check it there — its address goes by the record's number
+                      "hwdb_url": f"{settings.HWDB_PROFILES[inst]['ui']}/edit/ctype/{rec['id']}"
+                                  if isinstance(rec, dict) and isinstance(rec.get("id"), int) else "",
+                      "roles": sorted(str(r.get("name") or r.get("id")) for r in has),
+                      "error": "" if isinstance(rec, dict) else rec,
+                      "has": bool(role) and any(r.get("id") == role["id"] for r in has)})
+    return render(request, "explore/production_roles.html", {
+        "active_nav": "production",
+        "sidebar": navigation.sidebar_tree(inst, {}),
+        "side_hidden": True,
+        "part_type_id": part_type_id,
+        "type_name": (node.name if node else "") or part_type_id,
+        "status_url": _rev(request, "explore:production_status", args=[part_type_id]),
+        "roles": shown, "role": role, "rows": table, "left_out": left_out, "coord_only": coord_only,
+        "n_add": sum(1 for r in table if role and not r["has"] and not r["error"]),
+    })
+
+
 def _production_status_list(request, inst) -> list[dict]:
     """#200: every consortium type — name from the mirror, its cached
     component list drawn as a table off the cached plans and the mirror's
@@ -574,6 +722,7 @@ def _production_status_list(request, inst) -> list[dict]:
                     "type_url": navigation.leaf_path_for(inst, tid) or "",
                     "list_url": _rev(request, "explore:production_list", args=[tid]),
                     "resources_url": _rev(request, "explore:production_resources", args=[tid]),   # Resources beside Edit table (Chao 2026-11-06)
+                    "roles_url": _rev(request, "explore:production_roles", args=[tid]),   # administrators (Chao 2026-12-04)
                     "read_at": lst.read_at if lst else None,
                     "links": production.normalize_links(lst.links) if lst else [],   # Anselmo 2026-12-03: spreadsheets kept elsewhere
                     "rows": table,
@@ -662,6 +811,8 @@ def explore_production_status_view(request, part_type_id):
         "cols": production.columns(table),
         "list_url": _rev(request, "explore:production_list", args=[part_type_id]),
         "resources_url": _rev(request, "explore:production_resources", args=[part_type_id]),   # #213
+        "roles_url": _rev(request, "explore:production_roles", args=[part_type_id])
+                     if inst in settings.HWDB_WRITE_INSTANCES and _is_admin(request, inst, api) else "",   # Chao 2026-12-04: administrators
         "can_edit": inst in settings.HWDB_WRITE_INSTANCES,   # the plan pages apply the type's roles themselves
         "consortium": part_type_id,   # #206: the plan links carry it
     })

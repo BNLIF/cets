@@ -36,6 +36,7 @@
     <a class="es-btn quiet" style="margin-left:auto; text-decoration:none;" href="{{ resources_url }}" title="Each component type’s checklists, procedures and executive summaries, built on each visit from the component list">Resources</a>
     {% if rows %}<a class="es-btn quiet" style="text-decoration:none;" href="{% url 'explore:production_export' part_type_id=part_type_id fmt='csv' %}" title="The whole table as a CSV file — every row and column">Export .csv</a>
     <a class="es-btn quiet" style="text-decoration:none;" href="{% url 'explore:production_export' part_type_id=part_type_id fmt='xlsx' %}" title="The whole table as an Excel file — every row and column">Export .xlsx</a>{% endif %}
+    {% if roles_url %}<a class="es-btn quiet" style="text-decoration:none;" href="{{ roles_url }}" title="Give a role to every type of this table — administrators">Roles</a>{% endif %}
     <a class="es-btn quiet" style="text-decoration:none;" href="{{ list_url }}?next={{ request.get_full_path|urlencode }}" title="The component types this table reports, one per line">{% if can_edit %}&#9998; {% endif %}Component list</a>
   </div>
   <p class="es-sub">Production status — read from HWDB just now. Dates and comments come from each type’s plan, counts from the items in HWDB. A date marked <span class="ps-p6" style="font-size:9.5px; font-weight:600; letter-spacing:.04em; color:var(--accent-ink); background:var(--accent-soft); padding:1px 5px; border-radius:999px;">P6</span> is the chosen P6 activity’s, to the day; one without was typed as a month.</p>
