@@ -22,6 +22,7 @@ from datetime import datetime
 import requests
 from django.utils import timezone
 
+from .. import api_client
 from . import crypto, flow
 from .session import LINK_KEY
 
@@ -54,7 +55,9 @@ def mint_for(request) -> str:
         raise FnalLinkRequired("vault token unreadable")
 
     try:
-        return flow.mint_bearer(vault_token, data["credkey"])
+        bearer = flow.mint_bearer(vault_token, data["credkey"])
+        api_client.remember_owner(bearer, data["credkey"])   # #259: whose writes these are, for the client's own rules
+        return bearer
     except requests.HTTPError as e:
         status = e.response.status_code if e.response is not None else None
         # 404 = the vault creds path is gone (htvault expired/cleaned the

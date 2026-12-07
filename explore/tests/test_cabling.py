@@ -727,6 +727,10 @@ class CablingGuideTest(TestCase):
         self.assertEqual(got["roles"], [{"name": "type-manager", "mine": False}, {"name": "PDS-coordinator", "mine": True}])
         self.assertTrue(got["cabling_guide"])
         self.assertEqual(self.api.get_component_type.call_count, 1)
+        with mock.patch("explore.views._my_roles", return_value=[{"id": 24, "name": "PDS-coordinator"}]), self.settings(PLANS_ONLY_USERS=["k"]):
+            got = self._call("get", self.NAMES, {"roles": 1, "cabling": 1}).json()   # #259: an account limited to production tables — no guide to link
+        self.assertFalse(got["cabling_guide"])
+        self.assertEqual(got["roles"][1], {"name": "PDS-coordinator", "mine": True})
         with mock.patch("explore.views._my_roles", return_value=None):   # the account's roles unknown: none marked
             self.assertEqual(self._call("get", self.NAMES, {"roles": 1}).json()["roles"],
                              [{"name": "type-manager", "mine": False}, {"name": "PDS-coordinator", "mine": False}])

@@ -565,14 +565,26 @@ class PlanPageTest(TestCase):
         self.assertIn('<td class="pl-dim">schedule moved</td>', html)
         self.assertIn('<td class="pl-dim">initial</td>', html)
         self.assertNotIn("banner-warn", html)
-        # the type's HWDB roles gate the edit, flags or not (dev 2026-10-08: "Not authorized"; Chao 2026-10-09: no architect gate)
-        api.get_component_type.return_value = {"data": {"roles": [{"id": 34, "name": "SiPM_test"}]}}
-        with mock.patch("explore.views._my_roles", return_value=[{"id": 9, "name": "builder"}]), m1, m2:
+        # Chao 2026-12-05: a plan is its coordinators' — one of the type's -coordinator roles opens the forms; another role of the
+        # type does not (before: any of the type's roles, as HWDB applies them — dev 2026-10-08, Chao 2026-10-09)
+        api.get_component_type.return_value = {"data": {"roles": [{"id": 34, "name": "SiPM_test"}, {"id": 24, "name": "PDS-coordinator"}]}}
+        with mock.patch("explore.views._my_roles", return_value=[{"id": 34, "name": "SiPM_test"}]), m1, m2:
             html = self.client.get(self.URL).content.decode()
             self.assertEqual(self.client.post(self.URL, {"needed": "1"}).status_code, 403)
-        self.assertIn("Saving onto this type needs one of its HWDB roles <b>SiPM_test</b>. Your account holds <b>builder</b>, so the plan cannot be edited here.", html)
+            self.assertEqual(self.client.post(self.URL, {"form": "counts", "produced": "1"}).status_code, 403)   # the typed numbers too
+        self.assertIn("The plan is edited by its coordinators: an account with the HWDB role <b>PDS-coordinator</b>. Your account holds <b>SiPM_test</b>.", html)
         self.assertNotIn('<form method="post">', html)
         self.assertIn("<dt>Needed</dt><dd>48000</dd>", html)   # the values and the history stay readable
+        api.post_component_type_image.assert_not_called()
+        with mock.patch("explore.views._my_roles", return_value=[{"id": 24, "name": "PDS-coordinator"}]), m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertIn('<form method="post">', html)
+        self.assertNotIn("banner-warn", html)
+        api.get_component_type.return_value = {"data": {"roles": [{"id": 34, "name": "SiPM_test"}]}}   # a type no table's role is on yet
+        with mock.patch("explore.views._my_roles", return_value=[{"id": 34, "name": "SiPM_test"}]), m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertIn("This type lists no coordinator role, so the plan cannot be edited. An HWDB administrator adds one from the production table’s Roles page.", html)
+        self.assertNotIn('<form method="post">', html)
 
     def test_save_posts_a_version_caches_and_logs(self):
         from explore.models import ActivityEvent
@@ -824,7 +836,7 @@ class ListPageTest(TestCase):
             with mock.patch("explore.views._my_roles", return_value=[{"id": 9, "name": "builder"}]):
                 html = self.client.get(self.URL).content.decode()
                 self.assertEqual(self.client.post(self.URL, {"rows": SIPM}).status_code, 403)
-            self.assertIn("This type lists no HWDB roles, so HWDB refuses every write onto it.", html)
+            self.assertIn("This type lists no coordinator role, so the list cannot be edited. An HWDB administrator adds one from the production table’s Roles page.", html)
             self.assertNotIn('<form method="post">', html)
             self.assertIn(f'<tr><td class="mono">{SIPM}</td><td>SiPM boards (6 SiPMs)</td><td class="">SiPM board</td><td class="mono"></td></tr>', html)
             self.assertIn(f'<tr><td class="mono">{PDS}</td><td>—</td><td class="pl-dim">not in the mirror</td><td class="mono"></td></tr>', html)

@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from hwdb.api_client import FnalDbApiClient
 
@@ -231,3 +231,159 @@ class PlainIdsTest(TestCase):
                           "Z00100300064-00004.Warm Outer CRP SH",
                           "Z00100300073-00020"])
         self.assertEqual(rows[2]["container"]["part_id"], "Z00100300072-00004")
+
+
+
+class ProductionGuardTest(TestCase):
+    """#259 (Chao 2026-12-05 / 07): the two rules HWDB does not have — a
+    production file is written by a holder of one of the type's
+    ``-coordinator`` roles only, and an account named in
+    ``PLANS_ONLY_USERS`` writes nothing but production files. Applied where
+    every write passes."""
+    T, PID = "D00400300001", "D00400300001-00007"
+
+    def setUp(self):
+        from hwdb import api_client
+        api_client._OWNER.clear()   # unless a test notes one, a token minted elsewhere: the account is asked of HWDB
+
+    def _api(self, mine, of_type, username="lead", bearer="b"):
+        """A client whose account ``username`` holds role ids ``mine`` and
+        whose type ``T`` lists ``of_type`` (``{id: name}``); ``self.calls``
+        is what reached HWDB."""
+        from hwdb import api_client
+        api_client._ME.clear()
+        api = FnalDbApiClient("https://example/api", bearer)
+        self.calls = []
+
+        def answer(method, url):
+            path = url.split("/api/")[1]
+            self.calls.append((method, path))
+            r = mock.Mock(ok=True)
+            if path == "users/whoami":
+                if mine is None:
+                    raise ConnectionError("down")
+                r.json.return_value = {"data": {"username": username, "roles": [{"id": i, "name": f"r{i}"} for i in mine]}}
+            elif method == "GET" and path == f"component-types/{self.T}":
+                r.json.return_value = {"data": {"roles": [{"id": i, "name": n} for i, n in of_type.items()]}}
+            else:
+                r.json.return_value = {"status": "OK", "data": {}}
+            return r
+        api.session.request = lambda method, url, **kw: answer(method, url)
+        api.session.post = lambda url, **kw: answer("POST", url)
+        return api
+
+    def _writes(self):
+        return [c for c in self.calls if c[0] != "GET"]
+
+    def _every_other_write(self, api):
+        from io import BytesIO
+        return [
+            lambda: api.create_component(self.T, {}), lambda: api.bulk_update_components(self.T, {}),
+            lambda: api.post_test_type(self.T, {}), lambda: api.patch_component(self.PID, {}),
+            lambda: api.patch_subcomponents(self.PID, {"subcomponents": {}}), lambda: api.enable_component(self.PID),
+            lambda: api.post_location(self.PID, {}), lambda: api.post_test(self.PID, {}),
+            lambda: api.post_component_image(self.PID, BytesIO(b""), "ES.pdf"),
+            lambda: api.post_test_image(7, BytesIO(b""), "plot.png"),
+            lambda: api.post_component_type_image(self.T, BytesIO(b"{}"), f"Checklist_{self.T}_QC.json"),
+            lambda: api.post_component_type_image(self.T, BytesIO(b"{}"), f"ES_{self.T}_x.json"),
+            lambda: api.patch_component_type(self.T, {}), lambda: api.put_component_type_connectors(self.T, {}),
+            lambda: api.patch_component_type_connectors(self.T, {}), lambda: api.post_component_type("D", 4, 3, {}),
+            lambda: api.post_component({}),
+        ]
+
+    @override_settings(PLANS_ONLY_USERS=["fnal:lead", "other"])
+    def test_a_named_account_writes_the_production_files_and_nothing_else(self):
+        from io import BytesIO
+
+        from hwdb.api_client import WriteRefused
+        api = self._api([13, 24], {13: "SiPM_test", 24: "PDS-coordinator"})     # a working role too: named is named
+        for name in (f"Production_plan_{self.T}.json", f"Production_counts_{self.T}_Z00100600001.json", f"Production_list_{self.T}.json"):
+            api.post_component_type_image(self.T, BytesIO(b"{}"), name)
+        api.post_component_type_image(self.T, BytesIO(b"{}"), f"Checklist_{self.T}_Resources.json", production=True)   # the Resources table says so itself
+        self.assertEqual(len(self._writes()), 4)
+        self.assertEqual(self.calls.count(("GET", "users/whoami")), 1)                 # asked once, and the type once
+        self.assertEqual(self.calls.count(("GET", f"component-types/{self.T}")), 1)
+        for write in self._every_other_write(api):
+            with self.assertRaises(WriteRefused) as cm:
+                write()
+            self.assertIn("The account lead is limited to production plans and tables", str(cm.exception))
+        self.assertEqual(len(self._writes()), 4)                                       # none of them reached HWDB
+        self.assertIsInstance(cm.exception, __import__("requests").RequestException)   # every page's handler of a refused write shows it
+        self.assertIsNone(cm.exception.response)
+        api.get_component(self.PID); api.get_component_type(self.T)                    # reads are never asked about
+
+    @override_settings(PLANS_ONLY_USERS=["fnal:lead"])
+    def test_an_account_not_named_is_as_before(self):
+        api = self._api([24], {24: "PDS-coordinator"}, username="chaoz")        # a coordinator role alone, and not named
+        writes = self._every_other_write(api)
+        for write in writes:
+            write()
+        self.assertEqual(len(self._writes()), len(writes))
+
+    def test_with_nobody_named_nothing_is_asked(self):
+        api = self._api([24], {24: "PDS-coordinator"})
+        for write in self._every_other_write(api):
+            write()
+        self.assertNotIn(("GET", "users/whoami"), self.calls)
+        self.assertEqual([c for c in self.calls if c[0] == "GET"], [])
+
+    def test_a_production_file_needs_a_coordinator_role(self):
+        from io import BytesIO
+
+        from hwdb.api_client import WriteRefused
+        for mine in ([13], []):                                                 # a role of the type that is no coordinator's; no role
+            api = self._api(mine, {13: "SiPM_test", 24: "PDS-coordinator"})
+            with self.assertRaises(WriteRefused) as cm:
+                api.post_component_type_image(self.T, BytesIO(b"{}"), f"Production_plan_{self.T}.json")
+            self.assertIn("needs one of the type’s -coordinator roles", str(cm.exception))
+            self.assertEqual(self._writes(), [])
+        api = self._api([24], {13: "SiPM_test", 24: "PDS-coordinator"})
+        api.post_component_type_image(self.T, BytesIO(b"{}"), f"Production_plan_{self.T}.json")
+        self.assertEqual(len(self._writes()), 1)
+
+    @override_settings(PLANS_ONLY_USERS=["lead"])
+    def test_what_cannot_be_read_goes_to_hwdb(self):
+        from io import BytesIO
+        api = self._api(None, {24: "PDS-coordinator"})                          # whoami down: HWDB decides, as before
+        api.patch_component(self.PID, {})
+        api.post_component_type_image(self.T, BytesIO(b"{}"), f"Production_plan_{self.T}.json")
+        self.assertEqual(len(self._writes()), 2)
+        api = self._api([24], {24: "PDS-coordinator"}, username="chaoz")
+        api.post_component_type_image("Z00100300001", BytesIO(b"{}"), "Production_plan_Z00100300001.json")   # a type whose record has no roles to read
+        self.assertEqual(len(self._writes()), 1)
+
+    @override_settings(PLANS_ONLY_USERS=["lead"])
+    def test_the_account_is_asked_again_after_a_while(self):
+        from hwdb import api_client
+        api = self._api([24], {24: "PDS-coordinator"})
+        with self.assertRaises(api_client.WriteRefused):
+            api.patch_component(self.PID, {})
+        key = api.session.headers["Authorization"]
+        api_client._ME[key] = (api_client._ME[key][0] - api_client._ME_SECONDS - 1, "someone-else", set())   # stale, and wrong by now
+        with self.assertRaises(api_client.WriteRefused):
+            api.patch_component(self.PID, {})                                   # asked again: still the named account
+        self.assertEqual(self.calls.count(("GET", "users/whoami")), 2)
+
+    @override_settings(PLANS_ONLY_USERS=["fnal:lead"])
+    def test_a_token_the_explorer_minted_needs_no_call_to_know_its_account(self):
+        # Chao 2026-12-07: "can't you get it from Explorer the account?" — mint_for notes whose bearer it is
+        from hwdb import api_client
+        api_client.remember_owner("b", "lead")
+        api_client.remember_owner("c", "chaoz")
+        api = self._api([24], {24: "PDS-coordinator"}, username="not-asked")
+        for write in self._every_other_write(api):
+            with self.assertRaises(api_client.WriteRefused) as cm:
+                write()
+        self.assertIn("The account lead is limited", str(cm.exception))
+        self.assertEqual(self.calls, [])                                        # nothing sent, nothing asked
+        api = self._api([24], {24: "PDS-coordinator"}, username="not-asked", bearer="c")
+        api.patch_component(self.PID, {})
+        self.assertEqual(self.calls, [("PATCH", f"components/{self.PID}")])     # not named: the write alone
+        api_client._OWNER.clear()
+
+    def test_the_list_takes_the_name_with_or_without_the_prefix(self):
+        from hwdb.api_client import plans_only
+        with override_settings(PLANS_ONLY_USERS=["fnal:lead", " other "]):
+            self.assertEqual([plans_only(u) for u in ("lead", "fnal:lead", "other", "fnal:other", "chaoz", "", None)],
+                             [True, True, True, True, False, False, False])
+        self.assertFalse(plans_only("lead"))                                    # nobody named

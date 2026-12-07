@@ -12,9 +12,11 @@ Pattern: every method returns the parsed JSON body. Callers check the body's
 import copy
 import logging
 import re
+import time
 from pathlib import Path
 
 import requests
+from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,64 @@ _LABEL_ID = re.compile(r"^([A-Za-z]\d{11}-\d{5})-[A-Za-z]{2}\d{3}(\..+)?$")
 # per socket read, not per response: a big listing that keeps sending
 # bytes is fine, a server silent for two minutes is not.
 _TIMEOUT = (10, 120)
+
+
+# ---- the production table's two rules (Chao 2026-12-05 / 07, after Slack with Anselmo and Hajime) ----
+# Each consortium has an HWDB role named ``<consortium>-coordinator`` for those
+# who keep its production table. Setting a type's plan is a type attachment,
+# which HWDB gates on the type's roles — so the role sits on every type of the
+# table, and to HWDB its holder may then write that type's items as well.
+# Some holders are not HWDB users ("they were given the roles only to set the
+# plans"), so the client itself applies two rules HWDB does not have:
+#   1. a production file (plan, typed numbers, component list, Resources
+#      table) is written only by an account holding one of the type's
+#      coordinator roles;
+#   2. an account named in ``settings.PLANS_ONLY_USERS`` (``CETS_PLANS_ONLY_USERS``
+#      in .env, as ``CETS_OPS_USERS`` is kept) writes nothing but production
+#      files — no item, test, location, link, type or other file, on any type.
+#      First built as "an account whose only roles on a type are coordinator
+#      roles"; Chao 2026-12-07: a named list instead, since it is a few people
+#      and the experts who hold a coordinator role must not be caught by it.
+# Here, on the one path every write takes, so no page and no worker thread can
+# go round it. Whose token a client carries is known from the Explorer's own
+# login: ``mint_for`` notes it when it mints the bearer (``remember_owner``), so
+# rule 2 asks HWDB nothing — only a token minted some other way is looked up
+# with ``whoami``. Rule 1 reads what the account and the type hold from HWDB at
+# the save. If a read fails the write goes to HWDB, which applies its own rule
+# as before.
+
+class WriteRefused(requests.exceptions.HTTPError):
+    """The Explorer's own refusal of a write HWDB would take — an
+    ``HTTPError`` so every page's handler of a refused write shows it."""
+
+
+def is_coordinator(name) -> bool:
+    return str(name or "").lower().endswith("-coordinator")
+
+
+def _bare(username) -> str:
+    return str(username or "").strip().removeprefix("fnal:")
+
+
+def plans_only(username) -> bool:
+    """Whether the account is one of ``settings.PLANS_ONLY_USERS`` — by its
+    FNAL username, with or without the Explorer's ``fnal:`` before it, so the
+    list reads as ``CETS_OPS_USERS`` does and matches HWDB's ``whoami`` too."""
+    return bool(_bare(username)) and _bare(username) in {_bare(u) for u in getattr(settings, "PLANS_ONLY_USERS", ())}
+
+
+_OWNER: dict = {}   # bearer → the FNAL username it was minted for, as the Explorer's login knows it
+_ME: dict = {}   # bearer → (when read, username, role ids): one whoami per bearer, shared by a job's worker clients
+_ME_SECONDS = 300   # then asked again — a bearer may outlive a request, and a role granted meanwhile must count
+
+
+def remember_owner(bearer: str, username: str) -> None:
+    """Note whose bearer this is (``mint_for``, at every mint) — rule 2 then
+    needs no call to HWDB to know the account."""
+    if bearer and username:
+        if len(_OWNER) > 2000:
+            _OWNER.clear()   # a request whose note goes with it falls back to whoami
+        _OWNER[f"Bearer {bearer}"] = _bare(username)
 
 
 def _plain_ids(body) -> None:
@@ -78,6 +138,43 @@ class FnalDbApiClient:
         self.session = requests.Session()
         self.session.headers["Authorization"] = f"Bearer {bearer}"
         self._memo = {} if memo else None
+        self._type_roles = {}   # the guard's: a type's roles, read once per client
+
+    def _guard(self, part_type_id=None, production=False):
+        """Raise ``WriteRefused`` when the two rules (above) forbid this
+        account a write — ``production`` a production file onto
+        ``part_type_id``, else anything."""
+        if not production and not getattr(settings, "PLANS_ONLY_USERS", ()):
+            return
+        try:
+            key = self.session.headers["Authorization"]
+            if not production and key in _OWNER:   # rule 2 off the Explorer's own login: nothing to ask
+                if plans_only(_OWNER[key]):
+                    raise WriteRefused(f"The account {_OWNER[key]} is limited to production plans and tables: "
+                                       "the Explorer sends no other write to HWDB for it.")
+                return
+            if key not in _ME or time.monotonic() - _ME[key][0] > _ME_SECONDS:
+                if len(_ME) > 500:
+                    _ME.clear()
+                who = self._make_request("GET", "users/whoami").get("data") or {}
+                _ME[key] = (time.monotonic(), str(who.get("username") or ""), {r["id"] for r in who["roles"]})
+            _when, username, mine = _ME[key]
+            if production:
+                if part_type_id not in self._type_roles:
+                    record = self._make_request("GET", f"component-types/{part_type_id}").get("data") or {}
+                    self._type_roles[part_type_id] = [(r["id"], str(r.get("name") or "")) for r in record["roles"]]
+                coordinator = any(rid in mine and is_coordinator(name) for rid, name in self._type_roles[part_type_id])
+        except WriteRefused:
+            raise
+        except Exception as e:  # noqa: BLE001 — unknown: HWDB decides, as before
+            logger.warning("production-table guard skipped (%s): %s", part_type_id, e)
+            return
+        if production and not coordinator:
+            raise WriteRefused("A production plan or table is set by its coordinators: "
+                               "this needs one of the type’s -coordinator roles.")
+        if not production and plans_only(username):
+            raise WriteRefused(f"The account {username} is limited to production plans and tables: "
+                               "the Explorer sends no other write to HWDB for it.")
 
     def _memo_key(self, method, endpoint, params):
         if self._memo is None or method != "GET" or params:
@@ -90,6 +187,8 @@ class FnalDbApiClient:
         key = self._memo_key(method, endpoint, params)
         if key is not None and key in self._memo:
             return copy.deepcopy(self._memo[key])
+        if method != "GET":
+            self._guard()   # rule 2: an account limited to production files sends no other write
         if self._memo is not None and method != "GET":
             self._memo.clear()   # a write may have changed what the memo holds
         # v2 exists for one endpoint only (connectors, 2026-11-04): same host
@@ -421,6 +520,7 @@ class FnalDbApiClient:
         as form parts plus the file under ``image``. ``content_type``
         defaults to PDF (executive summaries); FEMB photos pass ``image/png``.
         """
+        self._guard()
         url = f"{self.base_url}/components/{part_id}/images"
         files = {"comments": (None, comments),
                  "image": (filename, fileobj, content_type)}
@@ -439,13 +539,20 @@ class FnalDbApiClient:
         return response.json()
 
     def post_component_type_image(self, part_type_id, fileobj, filename, comments="",
-                                  content_type="application/json"):
+                                  content_type="application/json", production=None):
         """Multipart upload of an attachment onto a component TYPE — the
         executive-summary config (``ES_{typeid}_*.json``) lives there
         (issue #64). Same multipart shape as ``post_component_image``.
         ``content_type`` matters for files the browser must render itself
-        (a PDF drawing in an <iframe>, #121).
+        (a PDF drawing in an <iframe>, #121). ``production`` says the file
+        is a production table's, the coordinators' to write — by its name
+        (``Production_…``) unless given: the Resources table is saved as a
+        checklist file and says so itself.
         """
+        if filename.startswith("Production_") if production is None else production:
+            self._guard(part_type_id, production=True)
+        else:
+            self._guard()
         url = f"{self.base_url}/component-types/{part_type_id}/images"
         files = {"comments": (None, comments),
                  "image": (filename, fileobj, content_type)}
@@ -475,6 +582,7 @@ class FnalDbApiClient:
         (``POST component-tests/{id}/images``) — the utility's
         ``post_test_image`` shape: ``comments`` as a form part, the file
         under ``image``. #179: the sheet uploader's Test Image rows."""
+        self._guard()
         url = f"{self.base_url}/component-tests/{test_id}/images"
         files = {"comments": (None, comments),
                  "image": (filename, fileobj, content_type)}
@@ -499,6 +607,7 @@ class FnalDbApiClient:
         keep-alive pool is reused; passing explicit ``headers=`` would
         override session headers and drop auth.
         """
+        self._guard()
         url = f"{self.base_url}/component-tests/{test_id}/images"
         path = Path(file_path)
         with path.open("rb") as fp:

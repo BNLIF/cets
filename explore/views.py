@@ -34,7 +34,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_POST, require_http_methods
 
 from core.queries import chart_config
-from hwdb.api_client import FnalDbApiClient
+from hwdb.api_client import FnalDbApiClient, is_coordinator, plans_only
 from hwdb.fnal import flow
 from hwdb.fnal import session as fnal_session
 from hwdb.fnal.bearer import FnalLinkRequired, FnalUnavailable, mint_for, verify_link
@@ -846,10 +846,11 @@ def explore_production_plan_view(request, part_type_id):
         messages.error(request, FNAL_UNAVAILABLE)
         return redirect(nxt or _rev(request, "explore:home"))
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
-    # Chao 2026-10-09: the gate is HWDB's own — one of the type's roles (a type
-    # image is refused otherwise, flags or not); the banner says which when the
-    # account holds none, and the form stays off
-    role_gate = _type_role_gate(request, inst, api, part_type_id) if inst in settings.HWDB_WRITE_INSTANCES else None
+    # Chao 2026-10-09: HWDB's own gate is one of the type's roles (a type image is
+    # refused otherwise, flags or not). Chao 2026-12-05: the Explorer's is narrower —
+    # one of the type's coordinator roles; the banner says which when the account
+    # holds none, and the forms stay off
+    role_gate = _production_gate(request, inst, api, part_type_id) if inst in settings.HWDB_WRITE_INSTANCES else None
     can_edit = inst in settings.HWDB_WRITE_INSTANCES and role_gate is None
     node = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
@@ -870,7 +871,7 @@ def explore_production_plan_view(request, part_type_id):
 
     if request.method == "POST":
         if not can_edit:
-            return HttpResponseForbidden("Editing a production plan needs one of the type’s HWDB roles, on a write instance.")
+            return HttpResponseForbidden("Editing a production plan needs one of the type’s coordinator roles, on a write instance.")
         g = lambda k: (request.POST.get(k) or "").strip()   # noqa: E731
         if g("form") == "counts":   # #251: the numbers typed by hand, a file of their own
             new = {k: production._int(g(k)) if g(k) else None for k, _l in production.TYPED_KEYS}
@@ -995,15 +996,15 @@ def explore_production_list_view(request, part_type_id):
         messages.error(request, FNAL_UNAVAILABLE)
         return redirect(nxt or _rev(request, "explore:home"))
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
-    role_gate = _type_role_gate(request, inst, api, part_type_id) if inst in settings.HWDB_WRITE_INSTANCES else None
-    can_edit = inst in settings.HWDB_WRITE_INSTANCES and role_gate is None   # the type's roles, as HWDB applies them
+    role_gate = _production_gate(request, inst, api, part_type_id) if inst in settings.HWDB_WRITE_INSTANCES else None
+    can_edit = inst in settings.HWDB_WRITE_INSTANCES and role_gate is None   # one of the type's coordinator roles (Chao 2026-12-05)
     node = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
     rows, links, vs = production.read_table(api, part_type_id)
 
     if request.method == "POST":
         if not can_edit:
-            return HttpResponseForbidden("Editing a component list needs one of the type’s HWDB roles, on a write instance.")
+            return HttpResponseForbidden("Editing a component list needs one of the type’s coordinator roles, on a write instance.")
         new, bad = production.parse_lines(request.POST.get("rows") or "")
         if bad:
             messages.error(request, "Each line starts with a type id (a letter and 11 digits): "
@@ -5607,6 +5608,12 @@ def _type_role_gate(request, inst, api, ptid, record=None) -> dict | None:
         return None
     need = [r for r in need if isinstance(r, dict) and r.get("id") is not None]
     mine = _my_roles(request, inst, api)
+    # #259 (Chao 2026-12-07): an account limited to production plans and tables
+    # (settings.PLANS_ONLY_USERS) gets the gate whatever it holds — the HWDB client
+    # refuses its other writes (FnalDbApiClient._guard); ``plans_only`` is for the banner
+    if plans_only(request.user.get_username()):
+        return {"required": [str(r.get("name") or r["id"]) for r in need],
+                "mine": [r["name"] for r in mine or []], "plans_only": True}
     # Chao 2026-09-29: an EMPTY list is not "anyone" — HWDB refused a
     # specifications PATCH on Anselmo's role-less type with "Not authorized"
     # while the same write went through on types listing a role the account
@@ -5620,6 +5627,32 @@ def _type_role_gate(request, inst, api, ptid, record=None) -> dict | None:
         return None
     return {"required": [str(r.get("name") or r["id"]) for r in need],
             "mine": [r["name"] for r in mine]}
+
+
+def _production_gate(request, inst, api, ptid) -> dict | None:
+    """Chao 2026-12-05: a production table is its coordinators' — the plan
+    and the typed numbers of a type, a table's component list and its
+    Resources columns are saved only by an account holding one of the
+    type's ``-coordinator`` roles (the Roles page puts a table's role on
+    every type it lists). ``_type_role_gate``'s answer for those pages:
+    ``{"required": [the type's coordinator roles], "mine": [names]}`` when
+    the account holds none — ``required`` empty when the type lists none —
+    and None when it holds one or either side could not be read."""
+    try:
+        need = (api.get_component_type(ptid).get("data") or {}).get("roles")
+    except Exception as e:
+        logger.warning("type roles for %s failed: %s", ptid, e)
+        return None
+    if not isinstance(need, list):
+        return None
+    need = [r for r in need if isinstance(r, dict) and r.get("id") is not None and is_coordinator(r.get("name"))]
+    mine = _my_roles(request, inst, api)
+    if mine is None or {r["id"] for r in mine} & {r["id"] for r in need}:
+        return None
+    mine = _my_roles(request, inst, api, refresh=True)   # the cached list may predate a grant
+    if mine is None or {r["id"] for r in mine} & {r["id"] for r in need}:
+        return None
+    return {"required": [str(r["name"]) for r in need], "mine": [r["name"] for r in mine]}
 
 
 def _put_type_positions(request, api, part_type_id, connectors, ok_msg):
@@ -7652,7 +7685,7 @@ def explore_production_resources_edit_view(request, part_type_id):
         messages.error(request, FNAL_UNAVAILABLE)
         return redirect(_rev(request, "explore:home"))
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
-    role_gate = _type_role_gate(request, inst, api, part_type_id)
+    role_gate = _production_gate(request, inst, api, part_type_id)
     listing = production._listing(api, part_type_id)
     name, raw, table = _resources_table(api, part_type_id, listing)
     if name and table is None:   # not the template over a table that is there
@@ -7661,7 +7694,7 @@ def explore_production_resources_edit_view(request, part_type_id):
 
     if request.method == "POST":
         if role_gate is not None:
-            return HttpResponseForbidden("Editing the Resources table needs one of the type’s HWDB roles.")
+            return HttpResponseForbidden("Editing the Resources table needs one of the type’s coordinator roles.")
         if not name and any(c["name"] == RESOURCES_TABLE for c in checklistforms.available(api, part_type_id, rows=listing)):
             messages.error(request, f"“{RESOURCES_TABLE}” is already a checklist on this type, and holds no table.")
             return redirect(page_url)
@@ -7680,7 +7713,8 @@ def explore_production_resources_edit_view(request, part_type_id):
             body = api.post_component_type_image(
                 part_type_id, io.BytesIO(json.dumps(cfg, indent=2).encode()), fname,
                 comments=((request.POST.get("reason") or "").strip() or "Resources table (Explorer)")
-                         + checklistforms.comment_marks(cfg))
+                         + checklistforms.comment_marks(cfg),
+                production=True)   # a production table's file, though saved as a checklist's: its coordinators' to write
         except requests.RequestException as e:
             messages.error(request, f"HWDB rejected the table — {_hwdb_error_detail(e)}")
             return redirect(page_url)

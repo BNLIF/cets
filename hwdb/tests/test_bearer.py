@@ -53,6 +53,8 @@ class MintForTest(TestCase):
         ) as m:
             self.assertEqual(mint_for(req), "eyJ.bearer")
         m.assert_called_once_with("s.vault-token", "chaoz")
+        from hwdb import api_client
+        self.assertEqual(api_client._OWNER["Bearer eyJ.bearer"], "chaoz")   # #259: whose bearer it is, for the client's rules
 
     def test_undecryptable_token_requires_relink(self):
         link = _link()

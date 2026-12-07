@@ -5384,17 +5384,24 @@ class ResourcesTableTest(TestCase):
         self.assertRedirects(r, RESOURCES, fetch_redirect_response=False)
         api.post_component_type_image.assert_not_called()
 
-    def test_the_types_roles_gate_it(self):
+    def test_the_types_coordinator_roles_gate_it(self):
+        # Chao 2026-12-05: a production table is its coordinators' — a role of the type that is no coordinator's does not open it
         api = _table_api()
-        api.get_component_type.return_value = {"data": {"roles": [{"id": 34, "name": "FC_test"}]}}
+        api.get_component_type.return_value = {"data": {"roles": [{"id": 34, "name": "FC_test"}, {"id": 23, "name": "HVS-coordinator"}]}}
         m1, m2 = _mocked(api)
-        with mock.patch("explore.views._my_roles", return_value=[{"id": 9, "name": "builder"}]), m1, m2:
+        with mock.patch("explore.views._my_roles", return_value=[{"id": 34, "name": "FC_test"}]), m1, m2:
             html = self.client.get(TABLE_PAGE).content.decode()
             r = self.client.post(TABLE_PAGE, {"table_json": json.dumps(TABLE)})
-        self.assertIn("needs one of its HWDB roles <b>FC_test</b>", html)
+        self.assertIn("The table is edited by its coordinators: an account with the HWDB role <b>HVS-coordinator</b>. Your account holds <b>FC_test</b>.", html)
         self.assertNotIn('id="ot-form"', html)
         self.assertEqual(r.status_code, 403)
         api.post_component_type_image.assert_not_called()
+        with mock.patch("explore.views._my_roles", return_value=[{"id": 23, "name": "HVS-coordinator"}]), m1, m2:
+            html = self.client.get(TABLE_PAGE).content.decode()
+            self.client.post(TABLE_PAGE, {"table_json": json.dumps(TABLE)})
+        self.assertIn('id="ot-form"', html)
+        self.assertNotIn("banner-warn", html)
+        self.assertIs(api.post_component_type_image.call_args.kwargs["production"], True)   # said to the client: the file's name is a checklist's
 
     def test_the_checklist_editor_keeps_a_table_and_its_mark(self):
         api = _table_api()

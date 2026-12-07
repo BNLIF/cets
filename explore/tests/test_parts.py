@@ -935,6 +935,23 @@ class PartViewTest(TestCase):
         self.assertIn("This type lists no HWDB roles, so HWDB refuses creating, editing, linking and testing its items.", html)
         self.assertNotIn("need one of the HWDB roles", html)
 
+    def test_an_account_limited_to_production_tables_is_told_on_the_write_pages(self):
+        # #259 (Chao 2026-12-07): the accounts named in PLANS_ONLY_USERS — whatever roles they hold, the write pages say
+        # the Explorer sends nothing for them; a coordinator who is not named is a role-holder like any other
+        api = self._api()
+        api.get_component_type.return_value = {"data": {
+            "manufacturers": [], "roles": [{"id": 4, "name": "PDS tester"}, {"id": 24, "name": "PDS-coordinator"}]}}
+        api.whoami.return_value = {"data": {"roles": [{"id": 24, "name": "PDS-coordinator"}, {"id": 4, "name": "PDS tester"}]}}
+        with mock.patch("explore.views.mint_for", return_value="bearer"), \
+             mock.patch("explore.views.FnalDbApiClient", return_value=api):
+            self.assertNotIn("banner-warn", self.client.get(self.url + "?edit=1").content.decode().split("</style>")[-1])
+            with self.settings(PLANS_ONLY_USERS=[self.user.get_username()]):
+                html = self.client.get(self.url + "?edit=1").content.decode()
+            self.assertIn("Your account is limited to production plans and tables: the Explorer sends no other write to HWDB for it.", html)
+            self.assertNotIn("HWDB will refuse", html)
+            api.whoami.return_value = {"data": {"roles": [{"id": 24, "name": "PDS-coordinator"}]}}   # the coordinator's role alone, not named
+            self.assertNotIn("banner-warn", self.client.get(self.url + "?edit=1").content.decode().split("</style>")[-1])
+
     @mock.patch("django.conf.settings.HWDB_WRITE_INSTANCES", ["dev"])
     def test_item_edit_absent_and_forbidden_off_write_instances(self):
         api = self._api()

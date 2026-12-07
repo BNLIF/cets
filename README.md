@@ -102,6 +102,19 @@ CETS_OPS_USERS=fnal:chaoz          # in .env; comma-separated Django usernames
 touch tmp/cets.log && chmod 666 tmp/cets.log
 ```
 
+### Accounts limited to production tables
+
+A consortium's coordinators hold an HWDB role named `<consortium>-coordinator`
+on every type of their production table, which to HWDB lets them write those
+types' items as well. For the few who were given it only to set plans, name
+the account in the environment: the Explorer then sends HWDB no write for it
+but production files (plan, typed numbers, component list, Resources table),
+on any type (#259). Restart the service after a change.
+
+```
+CETS_PLANS_ONLY_USERS=fnal:someone,fnal:another   # in .env; comma-separated, as CETS_OPS_USERS (the bare FNAL username works too)
+```
+
 ### Cron
 
 Beside the nightly backup (below), one line keeps the Upload-sheet retention

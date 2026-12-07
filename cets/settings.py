@@ -268,6 +268,12 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = 10000
 # "fnal:chaoz". Empty = nobody; everyone else gets a 404 there.
 OPS_USERS = config("CETS_OPS_USERS", default="", cast=Csv())
 
+# #259 (Chao 2026-12-07): accounts the Explorer limits to production plans and
+# tables — FNAL usernames as above, "fnal:someone" or the bare name. For them
+# the HWDB client sends no write but a production file (hwdb/api_client.py).
+# Empty = nobody is limited.
+PLANS_ONLY_USERS = config("CETS_PLANS_ONLY_USERS", default="", cast=Csv())
+
 # Warnings and errors from every logger go to one rotating file the ops page
 # tails (#194) — gunicorn's own stderr lands in the journal, which the deploy
 # account cannot read on twister. The directory is deployment-specific
