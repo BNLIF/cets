@@ -39,3 +39,5 @@ Thumbs.db
 GEMINI.md
 summary.md
 analysis/
+# Host-local setup (contains this server's mount layout)
+tools/setup_rtss_mounts.sh
