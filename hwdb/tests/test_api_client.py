@@ -179,6 +179,20 @@ class FnalDbApiClientMemoTest(TestCase):
         self.assertEqual([c for c in self.calls if c[0] == "GET"][-1], ("GET", "components/Z104-00001/subcomponents"))
         self.assertEqual(len(self.calls), 4)                 # 2 reads, the write, the re-read
 
+    def test_a_types_spec_history_is_asked_for_and_never_memoised(self):
+        api = FnalDbApiClient("https://example/api", "b", memo=True)
+        sent = []
+
+        def fake(method, url, headers=None, json=None, params=None, timeout=None):
+            sent.append(params)
+            r = mock.Mock(); r.ok = True
+            r.json.return_value = {"status": "OK", "data": {}}
+            return r
+        api.session.request = fake
+        api.get_component_type("Z104", history=True); api.get_component_type("Z104", history=True)
+        api.get_component_type("Z104")
+        self.assertEqual(sent, [{"history": "true"}, {"history": "true"}, None])   # #260: every version, as HWDB has it now
+
     def test_other_reads_and_memo_off_are_untouched(self):
         api = self._api()
         api.get_component("Z104-00001"); api.get_component("Z104-00001")

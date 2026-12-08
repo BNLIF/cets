@@ -334,14 +334,18 @@ class FnalDbApiClient:
         """
         return self._make_request("GET", f"components/{part_id}/images")
 
-    def get_component_type(self, part_type_id):
+    def get_component_type(self, part_type_id, history=False):
         """The component-type record itself (``GET component-types/{id}``):
         name, category, manufacturers, and ``properties.specifications`` —
         whose last entry's ``datasheet`` is the spec template a create
         payload must echo (issue #62). Distinct from ``get_component_types``
-        (a legacy misnomer that lists the type's components).
+        (a legacy misnomer that lists the type's components). The list holds
+        the latest version alone; with ``history=True`` every version, oldest
+        first, each with its ``version``, ``created`` and ``creator`` (#260,
+        dev 2026-12-08).
         """
-        return self._make_request("GET", f"component-types/{part_type_id}")
+        return self._make_request("GET", f"component-types/{part_type_id}",
+                                  params={"history": "true"} if history else None)
 
     def patch_component_type(self, part_type_id, payload):
         """Update a component-type definition (issue #69). Following the

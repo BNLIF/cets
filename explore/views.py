@@ -41,7 +41,7 @@ from hwdb.fnal.bearer import FnalLinkRequired, FnalUnavailable, mint_for, verify
 
 from . import (activity, cabling, charts, checklistforms, checklists, curation, events, p6,
                execsummary, installation, itemsedit, labels, navigation, ops, parts, plotting, positions, production,
-               scanning, sheetupload, shipdocs, watches)
+               scanning, sheetupload, shipdocs, spechistory, watches)
 from .auth import fnal_login_required, provision_and_login
 from .events import physics_date_field, refresh_component_row, sync_test_events
 from .hierarchy import sync_hierarchy, sync_system
@@ -585,7 +585,11 @@ def _add_type_role(api, tid, role_id: int) -> tuple[str, str]:
     connectors, specs, manufacturers, and roles") — the type read fresh,
     its envelope echoed with the role appended, the connectors left out as
     for a datasheet change (HWDB refuses their echo once items hold the
-    positions). HWDB's "OK" is not taken at its word: the type is read
+    positions), and the Item Specs template too: HWDB stores a new spec
+    version for every PATCH that carries it, changed or not, which read to
+    the types' owners as a change of their specs (Hajime 2026-12-08), and
+    without it keeps the template and stores none (dev 2026-12-08,
+    Z00100600001 sent back unchanged). HWDB's "OK" is not taken at its word: the type is read
     again, and a role that is still missing is an error that says what was
     sent. Adding only — the PATCH does not take a role away: one left out of
     the list stays on the type (Chao on dev 2026-12-04, Hajime the same; the
@@ -595,7 +599,7 @@ def _add_type_role(api, tid, role_id: int) -> tuple[str, str]:
     if not isinstance(record, dict):
         return "error", record
     payload = _type_patch_envelope(record, {})
-    del payload["connectors"]
+    del payload["connectors"], payload["properties"]
     if role_id in payload["roles"]:
         return "same", ""
     payload["roles"].append(role_id)
@@ -665,16 +669,24 @@ def explore_production_roles_view(request, part_type_id):
             messages.error(request, "Pick a role first.")
             return redirect(page_url)
         back = f"{page_url}?{urlencode({'role': role['id'], **keep})}"
+        # Chao 2026-12-08: a row's own Add sends that type alone (only=<type id>)
+        only = request.POST.get("only") or ""
+        if only:
+            if only not in tids:
+                messages.error(request, f"{only} is not one of this table’s types.")
+                return redirect(back)
+            tids = [only]
         results = _each_type(inst, bearer, tids, lambda a, t: _add_type_role(a, t, role["id"]))
         done = [t for t, (state, _d) in zip(tids, results) if state == "done"]
         refused = [f"{t} — {detail}" for t, (state, detail) in zip(tids, results) if state == "error"]
         if done:
-            messages.success(request, f"{role['name']} added to {len(done)} type{'s' if len(done) != 1 else ''}.")
+            messages.success(request, f"{role['name']} added to {only}." if only
+                             else f"{role['name']} added to {len(done)} type{'s' if len(done) != 1 else ''}.")
             activity.log(inst, ActivityEvent.KIND_CURATION,
                          f"Role {role['name']} added to {len(done)} of the types of production table {part_type_id}: {', '.join(done)}",
                          part_type_id=part_type_id, actor=activity.actor_of(request))
         elif not refused:
-            messages.success(request, f"Every type has {role['name']} already.")
+            messages.success(request, f"{only} has {role['name']} already." if only else f"Every type has {role['name']} already.")
         if refused:
             more = f" … and {len(refused) - 8} more" if len(refused) > 8 else ""
             messages.error(request, f"Not changed, {len(refused)}: " + "; ".join(refused[:8]) + more)
@@ -2709,6 +2721,44 @@ def explore_type_tree_view(request, part_type_id):
         "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
         "rows": rows,
         "n_types": len({r["tid"] for r in rows[1:] if r["tid"]}),
+    })
+
+
+@login_not_required
+@fnal_login_required
+def explore_type_specs_view(request, part_type_id):
+    """#260 (Hajime 2026-12-08): the versions of a type's Item Specs
+    template, each set against the one before — HWDB makes a version for a
+    PATCH that changed no spec, and its own log shows each version whole.
+    One live read, for everyone: see ``spechistory``."""
+    inst = instance_of(request)
+    try:
+        bearer = mint_for(request)
+    except FnalLinkRequired:
+        link = reverse("hwdb:link")
+        page_url = _rev(request, "explore:type_specs", args=[part_type_id])
+        return redirect(f"{link}?{urlencode({'next': page_url, 'reason': 'expired'})}")
+    except FnalUnavailable:
+        messages.error(request, FNAL_UNAVAILABLE)
+        return redirect(_rev(request, "explore:home"))
+    api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    try:
+        record = api.get_component_type(part_type_id, history=True).get("data")
+    except requests.RequestException:
+        record = None
+    if not isinstance(record, dict):
+        messages.error(request, f"Couldn’t read {part_type_id} from HWDB.")
+        return redirect(_rev(request, "explore:home"))
+    rows = spechistory.versions((record.get("properties") or {}).get("specifications"))
+    node = HierarchyNode.objects.filter(instance=inst, part_type_id=part_type_id).first()
+    return render(request, "explore/type_specs.html", {
+        "active_nav": "shipments" if curation.is_shipping_type(inst, part_type_id) else "hardware",
+        "sidebar": navigation.sidebar_tree(inst, {}),
+        "part_type_id": part_type_id,
+        "type_name": (node.name if node else "") or record.get("full_name") or part_type_id,
+        "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
+        "rows": rows,
+        "n_changed": sum(r["what"] in ("changed", "order") for r in rows),
     })
 
 
@@ -7363,6 +7413,9 @@ def explore_checklist_names_view(request, part_type_id):
             mine = {r["id"] for r in _my_roles(request, inst, api) or []}
             out["roles"] = [{"name": str(r.get("name") or r["id"]), "mine": r["id"] in mine}
                             for r in record.get("roles") or [] if isinstance(r, dict) and r.get("id") is not None]
+            # Chao 2026-12-08: the type's own page in HWDB, which goes by the record's id — the mirror has none
+            if record.get("id"):
+                out["hwdb_type_url"] = f"{settings.HWDB_PROFILES[inst]['ui']}/edit/ctype/{record['id']}"
     return JsonResponse(out)
 
 

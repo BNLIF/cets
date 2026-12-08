@@ -736,6 +736,10 @@ class CablingGuideTest(TestCase):
                              [{"name": "type-manager", "mine": False}, {"name": "PDS-coordinator", "mine": False}])
         self.api.get_component_type.side_effect = lambda t: {"data": {"roles": []}}
         self.assertEqual(self._call("get", self.NAMES, {"roles": 1}).json(), {"checklists": [], "roles": []})   # a type that lists none
+        # Chao 2026-12-08: the type's own page in HWDB goes by the record's id — sent with the roles, off the same read
+        self.api.get_component_type.side_effect = lambda t: {"data": {"id": 2242, "roles": []}}
+        self.assertEqual(self._call("get", self.NAMES, {"roles": 1}).json(),
+                         {"checklists": [], "roles": [], "hwdb_type_url": "https://dbweb2.fnal.gov:8443/cdbdev/edit/ctype/2242"})
         self.api.get_component_type.side_effect = requests.ConnectionError("down")
         self.assertEqual(self._call("get", self.NAMES, {"roles": 1, "cabling": 1}).json(), {"checklists": [], "cabling_guide": False})   # not read: no line
 

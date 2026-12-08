@@ -50,6 +50,10 @@
   </table>
   <p>Roles are per instance: the development and production databases keep separate accounts, roles and flags. Holding the
     architect flag on dev says nothing about prod.</p>
+  {# #260: HWDB stores a spec version for every type PATCH that carries the template, changed or not (dev 2026-12-08); the role add sends none #}
+  <p>HWDB keeps every version of a type’s Item Specs template. <span class="dd-ui">Spec history</span>, beside the ID on a type’s
+    page, lists them newest first with what each one changed. An edit of the type that sends the template back unchanged is a
+    version too and reads <em>No change</em>; adding a role from the Explorer makes none.</p>
 
   <h2 id="who">The same, by account</h2>
   <p>Flags and roles add up: an administrator who also holds a type’s role may do everything in both rows.</p>

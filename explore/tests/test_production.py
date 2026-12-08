@@ -929,7 +929,7 @@ class RolesPageTest(TestCase):
             self.assertIn('<option value="22">APA-coordinator</option><option value="24">PDS-coordinator</option>\n', html)   # the coordinator roles, until the tick is cleared
             self.assertIn('<input type="checkbox" name="coord" value="1" autocomplete="off" onchange="this.form.submit()" checked> coordinator roles only', html)
             self.assertNotIn("SiPM_test</option>", html)
-            self.assertNotIn('class="pr-add"', self.client.get(self.URL + "?role=13").content.decode())   # a role the select does not offer is not picked
+            self.assertNotIn('pr-add"', self.client.get(self.URL + "?role=13").content.decode())   # a role the select does not offer is not picked
             html = self.client.get(self.URL + "?role=13&coord=0").content.decode()
             self.assertIn('<option value="24">PDS-coordinator</option><option value="13" selected>SiPM_test</option>', html)
             self.assertIn('onchange="this.form.submit()"> coordinator roles only', html)
@@ -946,7 +946,9 @@ class RolesPageTest(TestCase):
             api.patch_component_type.assert_not_called()
             html = self.client.get(self.URL + "?role=24").content.decode()
             self.assertIn('<option value="24" selected>PDS-coordinator</option>', html)
-            self.assertIn('<td>SiPM_test</td>\n      <td><span class="pr-add">to add</span></td>', html)
+            self.assertIn(f'<td>SiPM_test</td>\n      <td><button type="submit" form="pr-form" name="only" value="{SIPM}" class="es-btn primary pr-add" '
+                          'title="Add PDS-coordinator to this type alone">Add</button></td>', html)
+            self.assertIn('<form method="post" id="pr-form" class="pr-bar"', html)
             self.assertIn('<td>PDS-coordinator</td>\n      <td><span class="pr-dim">has it</span></td>', html)
             self.assertNotIn("Remove", html)   # adding only: HWDB's API does not take a role off a type
             self.assertIn('<button type="submit" name="action" value="add" class="es-btn primary">Add PDS-coordinator to 2 types</button>', html)
@@ -954,11 +956,12 @@ class RolesPageTest(TestCase):
             self.assertEqual(r["Location"], self.URL + "?role=24")
             sent = {c.args[0]: c.args[1] for c in api.patch_component_type.call_args_list}
             self.assertEqual(sorted(sent), sorted([PTID, SIPM]))   # not the one that has it, not the other table's
-            # the type as it is, the role added: the roles and manufacturers kept, the connectors left out
+            # the type as it is, the role added: the roles and manufacturers kept, the connectors left out,
+            # and the Item Specs template — sent, HWDB stores a spec version for a PATCH that changed no spec
             self.assertEqual(sent[SIPM], {"comments": None, "manufacturers": [7, 27], "name": "D.PDS.x.SiPM board", "part_type_id": SIPM,
-                                          "properties": {"specifications": {"datasheet": {}}}, "roles": [13, 24]})
+                                          "roles": [13, 24]})
             self.assertEqual(sent[PTID], {"comments": "virtual", "manufacturers": [7], "name": "Z.Sandbox.x.FD2-VD PDS", "part_type_id": PTID,
-                                          "properties": {"specifications": {"datasheet": {"A": 1}}}, "roles": [24]})
+                                          "roles": [24]})
             html = self.client.get(r["Location"]).content.decode()
             self.assertIn("PDS-coordinator added to 2 types.", html)
             self.assertIn('<td>PDS-coordinator, SiPM_test</td>\n      <td><span class="pr-dim">has it</span></td>', html)
@@ -970,6 +973,27 @@ class RolesPageTest(TestCase):
             html = self.client.get(self.client.post(self.URL, {"role": "24"})["Location"]).content.decode()
             api.patch_component_type.assert_not_called()   # a second run writes nothing
             self.assertIn("Every type has PDS-coordinator already.", html)
+
+    def test_a_rows_own_add_writes_that_type_alone(self):
+        # Chao 2026-12-08: "the 'to add' text can be a button that only add for one row"
+        api = self._api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            r = self.client.post(self.URL, {"role": "24", "only": SIPM})
+            self.assertEqual(r["Location"], self.URL + "?role=24")
+            self.assertEqual([c.args[0] for c in api.patch_component_type.call_args_list], [SIPM])
+            html = self.client.get(r["Location"]).content.decode()
+            self.assertIn(f"PDS-coordinator added to {SIPM}.", html)
+            self.assertEqual(html.count('class="es-btn primary pr-add"'), 1)   # the table's own type still lacks it
+            self.assertIn('class="es-btn primary">Add PDS-coordinator to 1 type</button>', html)
+            self.assertEqual(ActivityEvent.objects.get().summary,
+                             f"Role PDS-coordinator added to 1 of the types of production table {PTID}: {SIPM}")
+            api.patch_component_type.reset_mock()
+            html = self.client.get(self.client.post(self.URL, {"role": "24", "only": SIPM})["Location"]).content.decode()
+            self.assertIn(f"{SIPM} has PDS-coordinator already.", html)
+            html = self.client.get(self.client.post(self.URL, {"role": "24", "only": self.OTHER})["Location"]).content.decode()
+            self.assertIn(f"{self.OTHER} is not one of this table’s types.", html)   # another table's, or anything typed into the form
+            api.patch_component_type.assert_not_called()
 
     def test_a_refusal_and_a_type_not_read_are_said(self):
         api = self._api()
@@ -1520,7 +1544,7 @@ class TypePageTest(TestCase):
     def test_organizer_and_es_links(self):
         # #213: a type's Manage row links its executive-summaries page; a consortium type's Status line its generated organizer
         html = self.client.get(self.url).content.decode()
-        self.assertIn(f'<dt>Items in HWDB</dt><dd><a href="/hw/items/{SIPM}/" title="The items — each one’s checklists, executive summary and linked parts">2</a></dd>', html)   # the count opens the Items page (Chao 2026-11-10)
+        self.assertIn(f'<dt>Items in HWDB</dt><dd><a href="/hw/items/{SIPM}/" title="The items — each one’s checklists, executive summary and linked parts">2</a><span class="sep">·</span><a href="', html)   # the count opens the Items page (Chao 2026-11-10)
         self.assertNotIn("Exec summaries", html)
         self.assertNotIn("/resources/", html)
         ConsortiumTypeOverride.objects.create(instance="prod", part_type_id=SIPM)

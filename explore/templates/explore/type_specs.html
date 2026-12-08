@@ -1,0 +1,69 @@
+{% extends 'explore/base.html' %}
+{% block title %}Spec history · {{ part_type_id }} · HWDB Explorer{% endblock %}
+
+{% block content %}
+{# #260 (Hajime 2026-12-08): the versions of a type's Item Specs template, newest first, each set against the one before — HWDB makes a version for a type PATCH that changed no spec. Context: rows = spechistory.versions(...). #}
+<style>
+  .es-page { padding: 22px 30px 56px; max-width: 1280px; }
+  .es-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 14px; }
+  .es-crumbs a { color: var(--accent-ink); text-decoration: none; }
+  .es-crumbs a:hover { text-decoration: underline; }
+  .es-crumbs .sep { color: var(--faint); margin: 0 7px; }
+  .es-page h1 { font-size: 1.35rem; color: var(--ink); margin: 0 0 2px; }
+  .es-sub { color: var(--dim); font-size: 13px; margin: 0 0 14px; }
+  .mono { font-family: var(--font-mono); }
+  .ps-empty { color: var(--dim); font-size: 13.5px; margin: 16px 0; }
+  .sh-table { border-collapse: collapse; font-size: 13.5px; }
+  .sh-table th { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--rule-hard); }
+  .sh-table td { padding: 6px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  .sh-table td.sh-nowrap { white-space: nowrap; }
+  .sh-table tr.sh-same td { color: var(--faint); }
+  .sh-table ul { list-style: none; margin: 0; padding: 0; }
+  .sh-table li { margin: 0 0 2px; }
+  .sh-table code { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+  .sh-kind { display: inline-block; min-width: 62px; font-size: 11.5px; color: var(--dim); }
+  .sh-old { color: var(--dim); text-decoration: line-through; }
+  .sh-table details { margin-top: 3px; }
+  .sh-table summary { cursor: pointer; font-size: 12.5px; color: var(--dim); }
+  .sh-table li code + code { margin-left: 6px; }
+  .sh-table pre { font-family: var(--font-mono); font-size: 12px; margin: 4px 0 2px; max-height: 420px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* a phone: a version's number, date and author on one line, its change under them */
+  @media (max-width: 700px) {
+    .sh-table, .sh-table tbody, .sh-table tr { display: block; }
+    .sh-table thead { display: none; }
+    .sh-table tr { padding: 7px 0; border-bottom: 1px solid var(--rule); }
+    .sh-table td { display: inline-block; border: 0; padding: 0 10px 2px 0; }
+    .sh-table td:first-child::before { content: "v"; }
+    .sh-table td:last-child { display: block; padding-right: 0; }
+  }
+</style>
+{% include "explore/_checklist_style.html" %}
+
+<div class="es-page">
+  <div class="es-crumbs">
+    <a href="{% url 'explore:home' %}">Explorer</a>
+    <span class="sep">›</span>{% if type_url %}<a href="{{ type_url }}">{{ type_name }}</a>{% else %}{{ type_name }}{% endif %}
+    <span class="sep">›</span>Spec history
+  </div>
+  {% for m in messages %}<div class="es-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
+  <h1>Spec history <span class="mono" style="font-size:.7em; font-weight:400; color:var(--dim);">{{ part_type_id }}</span></h1>
+  <p class="es-sub">{{ type_name }} · Item Specs template{% if rows %} · {{ rows|length }} version{{ rows|length|pluralize }} in HWDB, {{ n_changed }} with a change{% endif %}</p>
+
+  {% if not rows %}<p class="ps-empty">HWDB holds no version of this type’s template.</p>{% else %}
+  <div class="tbl-scroll"><table class="sh-table">
+    <thead><tr><th>Version</th><th>Created</th><th>By</th><th>Change from the version before</th></tr></thead>
+    <tbody>
+    {% for r in rows %}<tr{% if r.what == "same" %} class="sh-same"{% endif %}>
+      <td class="sh-nowrap">{{ r.version }}</td>
+      <td class="sh-nowrap">{{ r.created }}</td>
+      <td class="sh-nowrap">{{ r.creator }}</td>
+      <td>{% if r.what == "same" %}No change{% else %}{% if r.what == "first" %}First version{% elif r.what == "order" %}Same keys and values, in another order{% else %}<ul>
+        {% for c in r.changes %}<li><span class="sh-kind">{{ c.kind }}</span><code>{{ c.path }}</code>{% if c.kind == "added" %} <code>{{ c.new|truncatechars:160 }}</code>{% elif c.kind == "removed" %} <code class="sh-old">{{ c.old|truncatechars:160 }}</code>{% else %} <code class="sh-old">{{ c.old|truncatechars:160 }}</code> → <code>{{ c.new|truncatechars:160 }}</code>{% endif %}</li>
+        {% endfor %}</ul>{% endif %}
+        <details><summary>Template</summary><pre>{{ r.template }}</pre></details>{% endif %}</td>
+    </tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</div>
+{% endblock %}

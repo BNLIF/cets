@@ -25,7 +25,7 @@
   .pr-table td a { color: var(--accent-ink); text-decoration: none; }
   .pr-table td a:hover { text-decoration: underline; }
   .pr-table .pr-dim { color: var(--faint); }
-  .pr-table .pr-add { color: var(--accent-ink); font-weight: 600; }
+  .pr-table .pr-add { padding: 1px 10px; font-size: 12.5px; }   /* a row's own Add: that type alone */
   .pr-table .pr-bad { color: var(--bad, #a33); overflow-wrap: anywhere; }
   .pr-note { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
 </style>
@@ -43,7 +43,7 @@
     <h1>Roles · {{ type_name }}</h1>
     <span class="mono" style="font-size:12px; color:var(--dim);">{{ part_type_id }}</span>
   </div>
-  <p class="es-sub">Adds one role to the table’s own type and to every type in its component list. A type’s other roles stay; to remove one, open the type in HWDB from its Type ID.</p>
+  <p class="es-sub">Adds one role to the table’s own type and to every type in its component list, or to one type from its row. A type’s other roles stay; to remove one, open the type in HWDB from its Type ID.</p>
 
   <form method="get" class="pr-bar">
     <label for="pr-role">Role</label>
@@ -64,14 +64,14 @@
       <td class="mono">{% if r.hwdb_url %}<a href="{{ r.hwdb_url }}" target="_blank" rel="noopener" title="This type in HWDB">{{ r.type }} &#x2197;</a>{% else %}{{ r.type }}{% endif %}</td>
       {% if r.error %}<td class="pr-bad"{% if role %} colspan="2"{% endif %}>not read — {{ r.error }}</td>
       {% else %}<td>{% if r.roles %}{{ r.roles|join:", " }}{% else %}<span class="pr-dim">none</span>{% endif %}</td>
-      {% if role %}<td>{% if r.has %}<span class="pr-dim">has it</span>{% else %}<span class="pr-add">to add</span>{% endif %}</td>{% endif %}{% endif %}
+      {% if role %}<td>{% if r.has %}<span class="pr-dim">has it</span>{% else %}<button type="submit" form="pr-form" name="only" value="{{ r.type }}" class="es-btn primary pr-add" title="Add {{ role.name }} to this type alone">Add</button>{% endif %}</td>{% endif %}{% endif %}
     </tr>{% endfor %}
     </tbody>
   </table></div>
   {% if left_out %}<p class="pr-note">Left out — rows that show another table’s plan: <span class="mono">{{ left_out|join:", " }}</span></p>{% endif %}
 
   {% if role %}
-  <form method="post" class="pr-bar" style="margin-top:16px;">
+  <form method="post" id="pr-form" class="pr-bar" style="margin-top:16px;">
     {% csrf_token %}
     <input type="hidden" name="role" value="{{ role.id }}">
     {% if not coord_only %}<input type="hidden" name="coord" value="0">{% endif %}

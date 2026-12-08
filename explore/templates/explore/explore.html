@@ -79,6 +79,7 @@
   .panel-meta dt { color: var(--faint); }
   .panel-meta dd { margin: 0; font-family: var(--font-mono); }
   .panel-meta a { color: var(--accent-ink); }
+  .panel-meta a:not([href]) { color: inherit; text-decoration: none; }   /* the type ID before HWDB has given its page's address */
   .panel-meta .type-class select { font: inherit; font-family: var(--font-sans, inherit); font-size: 12.5px; color: var(--ink);
     padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); vertical-align: baseline; }
   .panel-meta .type-class select:disabled { color: var(--dim); background: var(--page); cursor: not-allowed; }
@@ -211,7 +212,8 @@
     {% for m in messages %}<div class="ex-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
 
     <dl class="panel-meta">
-        <dt>Part type ID</dt><dd><a href="{{ hwdb_ui_base }}/view/components?pa={{ leaf.part_type_id }}" target="_blank" rel="noopener" title="Open this component type in the FNAL HWDB">{{ leaf.part_type_id }} <span aria-hidden="true">&#x2197;</span></a></dd>
+        {# Chao 2026-12-08: the ID opens the type's own page in HWDB, which goes by the record's id — the mirror has none, so the lazy request below gives the address and the ID is plain text until then; the type's items in HWDB open from the Items line (a consortium type has no Items line: from here) #}
+        <dt>Part type ID</dt><dd><a id="ht-link" target="_blank" rel="noopener" title="The type’s own page in the FNAL HWDB: its roles, manufacturers and Item Specs">{{ leaf.part_type_id }}<span aria-hidden="true" hidden> &#x2197;</span></a><span class="sep">·</span><a href="{% url 'explore:type_specs' part_type_id=leaf.part_type_id %}" title="Every version of the type’s Item Specs template, and what each one changed">Spec history</a>{% if is_consortium %}<span class="sep">·</span><a href="{{ hwdb_ui_base }}/view/components?pa={{ leaf.part_type_id }}" target="_blank" rel="noopener" title="This type’s items in the FNAL HWDB">Records in HWDB <span aria-hidden="true">&#x2197;</span></a>{% endif %}</dd>
         {# Mirrored on hierarchy walk (#72); rows from before the field exist show "—" until their system is re-walked. #}
         <dt>Category</dt><dd>{{ leaf.category|default:"—" }}{% if not leaf.category %}
             <button id="system-walk-btn" class="btn btn-sm btn-ghost" type="button" style="margin-left: 8px;"
@@ -222,7 +224,7 @@
         {# Chao 2026-11-23: system and subsystem in one field, and no Test events line — a consortium type has no Items cell beside it, so the field takes the row #}
         <dt>System</dt><dd{% if is_consortium %} class="span"{% endif %}>{{ leaf.system_name }} ({{ leaf.system_id }}) <span class="crumbs-sep">›</span> {{ leaf.subsystem_name }} ({{ leaf.subsystem_id }})</dd>
         {% if not is_consortium %}
-        <dt>{% if is_shipping %}Boxes in HWDB{% else %}Items in HWDB{% endif %}</dt><dd>{% if type_items_url %}<a href="{{ type_items_url }}" title="The items — each one’s checklists, executive summary and linked parts">{{ leaf.n_components }}</a>{% else %}{{ leaf.n_components }}{% endif %}</dd>
+        <dt>{% if is_shipping %}Boxes in HWDB{% else %}Items in HWDB{% endif %}</dt><dd>{% if type_items_url %}<a href="{{ type_items_url }}" title="The items — each one’s checklists, executive summary and linked parts">{{ leaf.n_components }}</a>{% else %}{{ leaf.n_components }}{% endif %}<span class="sep">·</span><a href="{{ hwdb_ui_base }}/view/components?pa={{ leaf.part_type_id }}" target="_blank" rel="noopener" title="This type’s items in the FNAL HWDB">Records in HWDB <span aria-hidden="true">&#x2197;</span></a></dd>
         {% endif %}
         {# Anselmo 2026-12-01: what the type is made of, its subcomponents to the bottom — read from HWDB on its own page, so the mirror-only render shows a link and no count #}
         {# the editor's link sits here too (Chao 2026-12-01), for those who may use it; a cable type has no tree — its connectors are drawn below — so its line is the editor's alone #}
@@ -677,6 +679,9 @@
         .then(function (j) {
             var names = j.checklists || [];
             if (cgDd && j.cabling_guide) cgDd.hidden = document.getElementById("cg-dt").hidden = false;
+            // the type's own page in HWDB goes by its record's id, which only HWDB has: the link shows once it is known
+            var ht = document.getElementById("ht-link");
+            if (ht && j.hwdb_type_url) { ht.href = j.hwdb_type_url; ht.querySelector("span").hidden = false; }
             // the Roles pair: shown once HWDB has answered; a type that lists none shows a dash
             if (roDd && j.roles) {
                 roDd.innerHTML = j.roles.length ? j.roles.map(function (r) {

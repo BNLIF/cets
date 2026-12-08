@@ -149,6 +149,7 @@ urlpatterns = [
     path("part/<str:part_id>/cables/", views.explore_cables_view, name="cable_connections"),   # #226: one endpoint device's cable connections
     path("cables/picture/<str:part_type_id>/", views.explore_cable_map_view, name="cable_map"),   # #228: a type's picture and markers
     path("type/<str:part_type_id>/subcomponents/", views.explore_type_tree_view, name="type_tree"),   # Anselmo 2026-12-01: what a type is made of, its subcomponents to the bottom
+    path("type/<str:part_type_id>/specs/", views.explore_type_specs_view, name="type_specs"),   # #260: the versions of a type's Item Specs template, each against the one before
     path("part/<str:part_id>/parts/", views.explore_part_tree_view, name="part_tree"),   # #213 round 2: the item's linked parts, one level at a time
     path("items/<str:part_type_id>/", views.explore_type_items_view, name="type_items"),   # #213 round 2: the type's items with each one's checklists, ES and linked parts
     # The box page is now the generic part page (ADR-0014); keep old links working.
