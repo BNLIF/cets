@@ -2742,14 +2742,25 @@ def explore_type_specs_view(request, part_type_id):
         messages.error(request, FNAL_UNAVAILABLE)
         return redirect(_rev(request, "explore:home"))
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    # a failed read is said on the page, in HWDB's words, and not by a message on the way to another page —
+    # Hajime 2026-12-08: dev D00599800007 "took me to the Overview page … I'm wondering what sort of error
+    # message the Explorer is seeing": HWDB answers that type's history with 500 "response validation error"
+    # (its own ComponentTypeOut model) while the plain read is fine, so the latest version is shown from that
+    error = ""
     try:
         record = api.get_component_type(part_type_id, history=True).get("data")
-    except requests.RequestException:
-        record = None
+    except requests.RequestException as e:
+        error = str(_hwdb_error_detail(e))
+        try:
+            record = api.get_component_type(part_type_id).get("data")
+        except requests.RequestException:
+            record = None
     if not isinstance(record, dict):
-        messages.error(request, f"Couldn’t read {part_type_id} from HWDB.")
-        return redirect(_rev(request, "explore:home"))
+        error, record = error or str(record or "no record"), {}
     rows = spechistory.versions((record.get("properties") or {}).get("specifications"))
+    if error and rows:
+        rows = rows[:1]
+        rows[0]["what"] = "latest"
     node = HierarchyNode.objects.filter(instance=inst, part_type_id=part_type_id).first()
     return render(request, "explore/type_specs.html", {
         "active_nav": "shipments" if curation.is_shipping_type(inst, part_type_id) else "hardware",
@@ -2757,7 +2768,7 @@ def explore_type_specs_view(request, part_type_id):
         "part_type_id": part_type_id,
         "type_name": (node.name if node else "") or record.get("full_name") or part_type_id,
         "type_url": navigation.leaf_path_for(inst, part_type_id) or "",
-        "rows": rows,
+        "rows": rows, "error": error,
         "n_changed": sum(r["what"] in ("changed", "order") for r in rows),
     })
 

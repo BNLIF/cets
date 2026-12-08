@@ -109,12 +109,36 @@ class PageTest(TestCase):
     def test_a_type_with_no_version_and_one_that_cannot_be_read(self):
         self.api.get_component_type.return_value = {"data": {"id": 7, "properties": {"specifications": []}}}
         self.assertIn("HWDB holds no version of this type’s template.", self._get().content.decode())
+        # Hajime 2026-12-08, dev D00599800007: HWDB fails on the history and gives the plain record —
+        # its words on the page, and the latest version from the plain read
+        resp = mock.Mock(status_code=500)
+        resp.json.return_value = {"status": "ERROR", "message": "response validation error"}
+        broken = requests.HTTPError("500 Internal Server Error for …/component-types/X: response validation error", response=resp)
+
+        def read(tid, history=False):
+            if history:
+                raise broken
+            return {"data": {"id": 7, "properties": {"specifications": [SPECS[4]]}}}
+        self.api.get_component_type.side_effect = read
+        r = self._get()
+        self.assertEqual(r.status_code, 200)                                           # no redirect to another page
+        html = r.content.decode()
+        self.assertIn('<div class="es-flash error">HWDB did not give this type’s versions — 500 Internal Server Error for …/component-types/X: '
+                      'response validation error</div>', html)
+        self.assertIn('<td class="sh-nowrap">5</td>', html)
+        self.assertIn("The latest version — the earlier ones were not read", html)
+        self.assertNotIn("First version", html)
+        self.assertNotIn("with a change", html)
+        self.assertEqual(html.count("<details><summary>Template</summary>"), 1)
+        # nothing read at all: the error alone
         self.api.get_component_type.side_effect = requests.ConnectionError("down")
-        resp = self._get()
-        self.assertEqual(resp.status_code, 302)
+        html = self._get().content.decode()
+        self.assertIn("HWDB did not give this type’s versions — down</div>", html)
+        self.assertNotIn("<table", html)
+        self.assertNotIn("HWDB holds no version", html)
         self.api.get_component_type.side_effect = None
         self.api.get_component_type.return_value = {"data": "no such type"}
-        self.assertEqual(self._get().status_code, 302)
+        self.assertIn("HWDB did not give this type’s versions — no such type</div>", self._get().content.decode())
 
     def test_the_type_page_links_it(self):
         from explore.models import ConsortiumTypeOverride

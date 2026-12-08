@@ -11,6 +11,10 @@
   .es-crumbs .sep { color: var(--faint); margin: 0 7px; }
   .es-page h1 { font-size: 1.35rem; color: var(--ink); margin: 0 0 2px; }
   .es-sub { color: var(--dim); font-size: 13px; margin: 0 0 14px; }
+  .es-flash { border-radius: var(--r-lg); padding: 10px 15px; font-size: 13px; margin-bottom: 14px; overflow-wrap: anywhere;
+    color: var(--good); background: color-mix(in oklch, var(--good) 8%, var(--page)); border: 1px solid color-mix(in oklch, var(--good) 35%, var(--rule)); }
+  .es-flash.error { color: var(--bad, #a33); background: color-mix(in oklch, var(--bad, #a33) 8%, var(--page));
+    border: 1px solid color-mix(in oklch, var(--bad, #a33) 35%, var(--rule)); }
   .mono { font-family: var(--font-mono); }
   .ps-empty { color: var(--dim); font-size: 13.5px; margin: 16px 0; }
   .sh-table { border-collapse: collapse; font-size: 13.5px; }
@@ -47,17 +51,18 @@
   </div>
   {% for m in messages %}<div class="es-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
   <h1>Spec history <span class="mono" style="font-size:.7em; font-weight:400; color:var(--dim);">{{ part_type_id }}</span></h1>
-  <p class="es-sub">{{ type_name }} · Item Specs template{% if rows %} · {{ rows|length }} version{{ rows|length|pluralize }} in HWDB, {{ n_changed }} with a change{% endif %}</p>
+  <p class="es-sub">{{ type_name }} · Item Specs template{% if rows and not error %} · {{ rows|length }} version{{ rows|length|pluralize }} in HWDB, {{ n_changed }} with a change{% endif %}</p>
+  {% if error %}<div class="es-flash error">HWDB did not give this type’s versions — {{ error }}</div>{% endif %}
 
-  {% if not rows %}<p class="ps-empty">HWDB holds no version of this type’s template.</p>{% else %}
+  {% if not rows %}{% if not error %}<p class="ps-empty">HWDB holds no version of this type’s template.</p>{% endif %}{% else %}
   <div class="tbl-scroll"><table class="sh-table">
-    <thead><tr><th>Version</th><th>Created</th><th>By</th><th>Change from the version before</th></tr></thead>
+    <thead><tr><th>Version</th><th>Created</th><th>By</th><th>{% if error %}Template{% else %}Change from the version before{% endif %}</th></tr></thead>
     <tbody>
     {% for r in rows %}<tr{% if r.what == "same" %} class="sh-same"{% endif %}>
       <td class="sh-nowrap">{{ r.version }}</td>
       <td class="sh-nowrap">{{ r.created }}</td>
       <td class="sh-nowrap">{{ r.creator }}</td>
-      <td>{% if r.what == "same" %}No change{% else %}{% if r.what == "first" %}First version{% elif r.what == "order" %}Same keys and values, in another order{% else %}<ul>
+      <td>{% if r.what == "same" %}No change{% else %}{% if r.what == "first" %}First version{% elif r.what == "latest" %}The latest version — the earlier ones were not read{% elif r.what == "order" %}Same keys and values, in another order{% else %}<ul>
         {% for c in r.changes %}<li><span class="sh-kind">{{ c.kind }}</span><code>{{ c.path }}</code>{% if c.kind == "added" %} <code>{{ c.new|truncatechars:160 }}</code>{% elif c.kind == "removed" %} <code class="sh-old">{{ c.old|truncatechars:160 }}</code>{% else %} <code class="sh-old">{{ c.old|truncatechars:160 }}</code> → <code>{{ c.new|truncatechars:160 }}</code>{% endif %}</li>
         {% endfor %}</ul>{% endif %}
         <details><summary>Template</summary><pre>{{ r.template }}</pre></details>{% endif %}</td>
