@@ -770,43 +770,40 @@ def explore_production_status_view(request, part_type_id):
     has_list = rows is not None
     rows = rows or []
     ids = production.type_ids(rows)
-    plans, typed, listings = {}, {}, {}   # typed (#251): the numbers typed by hand, read and cached as the plans are
+    # Chao 2026-12-11 (a large table's page was slow): the types are read from HWDB six at a time, not one after
+    # another — each type's files once: its listing, then this consortium's plan and the plain one, the typed
+    # numbers (#251) the same, and for a row showing another consortium's plan (#211) that consortium's pair.
+    # The caches are written here afterwards, on the request's own thread.
+    others = {}   # type → the consortia whose plan of it a row names
     for r in rows:
-        tid = r["type"]
-        if not tid:   # #232: a folder row — nothing of its own in HWDB
-            continue
-        if tid not in listings:
-            # #206: this consortium's own plan of the type first (a type two
-            # consortia list), else the type's plain plan — both caches refreshed
-            listing = listings[tid] = production._listing(api, tid)
-            own, _v = production.read_plan(api, tid, rows=listing, consortium=part_type_id)
-            production.cache_plan(inst, tid, own, consortium=part_type_id)
-            plan, _v = production.read_plan(api, tid, rows=listing)
-            production.cache_plan(inst, tid, plan)
-            if own is not None:
-                plans[tid] = own
-            elif plan is not None:
-                plans[tid] = plan
-            own_t, _v = production.read_typed(api, tid, rows=listing, consortium=part_type_id)
-            production.cache_typed(inst, tid, own_t, consortium=part_type_id)
-            plain_t, _v = production.read_typed(api, tid, rows=listing)
-            production.cache_typed(inst, tid, plain_t)
-            if own_t is not None or plain_t is not None:
-                typed[tid] = own_t if own_t is not None else plain_t
-        if r["plan_of"]:
-            # #211: the row shows another consortium's plan of the type
-            theirs, _v = production.read_plan(api, tid, rows=listings[tid], consortium=r["plan_of"])
-            production.cache_plan(inst, tid, theirs, consortium=r["plan_of"])
-            if theirs is not None:
-                plans[production.plan_key(r)] = theirs
-            elif tid in plans:
-                plans[production.plan_key(r)] = plans[tid]
-            theirs_t, _v = production.read_typed(api, tid, rows=listings[tid], consortium=r["plan_of"])
-            production.cache_typed(inst, tid, theirs_t, consortium=r["plan_of"])
-            if theirs_t is not None:
-                typed[production.plan_key(r)] = theirs_t
-            elif tid in typed:
-                typed[production.plan_key(r)] = typed[tid]
+        if r["type"]:
+            others.setdefault(r["type"], set()).update({r["plan_of"]} - {""})
+
+    def _read(a, tid):
+        listing = production._listing(a, tid)
+        return {c: (production.read_plan(a, tid, rows=listing, consortium=c)[0],
+                    production.read_typed(a, tid, rows=listing, consortium=c)[0])
+                for c in ("", part_type_id, *sorted(others[tid]))}
+    got = dict(zip(others, _each_type(inst, bearer, list(others), _read))) if others else {}
+    plans, typed = {}, {}   # typed (#251): the numbers typed by hand, read and cached as the plans are
+    for tid, read in got.items():
+        for c, (plan, numbers) in read.items():
+            production.cache_plan(inst, tid, plan, consortium=c)
+            production.cache_typed(inst, tid, numbers, consortium=c)
+        # #206: this consortium's own plan of the type first (a type two consortia list), else the type's plain plan
+        for out, i in ((plans, 0), (typed, 1)):
+            mine = read[part_type_id][i] if read[part_type_id][i] is not None else read[""][i]
+            if mine is not None:
+                out[tid] = mine
+    for r in rows:
+        if r["type"] and r["plan_of"]:
+            # #211: the row shows another consortium's plan of the type, else what the type's own row shows
+            for out, i in ((plans, 0), (typed, 1)):
+                theirs = got[r["type"]][r["plan_of"]][i]
+                if theirs is not None:
+                    out[production.plan_key(r)] = theirs
+                elif r["type"] in out:
+                    out[production.plan_key(r)] = out[r["type"]]
     production.cache_list(inst, part_type_id, rows if has_list else None, links)
     plans = production.apply_p6(plans)
     # #261: the batch types' pieces — the mirror keeps no Item Specs, so each type whose plan names a Batch key
