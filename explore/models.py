@@ -838,6 +838,8 @@ class ProductionPlan(InstanceScoped):
     p6_first_completed_id = models.CharField(max_length=60, blank=True, default="")
     p6_first_needed_id = models.CharField(max_length=60, blank=True, default="")
     comment = models.TextField(blank=True, default="")
+    # #261 (Anselmo 2026-12-11): a type whose HWDB items are batches — the Item Specs key holding the pieces in one item
+    batch_key = models.CharField(max_length=120, blank=True, default="")
     updated_by = models.CharField(max_length=150, blank=True, default="")
     updated = models.CharField(max_length=40, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
@@ -849,6 +851,34 @@ class ProductionPlan(InstanceScoped):
 
     def __str__(self):
         return f"{self.instance}:{self.part_type_id} plan"
+
+
+class ProductionBatch(InstanceScoped):
+    """#261 (Anselmo 2026-12-11): the pieces behind a batch type's items —
+    the number each item holds in its Item Specs under ``key`` (the plan's
+    Batch key), summed over the type's items in HWDB: all of them, those
+    whose status counts as produced, those that passed QC; ``items`` is how
+    many items were read and ``missing`` how many of them hold no number.
+    The mirror keeps no specifications, so this is read from HWDB when a
+    consortium's status page opens, and kept here for the overview and the
+    export."""
+
+    part_type_id = models.CharField(max_length=20, db_index=True)
+    key = models.CharField(max_length=120)
+    items = models.IntegerField(default=0)
+    missing = models.IntegerField(default=0)
+    pieces = models.FloatField(default=0)
+    made = models.FloatField(default=0)
+    ok = models.FloatField(default=0)
+    read_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["part_type_id", "key"]
+        constraints = [models.UniqueConstraint(
+            fields=["instance", "part_type_id", "key"], name="uniq_production_batch")]
+
+    def __str__(self):
+        return f"{self.instance}:{self.part_type_id} × {self.key}"
 
 
 class ProductionCount(InstanceScoped):

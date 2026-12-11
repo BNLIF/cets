@@ -532,7 +532,8 @@ def _production_cached_table(inst, tid, today=None):
     ids = production.type_ids(rows)
     plans = production.apply_p6(production.row_plans(inst, rows, tid))
     return lst, production.table(rows, plans, production.counts(inst, ids), production.names(inst, ids),
-                                 today or timezone.localdate(), production.row_typed(inst, rows, tid))
+                                 today or timezone.localdate(), production.row_typed(inst, rows, tid),
+                                 production.cached_batch(inst, plans))
 
 
 @login_not_required
@@ -808,8 +809,24 @@ def explore_production_status_view(request, part_type_id):
                 typed[production.plan_key(r)] = typed[tid]
     production.cache_list(inst, part_type_id, rows if has_list else None, links)
     plans = production.apply_p6(plans)
+    # #261: the batch types' pieces — the mirror keeps no Item Specs, so each type whose plan names a Batch key
+    # is read from HWDB here and the sums kept for the overview; a read that fails leaves what was kept
+    wanted = sorted({(r["type"], (plans.get(production.plan_key(r)) or {}).get("batch_key") or "") for r in rows if r["type"]})
+    wanted = [w for w in wanted if w[1]]
+
+    def _pieces(a, w):
+        try:
+            return production.batch_counts(a, *w)
+        except requests.RequestException as e:
+            return str(_hwdb_error_detail(e))
+    for (tid, key), got in zip(wanted, _each_type(inst, bearer, wanted, _pieces) if wanted else []):
+        if isinstance(got, dict):
+            production.cache_batch(inst, tid, key, got)
+        else:
+            messages.error(request, f"The batch items of {tid} could not be read from HWDB — {got}")
     table = production.table(rows, plans, production.counts(inst, ids),
-                             production.names(inst, ids), timezone.localdate(), typed)
+                             production.names(inst, ids), timezone.localdate(), typed,
+                             production.cached_batch(inst, plans))
     return render(request, "explore/production_status.html", {
         "active_nav": "production",
         "sidebar": navigation.sidebar_tree(inst, {}),
@@ -828,6 +845,22 @@ def explore_production_status_view(request, part_type_id):
         "can_edit": inst in settings.HWDB_WRITE_INSTANCES,   # the plan pages apply the type's roles themselves
         "consortium": part_type_id,   # #206: the plan links carry it
     })
+
+
+@login_not_required
+@fnal_login_required
+def explore_production_batch_keys_view(request, part_type_id):
+    """#261 (Chao 2026-12-11): the plan page's Batch key picker — the keys
+    under which the type's items hold a number in their Item Specs, read
+    from HWDB when the form asks (the mirror keeps no specifications).
+    ``{"items": n, "keys": [{"key", "n"}]}``; nothing to pick when the
+    read fails."""
+    inst = instance_of(request)
+    try:
+        api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], mint_for(request))
+        return JsonResponse(production.batch_key_options(api, part_type_id))
+    except (FnalLinkRequired, FnalUnavailable, requests.RequestException):
+        return JsonResponse({"items": 0, "keys": []})
 
 
 _MONTH_IN_RX = re.compile(r"^\d{4}-\d{2}$")
@@ -929,7 +962,7 @@ def explore_production_plan_view(request, part_type_id):
                 "p6_completed_id": g("p6_completed_id")[:60], "p6_needed_id": g("p6_needed_id")[:60],
                 "first_completed_by": g("first_completed_by"), "first_needed_by": g("first_needed_by"),
                 "p6_first_completed_id": g("p6_first_completed_id")[:60], "p6_first_needed_id": g("p6_first_needed_id")[:60],
-                "comment": g("comment"), "updated_by": actor,
+                "comment": g("comment"), "batch_key": g("batch_key")[:120], "updated_by": actor,
                 "updated": timezone.localdate().isoformat()}
         try:
             body = production.write_plan(api, part_type_id, plan, g("reason"), consortium=consortium)
@@ -943,7 +976,7 @@ def explore_production_plan_view(request, part_type_id):
         old = current or fallback or {}   # the change log reads against what the form was filled from
         changed = [f"{k.replace('_', ' ')} {old.get(k) if old.get(k) not in (None, '') else '—'} → {plan[k] if plan[k] not in (None, '') else '—'}"
                    for k in ("needed", "completed_by", "needed_by", "p6_completed_id", "p6_needed_id",
-                             "first_completed_by", "first_needed_by", "p6_first_completed_id", "p6_first_needed_id")
+                             "first_completed_by", "first_needed_by", "p6_first_completed_id", "p6_first_needed_id", "batch_key")
                    if (old.get(k) or None) != (plan[k] or None)]
         if (old.get("comment") or "") != plan["comment"]:
             changed.append("comment")
@@ -959,6 +992,7 @@ def explore_production_plan_view(request, part_type_id):
     cons_node = HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, part_type_id=consortium).first() if consortium else None
 
+    history = [{**h, "version": len(vs) - i} for i, h in enumerate(production.plan_history(api, vs))]
     return render(request, "explore/production_plan.html", {
         "active_nav": "production",
         "sidebar": navigation.sidebar_tree(inst, {}),
@@ -969,7 +1003,8 @@ def explore_production_plan_view(request, part_type_id):
         "plan": shown,
         "resolved": resolved,   # #206: the P6 dates behind the ids, what the table shows
         "is_fallback": current is None and fallback is not None,
-        "history": [{**h, "version": len(vs) - i} for i, h in enumerate(production.plan_history(api, vs))],
+        "history": history,
+        "history_batch": any((h["plan"] or {}).get("batch_key") for h in history),   # #261: the column only where a version names a key
         "n_versions": len(vs),
         "can_edit": can_edit,
         "role_gate": role_gate,

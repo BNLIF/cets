@@ -69,6 +69,20 @@ def _api(lst=LIST, plans=None, images=None, files=None):
     return api
 
 
+def _batch_items(api, items, pages=1):
+    """#261: ``api`` lists ``items`` — (status, the number under "Batch
+    quantity" or None) — as the items of any type, ``pages`` pages of them."""
+    rows = [{"part_id": f"X-{i:05d}", "status": {"id": 1, "name": st} if st else None,
+             "specifications": [{"DATA": {"old": 1}}, {"DATA": {"General batch information": {"Batch quantity": n}} if n is not None else {"DATA": {}}}]}
+            for i, (st, n) in enumerate(items)]
+    size = -(-len(rows) // pages) or 1
+
+    def listed(method, endpoint, params=None, **kw):
+        page = (params or {}).get("page", 1)
+        return {"data": rows[(page - 1) * size:page * size], "pagination": {"pages": pages}}
+    api._make_request.side_effect = listed
+
+
 def _mocked(api):
     return (mock.patch("explore.views.mint_for", return_value="bearer"),
             mock.patch("explore.views.FnalDbApiClient", return_value=api))
@@ -153,7 +167,7 @@ class EngineTest(TestCase):
     def test_normalize_plan_and_list(self):
         self.assertEqual(production.normalize_plan({"needed": "1,500", "completed_by": "2027-03-20", "needed_by": "bad",
                                                     "comment": " x ", "updated_by": "c"}),
-                         {"needed": 1500, "completed_by": "2027-03", "needed_by": "", "comment": "x",
+                         {"needed": 1500, "completed_by": "2027-03", "needed_by": "", "comment": "x", "batch_key": "",
                           "p6_completed_id": "", "p6_needed_id": "", "first_completed_by": "", "first_needed_by": "",
                           "p6_first_completed_id": "", "p6_first_needed_id": "", "updated_by": "c", "updated": ""})
         self.assertEqual(production.normalize_plan(None)["needed"], None)
@@ -280,8 +294,9 @@ class EngineTest(TestCase):
         rp = production.row_plans("dev", rows, PTID)
         self.assertEqual((rp[femb]["needed"], rp[f"{femb}@{other}"]["needed"], rp[crp]["needed"]), (1, 1920, 160))
         # the optional column: no comment anywhere
-        self.assertEqual(production.columns(t), {"comment": False, "ticks": production.TICKS[:-1]})
-        self.assertEqual(production.columns([]), {"comment": False, "ticks": production.TICKS[:-1]})
+        plain = [k for k in production.TICKS[:-1] if k[0] not in ("bmade", "bok")]   # nor a batch type (#261)
+        self.assertEqual(production.columns(t), {"comment": False, "batch": False, "ticks": plain})
+        self.assertEqual(production.columns([]), {"comment": False, "batch": False, "ticks": plain})
         # a table whose row shows another's plan does not share the type (Chao 2026-11-04: the type page keeps its two plans)
         production.cache_list("dev", PTID, rows)
         production.cache_list("dev", other, [{"type": femb, "label": "", "level": 0, "plan_of": ""}])
@@ -322,7 +337,7 @@ class EngineTest(TestCase):
         production.write_typed(api, SIPM, {**typed, "updated_by": "chaoz", "updated": "2026-12-02"}, consortium=PTID)
         a = api.post_component_type_image.call_args
         self.assertEqual((a.args[0], a.args[2], a.kwargs["comments"]),
-                         (SIPM, f"Production_counts_{SIPM}_{PTID}.json", "Spares 5 · Produced 20 · Passed QC 15 · At factory 12 — by chaoz"))   # At factory: Anselmo 2026-12-03
+                         (SIPM, f"Production_counts_{SIPM}_{PTID}.json", "Spares 5 · Produced 20 · Passed QC 15 · At assembly factory 12 — by chaoz"))   # At factory: Anselmo 2026-12-03
         self.assertEqual(json.loads(a.args[1].getvalue()), {"spares": 5, "produced": 20, "passed_qc": 15, "at_factory": 12, "updated_by": "chaoz", "updated": "2026-12-02"})
         production.write_typed(api, SIPM, production.normalize_typed({}))
         self.assertEqual(api.post_component_type_image.call_args.kwargs["comments"], "No numbers")
@@ -368,6 +383,103 @@ class EngineTest(TestCase):
         self.assertEqual(json.loads(a.args[1].getvalue()), {"rows": [{"type": SIPM, "label": "x"}]})
 
 
+class BatchTest(TestCase):
+    """#261 (Anselmo 2026-12-11): a type whose HWDB items are batches — the
+    pieces behind the items, by the plan's Batch key."""
+
+    def test_the_number_an_item_holds_under_the_key(self):
+        n = production.spec_number
+        self.assertEqual(n([{"DATA": {"A": {"Batch quantity": 1}}}, {"DATA": {"General batch information": {"Batch quantity": 119.0}}}],
+                           "Batch quantity"), 119.0)                                      # the latest specifications, any section
+        self.assertEqual(n({"DATA": {"# units in batch": "1,200"}}, "# units in batch"), 1200.0)   # the key itself under DATA, a typed number
+        self.assertEqual(n({"DATA": {"eee": {"1": {"batch_no": 3}}}}, "eee.1.batch_no"), 3.0)   # a dotted path
+        self.assertEqual(n({"DATA": {"S": {"eee": {"1": {"batch_no": 4}}}}}, "eee.1.batch_no"), 4.0)   # … in a section
+        self.assertEqual(n({"DATA": {"v1.2 count": 7}}, "v1.2 count"), 7.0)                # a key with a dot in it, taken whole
+        for specs in ([], None, {"DATA": {}}, {"DATA": {"Batch quantity": ""}}, {"DATA": {"Batch quantity": "many"}},
+                      {"DATA": {"Batch quantity": True}}, {"DATA": {"Batch quantity": {"n": 1}}}):
+            self.assertIsNone(n(specs, "Batch quantity"), specs)
+
+    def test_pieces_summed_over_the_types_items(self):
+        api = _api()
+        _batch_items(api, [("QA/QC Tests - Passed All", 119), ("Waiting on QA/QC Tests", 150), ("In Fabrication", 40),
+                           ("QA/QC Tests - Use As Is", 0.5), ("QA/QC Tests - Passed All", None), (None, 10)], pages=2)
+        got = production.batch_counts(api, SIPM, "Batch quantity")
+        self.assertEqual(got, {"items": 6, "missing": 1, "pieces": 319.5, "made": 269.5, "ok": 119.5})   # produced: not In Fabrication, not without a status
+        self.assertEqual([c.args[1] for c in api._make_request.call_args_list], [f"component-types/{SIPM}/components"] * 2)   # the list alone, page by page
+        production.cache_batch("dev", SIPM, "Batch quantity", got)
+        production.cache_batch("dev", SIPM, "Batch quantity", {**got, "items": 7})   # read again: the one row
+        self.assertEqual(production.cached_batch("dev", {SIPM: {"batch_key": "Batch quantity"}, PDS: {"batch_key": ""}}),
+                         {(SIPM, "Batch quantity"): {**got, "items": 7}})
+        self.assertEqual(production.cached_batch("dev", {PDS: {}}), {})
+
+    def test_the_keys_the_plan_page_offers(self):
+        # Chao 2026-12-11: "a selector to choose from spec keys besides typing" — the keys under which the items hold a number
+        api = _api()
+        rows = [{"specifications": [{"DATA": {"General batch information": {"Batch quantity": 119.0, "Batch number": 3, "Vendor": "ACME", "Tags": [1, 2]},
+                                              "Tracking": {"eee": {"1": {"batch_no": 3.0, "description": "rib"}}}, "Loose": "12"}}]},
+                {"specifications": [{"DATA": {"General batch information": {"Batch quantity": "150", "Batch number": None}}}]},
+                {"specifications": []}, {"specifications": {"DATA": {}}}]
+        api._make_request.side_effect = lambda *a, **kw: {"data": rows, "pagination": {"pages": 1}}
+        got = production.batch_key_options(api, SIPM)
+        self.assertEqual(got, {"items": 4, "keys": [{"key": "Batch quantity", "n": 2}, {"key": "Batch number", "n": 1},
+                                                    {"key": "Loose", "n": 1}, {"key": "eee.1.batch_no", "n": 1}]})
+        self.assertEqual([c.kwargs["params"] for c in api._make_request.call_args_list], [{"page": 1, "size": 100}])   # a small type: one call
+        # a big type: the 100 items created last ("we want the latest items … reduce to 100")
+        def made(day, key, n):
+            return [{"created": f"2026-{day}T09:00:00-06:00", "specifications": [{"DATA": {"S": {key: 5}}}]}] * n
+        book = {1: made("01-05", "Old key", 99) + made("01-06", "Old key", 1), 399: made("11-20", "Mid key", 100), 400: made("12-11", "New key", 30)}
+        api._make_request.reset_mock()
+        api._make_request.side_effect = lambda *a, params=None, **kw: {"data": book[params["page"]], "pagination": {"pages": 400}}
+        big = production.batch_key_options(api, SIPM)   # the list runs oldest first: its last page, and the one before it since that one is short
+        self.assertEqual([c.kwargs["params"]["page"] for c in api._make_request.call_args_list], [1, 400, 399])
+        self.assertEqual(big, {"items": 100, "keys": [{"key": "Mid key", "n": 70}, {"key": "New key", "n": 30}]})
+        book[400] = made("12-11", "New key", 100)       # a full last page is the sample
+        api._make_request.reset_mock()
+        self.assertEqual(production.batch_key_options(api, SIPM)["keys"], [{"key": "New key", "n": 100}])
+        self.assertEqual([c.kwargs["params"]["page"] for c in api._make_request.call_args_list], [1, 400])
+        book[1] = made("12-11", "New key", 60) + made("12-01", "Mid key", 40)   # a list that runs newest first: its first page, nothing more
+        api._make_request.reset_mock()
+        self.assertEqual(production.batch_key_options(api, SIPM)["keys"], [{"key": "New key", "n": 60}, {"key": "Mid key", "n": 40}])
+        self.assertEqual(api._make_request.call_count, 1)
+        api._make_request.side_effect = lambda *a, params=None, **kw: {"data": made("01-05", "Old key", 100) if params["page"] == 1 else made("12-11", "New key", 30),
+                                                                       "pagination": {"pages": 2}}
+        api._make_request.reset_mock()                  # two pages, the second short: the first is not read twice
+        self.assertEqual(production.batch_key_options(api, SIPM)["keys"], [{"key": "Old key", "n": 70}, {"key": "New key", "n": 30}])
+        self.assertEqual(api._make_request.call_count, 2)
+        api._make_request.side_effect = lambda *a, **kw: {"data": rows, "pagination": {"pages": 1}}
+        for k in got["keys"]:                                                  # each is read back as the table will read it
+            self.assertIsNotNone(production.spec_number(rows[0]["specifications"], k["key"]), k)
+        self.client.force_login(get_user_model().objects.create_user("b", "b@b.io", "pw"))
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self.assertEqual(self.client.get(f"/hw/dev/plan/{SIPM}/batch-keys/").json(), got)
+            api._make_request.side_effect = requests.ConnectionError("down")
+            self.assertEqual(self.client.get(f"/hw/dev/plan/{SIPM}/batch-keys/").json(), {"items": 0, "keys": []})   # nothing to pick: the box is typed in
+
+    def test_the_table_has_the_pieces_and_a_folder_their_total(self):
+        rows = production.normalize_list({"rows": [{"folder": True, "label": "Frame"}, {"type": SIPM, "level": 1}, {"type": PDS, "level": 1},
+                                                   {"type": PTID, "level": 1}, {"type": SIPM, "level": 1, "label": "again"}]})
+        plans = {SIPM: {**production.normalize_plan(PLAN), "batch_key": "Batch quantity"},
+                 PDS: {**production.normalize_plan({}), "batch_key": "Qty"}, PTID: production.normalize_plan({})}
+        batch = {(SIPM, "Batch quantity"): {"items": 6, "missing": 1, "pieces": 319.5, "made": 269.5, "ok": 119.0},
+                 (PDS, "Other key"): {"items": 1, "missing": 0, "pieces": 9, "made": 9, "ok": 9}}
+        t = production.table(rows, plans, production.counts("dev", [SIPM, PDS, PTID]), {}, date(2026, 12, 11), {}, batch)
+        self.assertEqual([(r["batch_key"], r["bmade"], r["bok"], r["batch_missing"]) for r in t],
+                         [("", "269.5", "119", False),                     # the folder: each batch type's pieces once
+                          ("Batch quantity", "269.5", "119", True),
+                          ("Qty", "", "", False),                          # a key whose pieces were never read
+                          ("", "", "", False),                             # no batch type
+                          ("Batch quantity", "269.5", "119", True)])
+        self.assertEqual(t[1]["batch_note"], "“Batch quantity” summed over 6 items in HWDB — 1 holds no number")
+        self.assertEqual(t[2]["batch_note"], "“Qty” not read from HWDB yet — open this consortium’s table")
+        self.assertEqual((t[0]["batch_note"], t[3]["batch_note"]), ("", ""))
+        cols = production.columns(t)
+        self.assertTrue(cols["batch"])
+        self.assertIn(("bmade", "Batch items produced"), cols["ticks"])
+        self.assertEqual(production.export_rows(t)[1][11:13], [269.5, 119])   # numbers in the file
+        self.assertEqual(production.table(rows[1:2], plans, {}, {}, date(2026, 12, 11))[0]["bmade"], "")   # no pieces given
+
+
 class StatusPageTest(TestCase):
     URL = f"/hw/dev/status/{PTID}/"
 
@@ -380,6 +492,49 @@ class StatusPageTest(TestCase):
         for i in range(3):
             HwdbComponentEvent.objects.create(instance="dev", part_type_id=SIPM, part_id=f"{SIPM}-{i}", status="available")
 
+    def test_a_batch_types_pieces_are_read_shown_and_kept(self):
+        # #261: the plan names the key; opening the table reads the type's items from HWDB and keeps the sums
+        from explore.models import ProductionBatch
+        api = _api(plans={SIPM: {**PLAN, "batch_key": "Batch quantity"}})
+        _batch_items(api, [("QA/QC Tests - Passed All", 119), ("Waiting on QA/QC Tests", 150), ("In Fabrication", 40), ("Available", None)])
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertEqual([c.args[1] for c in api._make_request.call_args_list], [f"component-types/{SIPM}/components"])   # the batch type alone
+        self.assertIn('<th data-col="bmade" class="ps-hwdb" title="For a type whose HWDB items are batches: the pieces in the items produced — '
+                      'the plan’s Batch key summed over them"><span class="ps-by">batch items</span>Produced</th>'
+                      '<th data-col="bok" class="ps-hwdb" title="For a type whose HWDB items are batches: the pieces in the items that passed QC">'
+                      '<span class="ps-by">batch items</span>Passed QC</th><th data-col="fdone">', html)
+        note = "“Batch quantity” summed over 4 items in HWDB — 1 holds no number"
+        self.assertIn(f'<td data-col="bmade" class="cl-const ps-num ps-hwdb" title="{note}">269 <span class="ps-warn">&#9888;</span></td>\n'
+                      f'    <td data-col="bok" class="cl-const ps-num ps-hwdb" title="{note}">119</td>', html)
+        self.assertIn('<td data-col="bmade" class="cl-const ps-num ps-hwdb ps-none">—</td>', html)   # the row that is no batch type
+        self.assertIn('<label><input type="checkbox" data-col="bmade" autocomplete="off" checked> Batch items produced</label>', html)
+        b = ProductionBatch.for_instance("dev").get()
+        self.assertEqual((b.part_type_id, b.key, b.items, b.missing, b.pieces, b.made, b.ok), (SIPM, "Batch quantity", 4, 1, 309.0, 269.0, 119.0))
+        self.assertEqual(ProductionPlan.for_instance("dev").get(part_type_id=SIPM, consortium="").batch_key, "Batch quantity")
+        # the overview and the export: off what was kept, no HWDB call
+        from explore.models import ConsortiumTypeOverride
+        ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
+        api._make_request.reset_mock()
+        overview = self.client.get("/hw/dev/status/").content.decode()
+        self.assertIn(f'title="{note}">269 <span class="ps-warn">', overview)
+        self.assertIn(",269,119,", self.client.get(f"/hw/dev/status/{PTID}/export.csv").content.decode())
+        api._make_request.assert_not_called()
+        # a read that fails: said, and what was kept still shows
+        api._make_request.side_effect = requests.ConnectionError("down")
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertIn(f"The batch items of {SIPM} could not be read from HWDB — down", html)
+        self.assertIn(f'title="{note}">269 <span class="ps-warn">', html)
+        # no batch type on the table: no such columns, nothing read
+        api2 = _api()
+        a, b2 = _mocked(api2)
+        with a, b2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertNotIn('data-col="bmade"', html)
+        api2._make_request.assert_not_called()
+
     def test_generates_the_table_and_fills_the_caches(self):
         api = _api()
         m1, m2 = _mocked(api)
@@ -389,7 +544,7 @@ class StatusPageTest(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("<h1>Test Production Status</h1>", html)
         self.assertIn(f'<table class="cl-table cl-gridlines ps-table" data-table="{PTID}">', html)   # the fill page's table look
-        self.assertIn('<th>Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="spares" title="Spares planned">Spares</th><th data-col="produced" title="Produced, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Produced</th><th data-col="passed_qc" title="Passed QC, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Passed QC</th><th data-col="at_factory" title="At the factory that builds them in — typed on the plan page">At factory</th><th data-col="n" class="ps-hwdb">In HWDB</th><th data-col="made" class="ps-hwdb" title="Of the items in HWDB, those whose status is not In Fabrication, Unknown or none"><span class="ps-by">in HWDB</span>Produced</th><th data-col="ok" class="ps-hwdb" title="Of the items in HWDB, those whose status is Passed All or Use As Is"><span class="ps-by">in HWDB</span>Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
+        self.assertIn('<th>Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="spares" title="Spares planned">Spares</th><th data-col="produced" title="Produced, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Produced</th><th data-col="passed_qc" title="Passed QC, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Passed QC</th><th data-col="at_factory" title="At the factory that builds them in — typed on the plan page">At assembly factory</th><th data-col="n" class="ps-hwdb">In HWDB</th><th data-col="made" class="ps-hwdb" title="Of the items in HWDB, those whose status is not In Fabrication, Unknown or none"><span class="ps-by">in HWDB</span>Produced</th><th data-col="ok" class="ps-hwdb" title="Of the items in HWDB, those whose status is Passed All or Use As Is"><span class="ps-by">in HWDB</span>Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th></tr>', html)
         self.assertNotIn('class="ps-folds"', html)   # a flat list: no fold controls, no toggles
         self.assertNotIn('class="ps-tog', html)
         self.assertIn(f'<tr data-level="0" data-t="{SIPM}">\n    <th scope="row" class="cl-rowlab"><a href="/hw/dev/?node={SIPM}" title="the type’s page">SiPM boards (6 SiPMs)</a>'
@@ -586,6 +741,30 @@ class PlanPageTest(TestCase):
         self.assertIn("This type lists no coordinator role, so the plan cannot be edited. An HWDB administrator adds one from the production table’s Roles page.", html)
         self.assertNotIn('<form method="post">', html)
 
+    def test_the_batch_key_is_set_with_the_plan(self):
+        # #261: "key on the plan page" (Chao 2026-12-11)
+        from explore.models import ActivityEvent
+        api = _api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+            self.assertIn('<input type="text" id="pl-batch" name="batch_key" value="" maxlength="120"', html)
+            self.assertIn(f'data-keys-url="/hw/dev/plan/{SIPM}/batch-keys/"><select id="pl-batch-pick" hidden', html)   # the picker, unseen until the keys are read
+            self.assertNotIn("<th>Batch key</th>", html)   # no version names one: no such column in the history
+            self.client.post(self.URL, {"needed": "48000", "completed_by": "2026-12", "needed_by": "2028-05",
+                                        "comment": PLAN["comment"], "batch_key": " Batch quantity "})
+        body = json.loads(api.post_component_type_image.call_args.args[1].getvalue())
+        self.assertEqual(body["batch_key"], "Batch quantity")
+        self.assertEqual(ProductionPlan.for_instance("dev").get(part_type_id=SIPM).batch_key, "Batch quantity")
+        self.assertEqual(ActivityEvent.objects.get(kind="curation").summary, f"Production plan of {SIPM}: batch key — → Batch quantity")
+        api = _api(plans={SIPM: {**PLAN, "batch_key": "Batch quantity"}})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertIn('name="batch_key" value="Batch quantity"', html)
+        self.assertIn("<th>Last needed by</th><th>Batch key</th><th>Comment</th>", html)
+        self.assertEqual(html.count("<td>Batch quantity</td>"), 2)   # both versions of the mocked history carry it
+
     def test_save_posts_a_version_caches_and_logs(self):
         from explore.models import ActivityEvent
         api = _api()
@@ -598,7 +777,7 @@ class PlanPageTest(TestCase):
         a = api.post_component_type_image.call_args
         self.assertEqual((a.args[0], a.args[2], a.kwargs["comments"]), (SIPM, f"Production_plan_{SIPM}.json", "FBK batch late"))
         body = json.loads(a.args[1].getvalue())
-        self.assertEqual(body, {"needed": 50000, "completed_by": "2027-02", "needed_by": "2028-05", "comment": "orders placed",
+        self.assertEqual(body, {"needed": 50000, "completed_by": "2027-02", "needed_by": "2028-05", "comment": "orders placed", "batch_key": "",
                                 "p6_completed_id": "", "p6_needed_id": "", "first_completed_by": "", "first_needed_by": "",
                                 "p6_first_completed_id": "", "p6_first_needed_id": "",
                                 "updated_by": body["updated_by"], "updated": timezone.localdate().isoformat()})
@@ -632,14 +811,14 @@ class PlanPageTest(TestCase):
             self.assertEqual(r["Location"], "/hw/dev/status/Z00100600001/")
         a = api.post_component_type_image.call_args
         self.assertEqual((a.args[0], a.args[2]), (SIPM, f"Production_counts_{SIPM}.json"))
-        self.assertTrue(a.kwargs["comments"].startswith("Spares 100 · Produced 1,350 · At factory 900 — by "))
+        self.assertTrue(a.kwargs["comments"].startswith("Spares 100 · Produced 1,350 · At assembly factory 900 — by "))
         body = json.loads(a.args[1].getvalue())
         self.assertEqual(body, {"spares": 100, "produced": 1350, "passed_qc": None, "at_factory": 900,
                                 "updated_by": body["updated_by"], "updated": timezone.localdate().isoformat()})
         c = ProductionCount.for_instance("dev").get(part_type_id=SIPM)
         self.assertEqual((c.spares, c.produced, c.passed_qc, c.at_factory), (100, 1350, None, 900))
         self.assertFalse(ProductionPlan.objects.exists())   # the plan is neither posted nor cached by it
-        self.assertEqual(ActivityEvent.objects.get(kind="curation").summary, f"Production counts of {SIPM}: produced 1200 → 1350, passed qc 1100 → —, at factory — → 900")
+        self.assertEqual(ActivityEvent.objects.get(kind="curation").summary, f"Production counts of {SIPM}: produced 1200 → 1350, passed qc 1100 → —, at assembly factory — → 900")
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
             self.assertIn(f"Counts saved — version 2 of Production_counts_{SIPM}.json.", html)
@@ -1087,9 +1266,9 @@ class DetectorPagesTest(TestCase):
         lines = r.content.decode("utf-8-sig").splitlines()
         self.assertTrue(r.content.startswith(b"\xef\xbb\xbf"))   # Excel reads it as UTF-8
         self.assertEqual(lines[0], ",".join(production.EXPORT_COLUMNS))
-        self.assertEqual(lines[1], "Boards,0,,48000,1200,30,,,1,1,0,,,Dec 2026,May 2028,17,")   # a folder: its totals
-        self.assertEqual(lines[2], "SiPM boards (6 SiPMs),1," + SIPM + ",48000,1200,30,,,1,1,0,,,Dec 2026,May 2028,17,'- waits on the vendor")   # numbers plain, no formula
-        self.assertEqual(lines[3], PDS + ",1," + PDS + ",,,,,,0,0,0,,,,,,")
+        self.assertEqual(lines[1], "Boards,0,,48000,1200,30,,,1,1,0,,,,,Dec 2026,May 2028,17,")   # a folder: its totals
+        self.assertEqual(lines[2], "SiPM boards (6 SiPMs),1," + SIPM + ",48000,1200,30,,,1,1,0,,,,,Dec 2026,May 2028,17,'- waits on the vendor")   # numbers plain, no formula
+        self.assertEqual(lines[3], PDS + ",1," + PDS + ",,,,,,0,0,0,,,,,,,,")
         r = self.client.get(f"/hw/dev/status/{PTID}/export.xlsx")
         self.assertEqual(r["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
@@ -1097,7 +1276,7 @@ class DetectorPagesTest(TestCase):
         got = [list(row) for row in ws.iter_rows(values_only=True)]
         self.assertEqual(got[0], production.EXPORT_COLUMNS)
         self.assertEqual(got[2][:6], ["SiPM boards (6 SiPMs)", 1, SIPM, 48000, 1200, 30])
-        self.assertEqual((ws["Q3"].value, ws["Q3"].data_type), ("- waits on the vendor", "s"))
+        self.assertEqual((ws["S3"].value, ws["S3"].data_type), ("- waits on the vendor", "s"))
         self.assertEqual((ws["A3"].alignment.indent, ws.freeze_panes, ws["A1"].font.bold), (1, "B2", True))
         self.assertEqual(self.client.get(f"/hw/dev/status/{PTID}/export.pdf").status_code, 404)
         a, b = _mocked(_api(lst={"rows": [{"type": SIPM}]}))

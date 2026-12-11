@@ -54,6 +54,16 @@ above the table, rows or none.
 
 Chao 2026-12-03: a table downloads as a file, ``.csv`` or ``.xlsx``
 (``export_csv``, ``export_xlsx``) — every row and column, off the caches.
+
+#261 (Anselmo 2026-12-11, from HVS): some types' HWDB items are batches,
+one PID for many pieces, and the count of PIDs says little beside a
+*Needed* in pieces. A plan may name the type's **Batch key** — the Item
+Specs key under which each item holds its number of pieces (``batch_key``;
+the Stock checklist's "Batch Key", #190) — and the table then has two
+more columns, the pieces of the items produced and of those that passed
+QC. The mirror keeps no specifications, so ``batch_counts`` reads the
+type's items from HWDB (the status page does, when it opens) and
+``ProductionBatch`` keeps the sums for the overview and the export.
 """
 
 from __future__ import annotations
@@ -64,10 +74,11 @@ import json
 import logging
 import re
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 
 from . import p6
-from .models import HwdbComponentEvent, HierarchyNode, ProductionCount, ProductionList, ProductionPlan
+from .models import (HwdbComponentEvent, HierarchyNode, ProductionBatch, ProductionCount, ProductionList,
+                     ProductionPlan)
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +87,15 @@ PTID_RX = re.compile(r"^[A-Z]\d{11}$")
 _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 PLAN_KEYS = ("needed", "completed_by", "needed_by", "p6_completed_id", "p6_needed_id",
-             "first_completed_by", "first_needed_by", "p6_first_completed_id", "p6_first_needed_id", "comment")   # the first-batch pair (Anselmo 2026-10-26)
+             "first_completed_by", "first_needed_by", "p6_first_completed_id", "p6_first_needed_id", "comment",
+             "batch_key")   # the first-batch pair (Anselmo 2026-10-26)
 P6_ID_KEYS = (("p6_completed_id", "completed_by", "completed_src", "prod"),
               ("p6_needed_id", "needed_by", "needed_src", "install"),
               ("p6_first_completed_id", "first_completed_by", "first_completed_src", "prod"),
               ("p6_first_needed_id", "first_needed_by", "first_needed_src", "install"))
 HISTORY_MAX = 12   # versions the plan page loads (one fetch each)
 TYPED_KEYS = (("spares", "Spares"), ("produced", "Produced"), ("passed_qc", "Passed QC"),
-              ("at_factory", "At factory"))   # #251: the numbers typed by hand; At factory (Anselmo 2026-12-03): of a part, those at the factory that builds them in
+              ("at_factory", "At assembly factory"))   # #251: the numbers typed by hand; at the factory (Anselmo 2026-12-03): of a part, those at the factory that builds them in — "At factory" until 2026-12-11, which read as the factory that makes the part (Anselmo: "misleading … until we find a better label")
 _DATE_RX = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
 
@@ -158,6 +170,7 @@ def normalize_plan(raw) -> dict:
             "p6_first_completed_id": str(raw.get("p6_first_completed_id") or "").strip()[:60],
             "p6_first_needed_id": str(raw.get("p6_first_needed_id") or "").strip()[:60],
             "comment": str(raw.get("comment") or "").strip(),
+            "batch_key": str(raw.get("batch_key") or "").strip()[:120],   # #261
             "updated_by": str(raw.get("updated_by") or "").strip(),
             "updated": str(raw.get("updated") or "").strip()}
 
@@ -374,6 +387,7 @@ def cache_plan(inst: str, part_type_id: str, plan: dict | None, consortium: str 
                   "p6_completed_id": plan.get("p6_completed_id") or "", "p6_needed_id": plan.get("p6_needed_id") or "",
                   "first_completed_by": plan.get("first_completed_by") or "", "first_needed_by": plan.get("first_needed_by") or "",
                   "p6_first_completed_id": plan.get("p6_first_completed_id") or "", "p6_first_needed_id": plan.get("p6_first_needed_id") or "",
+                  "batch_key": plan.get("batch_key") or "",
                   "updated_by": plan["updated_by"][:150], "updated": plan["updated"][:40]})
 
 
@@ -421,7 +435,7 @@ def _plan_dict(p: ProductionPlan) -> dict:
             "p6_completed_id": p.p6_completed_id, "p6_needed_id": p.p6_needed_id,
             "first_completed_by": p.first_completed_by, "first_needed_by": p.first_needed_by,
             "p6_first_completed_id": p.p6_first_completed_id, "p6_first_needed_id": p.p6_first_needed_id,
-            "comment": p.comment, "updated_by": p.updated_by, "updated": p.updated}
+            "comment": p.comment, "batch_key": p.batch_key, "updated_by": p.updated_by, "updated": p.updated}
 
 
 def cached_plans(inst: str, type_ids: list[str], consortium: str = "") -> dict[str, dict]:
@@ -550,6 +564,131 @@ def counts(inst: str, type_ids: list[str]) -> dict[str, dict]:
     return out
 
 
+def spec_number(specifications, key: str) -> float | None:
+    """The number an item holds under ``key`` in its latest specifications
+    ``DATA`` — in any section holding the key, as the literal key or a
+    dotted path, as the Stock table's ``count(C1 * C2)`` reads it (#190,
+    ``specRaw`` on the fill page); None when there is none."""
+    last = specifications[-1] if isinstance(specifications, list) and specifications else specifications
+    data = last.get("DATA") if isinstance(last, dict) and isinstance(last.get("DATA"), dict) else last
+    path = [p for p in key.split(".") if p]
+
+    def at(o):
+        if isinstance(o, dict) and key in o:
+            return o[key]
+        for p in path:
+            if not isinstance(o, dict) or p not in o:
+                return None
+            o = o[p]
+        return o
+    v = None
+    if isinstance(data, dict):
+        v = next((x for x in (at(sec) for sec in data.values() if isinstance(sec, dict)) if x is not None), None)
+        if v is None:
+            v = at(data)
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        return float(str(v).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def batch_counts(api, part_type_id: str, key: str) -> dict:
+    """#261: a batch type's pieces, read from HWDB — every item of the
+    type with its status and specifications (the list rows carry both),
+    the number under ``key`` summed over all of them, the produced and
+    those that passed QC by the rules of ``counts``. An item with no
+    number adds nothing and is counted in ``missing``. Raises what the
+    client raises."""
+    from . import plotting   # its sweep of a type's items; plotting does not import this module
+    out = {"items": 0, "missing": 0, "pieces": 0.0, "made": 0.0, "ok": 0.0}
+    for _page, _pages, rows in plotting._pages(api, part_type_id):
+        for r in rows:
+            out["items"] += 1
+            n = spec_number(r.get("specifications"), key)
+            if n is None:
+                out["missing"] += 1
+                continue
+            st = r.get("status")
+            st = (st.get("name") if isinstance(st, dict) else st) or "no status"
+            out["pieces"] += n
+            out["made"] += n if st not in NOT_PRODUCED else 0
+            out["ok"] += n if st in PASSED else 0
+    return out
+
+
+def _number_keys(node: dict, prefix: tuple = ()):
+    """The dotted paths under ``node`` that end in something other than an
+    object or a list."""
+    for k, v in node.items():
+        if isinstance(v, dict):
+            yield from _number_keys(v, prefix + (str(k),))
+        elif not isinstance(v, list):
+            yield ".".join(prefix + (str(k),))
+
+
+KEY_SAMPLE = 100   # the items the Batch key picker looks at
+
+
+def batch_key_options(api, part_type_id: str) -> dict:
+    """The plan page's Batch key picker (Chao 2026-12-11: "a selector to
+    choose from spec keys besides typing"): the keys under which the type's
+    items hold a number — each as ``spec_number`` reads it back, in a
+    section of the latest ``DATA`` or on ``DATA`` itself — with how many
+    items hold one, most first. Off the 100 items created last ("we want
+    the latest items … reduce to 100 to make it quicker"): the list rows
+    carry no update time and no sort is asked of HWDB, so the list's own
+    direction is read off its first page — the two small types read on dev
+    that day came lowest PID first. Newest first, that page is the sample;
+    oldest first, the last page is, with the one before it when it is
+    short. One call for a type of up to 100 items, three at most.
+    ``{"items": n, "keys": [{"key", "n"}]}``; raises what the client raises."""
+    def page(n):
+        return list(api._make_request("GET", f"component-types/{part_type_id}/components",
+                                      params={"page": n, "size": KEY_SAMPLE}).get("data") or [])
+
+    def when(r):
+        try:
+            return datetime.fromisoformat(str(r.get("created"))).timestamp()
+        except ValueError:
+            return 0.0
+    first = api._make_request("GET", f"component-types/{part_type_id}/components", params={"page": 1, "size": KEY_SAMPLE})
+    rows = list(first.get("data") or [])
+    pages = (first.get("pagination") or {}).get("pages") or 1
+    if pages > 1 and rows and when(rows[0]) <= when(rows[-1]):   # oldest first: the newest are at the end
+        last = page(pages)
+        rows = last if len(last) >= KEY_SAMPLE else (rows if pages == 2 else page(pages - 1)) + last
+    rows = sorted(rows, key=when, reverse=True)[:KEY_SAMPLE]
+    seen = Counter()
+    for r in rows:
+        specs = r.get("specifications")
+        last = specs[-1] if isinstance(specs, list) and specs else specs
+        data = last.get("DATA") if isinstance(last, dict) and isinstance(last.get("DATA"), dict) else last
+        if not isinstance(data, dict):
+            continue
+        keys = set(_number_keys({k: v for k, v in data.items() if not isinstance(v, dict)}))
+        for sec in data.values():
+            if isinstance(sec, dict):
+                keys.update(_number_keys(sec))
+        seen.update(k for k in keys if spec_number(specs, k) is not None)
+    return {"items": len(rows), "keys": [{"key": k, "n": n} for k, n in sorted(seen.items(), key=lambda kn: (-kn[1], kn[0]))]}
+
+
+def cache_batch(inst: str, part_type_id: str, key: str, c: dict) -> None:
+    ProductionBatch.objects.update_or_create(
+        instance=inst, part_type_id=part_type_id, key=key,
+        defaults={k: c[k] for k in ("items", "missing", "pieces", "made", "ok")})
+
+
+def cached_batch(inst: str, plans: dict[str, dict]) -> dict[tuple, dict]:
+    """The pieces last read for the batch keys the plans name, by
+    ``(type, key)`` — the table's ``batch``."""
+    keys = {p["batch_key"] for p in plans.values() if p.get("batch_key")}
+    return {(b.part_type_id, b.key): {"items": b.items, "missing": b.missing, "pieces": b.pieces, "made": b.made, "ok": b.ok}
+            for b in ProductionBatch.for_instance(inst).filter(key__in=keys)} if keys else {}
+
+
 def names(inst: str, type_ids: list[str]) -> dict[str, str]:
     return dict(HierarchyNode.for_instance(inst)
                 .filter(level=HierarchyNode.LEVEL_TYPE, part_type_id__in=type_ids)
@@ -558,7 +697,7 @@ def names(inst: str, type_ids: list[str]) -> dict[str, str]:
 
 # ---- the table --------------------------------------------------------------
 
-COLUMNS = ["Type ID", "Needed", "Spares", "Produced", "Passed QC", "At factory", "In HWDB", "Produced", "Passed QC", "First completed by", "First needed by", "Last completed by", "Last needed by",
+COLUMNS = ["Type ID", "Needed", "Spares", "Produced", "Passed QC", "At assembly factory", "In HWDB", "Produced", "Passed QC", "First completed by", "First needed by", "Last completed by", "Last needed by",
            "Float (months)", "Comment"]   # Anselmo 2026-10-26: the first batch's two dates before the last batch's
 
 
@@ -587,14 +726,19 @@ def months_between(a, b) -> int | None:
     return (y[0] - x[0]) * 12 + (y[1] - x[1])
 
 
-def _values(r: dict, plans: dict[str, dict], cnt: dict[str, dict], typed: dict[str, dict]) -> dict:
+def _values(r: dict, plans: dict[str, dict], cnt: dict[str, dict], typed: dict[str, dict], batch: dict[tuple, dict]) -> dict:
     """A type row's values before they are formatted: its plan's, its
-    numbers typed by hand (#251) and its count."""
+    numbers typed by hand (#251), its count and, for a batch type (#261),
+    its pieces — ``b`` is None when the plan names no key or the pieces
+    were never read."""
     p = plans.get(plan_key(r)) or {}
     c = cnt.get(r["type"]) or {"n": 0, "by_status": []}
     t = typed.get(plan_key(r)) or {}
     done, need = p.get("completed_by") or "", p.get("needed_by") or ""
+    bkey = p.get("batch_key") or ""
+    b = batch.get((r["type"], bkey)) if bkey else None
     return {"p": p, "needed": p.get("needed"), "n": c["n"], "made": c.get("made", 0), "ok": c.get("ok", 0), "by_status": list(c["by_status"]),
+            "bkey": bkey, "b": b, "bmade": b["made"] if b else None, "bok": b["ok"] if b else None,
             **{k: t.get(k) for k, _l in TYPED_KEYS},
             "fdone": p.get("first_completed_by") or "", "fneed": p.get("first_needed_by") or "",
             "done": done, "need": need, "float": months_between(done, need)}   # the float: the last batch's pair
@@ -609,6 +753,7 @@ def _totals(rows: list[dict], vals: list, i: int) -> dict:
     lv = rows[i].get("level") or 0
     types, keys, st, floats, ok, made = set(), set(), Counter(), [], 0, 0
     sums = {k: None for k in ("needed", *(k for k, _l in TYPED_KEYS))}
+    batches, bsum = set(), {"bmade": None, "bok": None}   # #261: a type's pieces once per key
     dates = {k: [] for k in ("fdone", "fneed", "done", "need")}
     for j in range(i + 1, len(rows)):
         r, v = rows[j], vals[j]
@@ -621,6 +766,10 @@ def _totals(rows: list[dict], vals: list, i: int) -> dict:
             st.update(dict(v["by_status"]))
             ok += v["ok"]
             made += v["made"]
+        if v["b"] and (r["type"], v["bkey"]) not in batches:
+            batches.add((r["type"], v["bkey"]))
+            for k in bsum:
+                bsum[k] = (bsum[k] or 0) + v[k]
         if plan_key(r) in keys:
             continue
         keys.add(plan_key(r))
@@ -632,22 +781,41 @@ def _totals(rows: list[dict], vals: list, i: int) -> dict:
         for k in dates:
             if v[k]:
                 dates[k].append(v[k])
-    return {"p": {}, **sums, "n": sum(st.values()), "made": made, "ok": ok, "by_status": st.most_common(), "n_types": len(types),
+    return {"p": {}, **sums, **bsum, "bkey": "", "b": None,
+            "n": sum(st.values()), "made": made, "ok": ok, "by_status": st.most_common(), "n_types": len(types),
             "fdone": min(dates["fdone"], default=""), "fneed": min(dates["fneed"], default=""),
             "done": max(dates["done"], default=""), "need": max(dates["need"], default=""),
             "float": min(floats, default=None)}
 
 
+def _pieces(v) -> str:
+    """A sum of pieces as the table shows it: whole when it is whole."""
+    return "" if v is None else f"{int(v):,}" if float(v).is_integer() else f"{v:,.1f}"
+
+
+def _batch_note(v: dict) -> str:
+    """#261: a batch cell's tooltip — what was summed, and what is missing."""
+    if not v["bkey"]:
+        return ""
+    b = v["b"]
+    if b is None:
+        return f"“{v['bkey']}” not read from HWDB yet — open this consortium’s table"
+    n = f"“{v['bkey']}” summed over {b['items']:,} item{'s' if b['items'] != 1 else ''} in HWDB"
+    return n + (f" — {b['missing']:,} hold{'s' if b['missing'] == 1 else ''} no number" if b["missing"] else "")
+
+
 def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
-          nm: dict[str, str], today: date | None = None, typed: dict[str, dict] | None = None) -> list[dict]:
+          nm: dict[str, str], today: date | None = None, typed: dict[str, dict] | None = None,
+          batch: dict[tuple, dict] | None = None) -> list[dict]:
     """The consortium's table: per listed type its label (or name), plan
     values and count, shaped for the partial — ``month`` cells carry
     ``past`` for the green tint, the count cell its status breakdown. A
     folder row (#232) carries the totals of the type rows under it.
-    ``typed`` (#251) is the rows' numbers typed by hand, by ``plan_key``."""
+    ``typed`` (#251) is the rows' numbers typed by hand, by ``plan_key``;
+    ``batch`` (#261) the pieces read for the batch types, by ``(type, key)``."""
     today = today or date.today()
     now = (today.year, today.month)
-    vals = [None if r.get("folder") else _values(r, plans, cnt, typed or {}) for r in rows]
+    vals = [None if r.get("folder") else _values(r, plans, cnt, typed or {}, batch or {}) for r in rows]
     for i, r in enumerate(rows):
         if r.get("folder"):
             vals[i] = _totals(rows, vals, i)
@@ -676,6 +844,9 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
             "n": f"{v['n']:,}", "by_status": ", ".join(f"{n} {st}" for st, n in v["by_status"]),
             "made": f"{v['made']:,}",   # #251: of them, the produced
             "ok": f"{v['ok']:,}",   # of them, Passed All or Use As Is
+            # #261: a batch type's pieces — of the items produced, of those that passed QC
+            "batch_key": v["bkey"], "bmade": _pieces(v["bmade"]), "bok": _pieces(v["bok"]),
+            "batch_note": _batch_note(v), "batch_missing": bool(v["b"] and v["b"]["missing"]),
             "first_completed_by": month_label(fdone), "first_completed_past": bool(_ym(fdone)) and _ym(fdone) <= now,
             "first_completed_src": p.get("first_completed_src") or "",
             "first_needed_by": month_label(fneed), "first_needed_past": bool(_ym(fneed)) and _ym(fneed) <= now,
@@ -733,22 +904,24 @@ def columns(table: list[dict]) -> dict[str, bool]:
     columns have anything in them — the comment, for now — so the partial
     leaves the empty ones out. The first batch's two dates always show
     (Chao, the same day)."""
-    return {"comment": any(r["comment"] for r in table),
-            "ticks": [t for t in TICKS if t[0] != "comment" or any(r["comment"] for r in table)]}
+    comment, batch = any(r["comment"] for r in table), any(r["batch_key"] for r in table)   # #261: the two batch columns only where a row is a batch type
+    return {"comment": comment, "batch": batch,
+            "ticks": [t for t in TICKS if (t[0] != "comment" or comment) and (t[0] not in ("bmade", "bok") or batch)]}
 
 
-TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("produced", "Produced (by hand)"), ("passed_qc", "Passed QC (by hand)"), ("at_factory", "At factory"),
-         ("n", "In HWDB"), ("made", "Produced (HWDB)"), ("ok", "Passed QC (HWDB)"), ("fdone", "First completed"), ("fneed", "First needed"),
+TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("produced", "Produced (by hand)"), ("passed_qc", "Passed QC (by hand)"), ("at_factory", "At assembly factory"),
+         ("n", "In HWDB"), ("made", "Produced (HWDB)"), ("ok", "Passed QC (HWDB)"),
+         ("bmade", "Batch items produced"), ("bok", "Batch items passed QC"), ("fdone", "First completed"), ("fneed", "First needed"),
          ("done", "Last completed"), ("need", "Last needed"), ("float", "Float"), ("comment", "Comment")]   # a tick per column (Chao 2026-11-04)
 
 
 
 # ---- the table as a file ------------------------------------------------------
 
-EXPORT_COLUMNS = ["Component", "Level", "Type ID", "Needed", "Spares", "Produced (by hand)", "Passed QC (by hand)", "At factory", "In HWDB",
-                  "Produced (HWDB)", "Passed QC (HWDB)", "First completed by", "First needed by", "Last completed by", "Last needed by",
+EXPORT_COLUMNS = ["Component", "Level", "Type ID", "Needed", "Spares", "Produced (by hand)", "Passed QC (by hand)", "At assembly factory", "In HWDB",
+                  "Produced (HWDB)", "Passed QC (HWDB)", "Batch items produced", "Batch items passed QC", "First completed by", "First needed by", "Last completed by", "Last needed by",
                   "Float (months)", "Comment"]
-_EXPORT_KEYS = ("needed", "spares", "produced", "passed_qc", "at_factory", "n", "made", "ok",
+_EXPORT_KEYS = ("needed", "spares", "produced", "passed_qc", "at_factory", "n", "made", "ok", "bmade", "bok",
                 "first_completed_by", "first_needed_by", "completed_by", "needed_by", "float")
 _EXPORT_TEXT = (0, len(EXPORT_COLUMNS) - 1)   # the two columns of typed words
 
@@ -760,7 +933,7 @@ def export_rows(table: list[dict]) -> list[list]:
     them, a row's depth in a column of its own."""
     def cell(v):
         s = str(v).replace(",", "")
-        return int(s) if re.fullmatch(r"-?\d+", s) else v
+        return int(s) if re.fullmatch(r"-?\d+", s) else float(s) if re.fullmatch(r"-?\d+\.\d+", s) else v
     return [[r["label"], r["level"], r["type"], *(cell(r[k]) for k in _EXPORT_KEYS), r["comment"]] for r in table]
 
 

@@ -23,6 +23,7 @@
   .pl-grid dd { margin: 0; color: var(--ink); }
   .pl-grid input, .pl-grid textarea { font: inherit; color: var(--ink); padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); }
   .pl-grid input[type=number] { width: 140px; }
+  #pl-batch-pick { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); max-width: 100%; }   /* the Batch key's picker, as the P6 selects */
   .pl-grid textarea { width: 100%; min-height: 80px; resize: vertical; }
   .pl-grid .pl-wide { grid-column: 1 / -1; }
   .pl-actions { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
@@ -86,6 +87,7 @@
         <label class="pl-lab" for="pl-need">Last needed by</label><div><input type="month" id="pl-need" name="needed_by" value="{{ plan.needed_by|default:'' }}" placeholder="YYYY-MM" pattern="\d{4}-\d{2}" title="At SURF"> <span class="p6-or">or P6 activity <input type="text" name="p6_needed_id" value="{{ plan.p6_needed_id|default:'' }}" placeholder="installation activity id" style="width:200px;"></span></div>
       {% endif %}
         <label class="pl-lab" for="pl-comment" style="align-self:start; padding-top:6px;">Comment</label><div><textarea id="pl-comment" name="comment" placeholder="shown in the production-status table — Markdown, <green>…</green>">{{ plan.comment|default:'' }}</textarea></div>
+        <label class="pl-lab" for="pl-batch" title="For a type whose HWDB items are batches: the Item Specs key that holds the number of pieces in one item. The table then counts the pieces too.">Batch key</label><div class="p6-or" style="color:inherit; flex-wrap:wrap;"><input type="text" id="pl-batch" name="batch_key" value="{{ plan.batch_key|default:'' }}" maxlength="120" style="width:260px;" placeholder="Item Specs key of the pieces per item" data-keys-url="{% url 'explore:production_batch_keys' part_type_id=part_type_id %}"><select id="pl-batch-pick" hidden aria-label="Pick the batch key from the number keys in this type’s items" title="The keys under which this type’s items hold a number in their Item Specs"></select></div>
         <label class="pl-lab" for="pl-reason">Reason</label><div><input type="text" id="pl-reason" name="reason" style="width:100%;" placeholder="why the plan changes — kept with this version"></div>
       </div>
       <div class="pl-actions">
@@ -102,6 +104,7 @@
       <dt>Last needed by</dt><dd>{{ resolved.needed_by|default:"—" }}{% if plan.p6_needed_id %} <span class="p6-id" title="{{ resolved.needed_src }}">P6 {{ plan.p6_needed_id }}</span>{% endif %}</dd>
       {% if resolved.p6_missing %}<dt></dt><dd class="p6-res p6-bad">&#9888; {{ resolved.p6_missing|join:"; " }}</dd>{% endif %}
       <dt>Comment</dt><dd>{{ plan.comment|clmd_block }}</dd>
+      {% if plan.batch_key %}<dt title="The Item Specs key that holds the number of pieces in one HWDB item of this type">Batch key</dt><dd>{{ plan.batch_key }}</dd>{% endif %}
     </dl>
   {% else %}
     <p style="margin:0; color:var(--dim); font-size:13.5px;">No plan on this type yet.</p>
@@ -121,7 +124,7 @@
         <label class="pl-lab" for="pc-spares">Spares</label><div><input type="number" id="pc-spares" name="spares" min="0" step="1" value="{{ typed.spares|default_if_none:'' }}" placeholder="planned"></div>
         <label class="pl-lab" for="pc-produced">Produced</label><div><input type="number" id="pc-produced" name="produced" min="0" step="1" value="{{ typed.produced|default_if_none:'' }}" placeholder="so far"></div>
         <label class="pl-lab" for="pc-passed">Passed QC</label><div><input type="number" id="pc-passed" name="passed_qc" min="0" step="1" value="{{ typed.passed_qc|default_if_none:'' }}" placeholder="so far"></div>
-        <label class="pl-lab" for="pc-factory">At factory</label><div><input type="number" id="pc-factory" name="at_factory" min="0" step="1" value="{{ typed.at_factory|default_if_none:'' }}" placeholder="so far"></div>
+        <label class="pl-lab" for="pc-factory">At assembly factory</label><div><input type="number" id="pc-factory" name="at_factory" min="0" step="1" value="{{ typed.at_factory|default_if_none:'' }}" placeholder="so far"></div>
       </div>
       <div class="pl-actions"><button type="submit" class="es-btn primary">Save counts to HWDB</button></div>
     </form>
@@ -130,7 +133,7 @@
       <dt>Spares</dt><dd>{{ typed.spares|default_if_none:"—" }}</dd>
       <dt>Produced</dt><dd>{{ typed.produced|default_if_none:"—" }}</dd>
       <dt>Passed QC</dt><dd>{{ typed.passed_qc|default_if_none:"—" }}</dd>
-      <dt>At factory</dt><dd>{{ typed.at_factory|default_if_none:"—" }}</dd>
+      <dt>At assembly factory</dt><dd>{{ typed.at_factory|default_if_none:"—" }}</dd>
     </dl>
   {% else %}
     <p style="margin:0; color:var(--dim); font-size:13.5px;">No counts on this type yet.</p>
@@ -141,7 +144,7 @@
   {% if history %}
   <h2 style="font-size:1.05rem; margin:0 0 8px;">History</h2>
   <table class="pl-hist">
-    <thead><tr><th>Version</th><th>When</th><th>By</th><th>Needed</th><th>First completed by</th><th>First needed by</th><th>Last completed by</th><th>Last needed by</th><th>Comment</th><th>Reason</th></tr></thead>
+    <thead><tr><th>Version</th><th>When</th><th>By</th><th>Needed</th><th>First completed by</th><th>First needed by</th><th>Last completed by</th><th>Last needed by</th>{% if history_batch %}<th>Batch key</th>{% endif %}<th>Comment</th><th>Reason</th></tr></thead>
     <tbody>
     {% for h in history %}
     <tr{% if forloop.first %} class="cur"{% endif %}>
@@ -153,6 +156,7 @@
       <td>{% if h.plan.p6_first_needed_id %}<span class="p6-id">P6 {{ h.plan.p6_first_needed_id }}</span>{% else %}{{ h.plan.first_needed_by|default:"—" }}{% endif %}</td>
       <td>{% if h.plan.p6_completed_id %}<span class="p6-id">P6 {{ h.plan.p6_completed_id }}</span>{% else %}{{ h.plan.completed_by|default:"—" }}{% endif %}</td>
       <td>{% if h.plan.p6_needed_id %}<span class="p6-id">P6 {{ h.plan.p6_needed_id }}</span>{% else %}{{ h.plan.needed_by|default:"—" }}{% endif %}</td>
+      {% if history_batch %}<td>{{ h.plan.batch_key|default:"—" }}</td>{% endif %}
       <td class="pl-cmt">{{ h.plan.comment|default:""|clmd_block }}</td>
       <td class="pl-dim">{{ h.comments }}</td>
     </tr>
@@ -175,6 +179,31 @@
   {% if typed_versions > typed_history|length %}<p class="pl-file">The newest {{ typed_history|length }} of {{ typed_versions }} versions.</p>{% endif %}
   {% endif %}
 </div>
+{% if can_edit %}
+<script>
+(function () {
+  // #261: the Batch key may be picked from the keys under which the type's items hold a number — read from HWDB once the form is up; typing stays
+  var box = document.getElementById("pl-batch"), pick = document.getElementById("pl-batch-pick");
+  if (!box || !pick) return;
+  fetch(box.getAttribute("data-keys-url"), { credentials: "same-origin" })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (!j.keys || !j.keys.length) return;
+      var first = document.createElement("option");
+      first.value = ""; first.textContent = "or pick a key…";
+      pick.appendChild(first);
+      j.keys.forEach(function (k) {
+        var o = document.createElement("option");
+        o.value = k.key; o.textContent = k.key + " — " + k.n + " of " + j.items + " item" + (j.items === 1 ? "" : "s");
+        pick.appendChild(o);
+      });
+      pick.hidden = false;
+      pick.addEventListener("change", function () { if (pick.value) { box.value = pick.value; pick.value = ""; } });
+    })
+    .catch(function () {});
+})();
+</script>
+{% endif %}
 {% if can_edit and p6 %}
 {{ p6_options|json_script:"p6-options" }}
 <script>
