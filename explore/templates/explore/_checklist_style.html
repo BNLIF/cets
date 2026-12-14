@@ -154,7 +154,8 @@
   .ps-frame > .ps-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0; margin: 0; }
   .ps-topscroll { flex: none; overflow-x: auto; overflow-y: hidden; margin-bottom: 2px; }
   .ps-topscroll > div { height: 1px; }
-  .ps-topscroll, .ps-frame > .ps-scroll { scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
+  /* the bars are drawn by ::-webkit-scrollbar, which a Mac's fading bars give way to; the standard properties would switch that off (Chrome), so they go to the browsers without it */
+  @supports not selector(::-webkit-scrollbar) { .ps-topscroll, .ps-frame > .ps-scroll { scrollbar-width: thin; scrollbar-color: var(--faint) transparent; } }
   .ps-topscroll::-webkit-scrollbar, .ps-frame > .ps-scroll::-webkit-scrollbar { height: 10px; width: 10px; }
   .ps-topscroll::-webkit-scrollbar-thumb, .ps-frame > .ps-scroll::-webkit-scrollbar-thumb { background: var(--faint); border-radius: 5px; border: 2px solid var(--page); }
   .ps-scroll > .ps-table > thead th { position: sticky; top: 0; z-index: 3; background-color: var(--page); }
