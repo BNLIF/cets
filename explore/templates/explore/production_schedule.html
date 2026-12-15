@@ -5,7 +5,6 @@
 {# #206 / Chao 2026-10-22: the Production area's second page — the P6 schedule as last uploaded (the monthly activities spreadsheet, parsed into the Explorer's own table), every activity in one filterable table, and the architect's upload form. Plans pick their two activity ids from these rows. #}
 <style>
   .hc-page { padding: 26px 30px 56px; }
-  .hc-page h1 { font-size: 1.5rem; color: var(--ink); margin: 0 0 14px; letter-spacing: -0.01em; }
   .mono { font-family: var(--font-mono); }
   .hc-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); margin: 0 0 16px; }
   .hc-tab { font: inherit; font-size: 14px; font-weight: 600; color: var(--dim); background: none; border: none;
@@ -50,7 +49,6 @@
     <a class="hc-tab" aria-selected="false" href="{% url 'explore:production_overview' %}">Production status</a>
     <a class="hc-tab" aria-selected="true" href="{% url 'explore:production_schedule' %}">P6 schedule</a>
   </div>
-  <h1>P6 schedule</h1>
   {% for m in messages %}<div class="hc-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
   {% if pending and can_upload_p6 %}
   <div class="hc-pending">

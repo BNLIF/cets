@@ -740,7 +740,8 @@ def _production_status_list(request, inst) -> list[dict]:
                     "links": production.normalize_links(lst.links) if lst else [],   # Anselmo 2026-12-03: spreadsheets kept elsewhere
                     "rows": table,
                     "tree": any(r["has_children"] for r in table or []),
-                    "cols": production.columns(table or [])})
+                    "cols": production.columns(table or []),
+                    "chart": production.chart(table or [], timezone.localdate())})
     return out
 
 
@@ -835,6 +836,7 @@ def explore_production_status_view(request, part_type_id):
         "links": links,
         "tree": any(r["has_children"] for r in table),
         "cols": production.columns(table),
+        "chart": production.chart(table, timezone.localdate()),
         "list_url": _rev(request, "explore:production_list", args=[part_type_id]),
         "resources_url": _rev(request, "explore:production_resources", args=[part_type_id]),   # #213
         "roles_url": _rev(request, "explore:production_roles", args=[part_type_id])

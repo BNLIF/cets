@@ -859,6 +859,9 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
             "float": "" if v["float"] is None else str(v["float"]),
             "comment": p.get("comment") or "",
             "updated_by": p.get("updated_by") or "", "updated": p.get("updated") or "",
+            # #263: the same values unformatted, for the Timeline view (chart)
+            "raw": {"needed": v["needed"], **{k: v[k] for k, _l in TYPED_KEYS}, "n": v["n"], "made": v["made"], "ok": v["ok"],
+                    "fdone": fdone, "fneed": fneed, "done": done, "need": need, "float": v["float"]},
         })
         # a folder is no assembly: the rows in it are checked against the assembly it sits under, if any
         parents.append(parent if folder else {"label": label, "completed_by": done, "first_completed_by": fdone})
@@ -897,6 +900,127 @@ def resources_rows(rows: list[dict], nm: dict[str, str], info: dict[str, dict], 
                     "es": bool(inf.get("es")), "n": (counts.get(tid) or {}).get("n", 0)})
         path.append(label)
     return out
+
+
+# #263: the numbers the Timeline view can set against Needed — three counted in HWDB, three typed by hand
+CHART_NUMS = (("ok", "Passed QC"), ("made", "Produced"), ("n", "In HWDB"),
+              ("produced", "Produced (by hand)"), ("passed_qc", "Passed QC (by hand)"), ("at_factory", "At assembly factory"))
+_CHART_DATES = ("fneed", "fdone", "need", "done")   # drawn in this order, the last pair on top
+
+
+def _when(v) -> date | None:
+    """A plan's date as a day: a month at its middle, a P6 date as it is."""
+    v = str(v or "").strip()
+    m, d = _MONTH_RX.match(v), _DATE_RX.match(v)
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(d.group(3)) if d else 15) if m else None
+    except ValueError:
+        return None
+
+
+def float_words(f) -> str:
+    """A float in months as the Timeline view says it."""
+    if f is None:
+        return ""
+    return f"{f} mo float" if f > 0 else f"⚠ {-f} mo late" if f < 0 else "no float"
+
+
+def chart(table: list[dict], today: date | None = None) -> dict | None:
+    """#263 (Chao 2026-12-15): the Timeline view of a table — each row
+    gains ``g``, what the view draws in place of its number and date
+    cells, every place a percentage written out (``"12.50"``):
+
+    - a type row's ``key``, the day the view's other order sorts by —
+      its last needed-by, else the last completed-by, else the first
+      batch's two ("" with no date) — and ``path``, the names it sits
+      under, which that order shows since the tree is gone;
+    - a type row's ``bar``, scaled to its own needed plus spares (None
+      without a number): ``segs`` the HWDB counts end to end — passed
+      QC, what Produced adds to it, what In HWDB adds to that —, ``base``
+      and ``spare`` the track, ``need`` the line at Needed, ``hand`` /
+      ``handq`` / ``af`` the three typed by hand; ``figs`` each of
+      CHART_NUMS as the table writes it;
+    - its ``marks`` (the four dates), ``conn`` (the last pair's float:
+      ``ok``, ``late`` or ``zero``) and ``fl`` (the float in words, to
+      the right of the pair or, near the right edge, to its left);
+    - a folder row's ``env``: the earliest to the latest date under it.
+
+    Returns the axis: ``years``, ``today`` and ``grid``, the lines behind
+    every row as one CSS background — None for a table of no rows. A
+    month is drawn at its middle."""
+    if not table:
+        return None
+    today = today or date.today()
+
+    def days(r):
+        return [d for d in (_when(r["raw"][k]) for k in _CHART_DATES) if d]
+
+    every = [d for r in table if not r["folder"] for d in days(r)] + [today]
+    t0 = date(min(every).year - 1, 12, 1)   # a month of room before the first year's line
+    span = ((max(every) - t0).days or 1) * 1.2   # and room on the right for a float's words
+
+    def x(d) -> float:
+        return (d - t0).days / span * 100
+
+    def pc(v: float) -> str:
+        return f"{v:.2f}"
+
+    path: list[str] = []
+    for i, r in enumerate(table):
+        raw, g = r["raw"], {}
+        r["g"] = g
+        del path[r["level"]:]
+        path.append(r["label"])
+        if r["folder"]:
+            kids = []
+            for k in table[i + 1:]:
+                if k["level"] <= r["level"]:
+                    break
+                if not k["folder"]:
+                    kids.append(k)
+            ds = [d for k in kids for d in days(k)]
+            if ds:
+                a, b = x(min(ds)), x(max(ds))
+                g["env"] = {"x": pc(a), "w": pc(max(b - a, .3))}
+                if raw["float"] is not None:
+                    g["fl"] = {"text": "tightest: " + float_words(raw["float"]), "x": pc(a if b > 72 else b), "left": b > 72}
+            continue
+        g["path"] = " › ".join(path[:-1])
+        g["key"] = next((d.isoformat() for d in (_when(raw[k]) for k in ("need", "done", "fneed", "fdone")) if d), "")
+        need, sp = raw["needed"], raw["spares"] or 0
+        g["figs"] = [(k, r[k] or "–") for k, _l in CHART_NUMS]
+        if need is not None or raw["n"] or any(raw[k] is not None for k in ("produced", "passed_qc", "at_factory")):
+            dom = max((need or 0) + sp, raw["n"], raw["produced"] or 0, raw["passed_qc"] or 0, raw["at_factory"] or 0, 1)
+            # each piece is what its count adds to the one before: Passed QC, Produced, In HWDB
+            parts = [p for p in (("s3", raw["ok"]), ("s2", raw["made"] - raw["ok"]), ("s1", raw["n"] - raw["made"])) if p[1] > 0]
+            segs, at = [], 0
+            for j, (k, n) in enumerate(parts):
+                segs.append({"k": k, "x": pc(at / dom * 100), "w": pc(n / dom * 100), "end": j == len(parts) - 1})
+                at += n
+            g["bar"] = {"segs": segs,
+                        "base": pc(need / dom * 100) if need is not None else "",
+                        "spare": {"x": pc(need / dom * 100), "w": pc(sp / dom * 100)} if need is not None and sp else None,
+                        "need": pc(need / dom * 100) if need is not None else "",
+                        "hand": pc(raw["produced"] / dom * 100) if raw["produced"] else "",
+                        "handq": pc(raw["passed_qc"] / dom * 100) if raw["passed_qc"] else "",
+                        "af": pc(raw["at_factory"] / dom * 100) if raw["at_factory"] else ""}
+        g["marks"] = [{"k": k, "x": pc(x(_when(raw[k])))} for k in _CHART_DATES if _when(raw[k])]
+        a, b = _when(raw["done"]), _when(raw["need"])
+        if a and b:
+            f = raw["float"]
+            lo, hi = x(min(a, b)), x(max(a, b))
+            g["conn"] = {"k": "late" if (f < 0 if f is not None else a > b) else "zero" if f == 0 else "ok", "x": pc(lo), "w": pc(hi - lo)}
+            if f is not None:
+                first = min(x(d) for d in days(r))
+                g["fl"] = {"text": float_words(f), "x": pc(first if hi > 78 else hi), "left": hi > 78}
+    years = [(y, x(date(y, 1, 1))) for y in range(min(every).year, max(every).year + 2)]
+    lines = [f"repeating-linear-gradient(to bottom, var(--dim) 0 4px, transparent 4px 7px) {pc(x(today))}% 0 / 1.5px 100% no-repeat"]
+    for y, at in years:
+        for q in range(4):
+            v = x(date(y, 1 + 3 * q, 1))
+            if v <= 100:
+                lines.append(f"linear-gradient(var(--rule{'-soft' if q else '-hard'}), var(--rule{'-soft' if q else '-hard'})) {pc(v)}% 0 / 1px 100% no-repeat")
+    return {"years": [{"y": y, "x": pc(at)} for y, at in years if at <= 100], "today": pc(x(today)), "grid": ", ".join(lines), "nums": CHART_NUMS}
 
 
 def columns(table: list[dict]) -> dict[str, bool]:

@@ -166,6 +166,88 @@
   .ps-cols label { white-space: nowrap; cursor: pointer; }
   .ps-cols input { vertical-align: -1px; margin: 0 2px 0 0; }
   @media print { .ps-bar { display: none; } }
+  /* #263: the Timeline view — the same table, its number and date cells swapped for a progress bar and a time axis */
+  .ps-bar [hidden], .ps-viewbar [hidden] { display: none; }
+  .ps-viewbar { display: inline-flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; align-self: center; font-size: 12px; font-weight: 400; }   /* on the table's heading line, after its name */
+  @media print { .ps-viewbar { display: none; } }
+  .ps-view { display: inline-flex; border: 1px solid var(--rule-hard); border-radius: 6px; overflow: hidden; }
+  .ps-view button { font: inherit; font-size: 12px; font-weight: 600; padding: 3px 11px; border: 0; cursor: pointer; color: var(--dim); background: var(--page); }
+  .ps-view button + button { border-left: 1px solid var(--rule-hard); }
+  .ps-view button[aria-pressed=true] { color: var(--page); background: var(--ink); }
+  .ps-tlctl { display: inline-flex; gap: 4px 14px; flex-wrap: wrap; align-items: center; color: var(--dim); }
+  .ps-tlctl select { font: inherit; padding: 1px 4px; border: 1px solid var(--rule-hard); border-radius: 5px; color: var(--body); background: var(--page); }
+  .ps-tlctl input { vertical-align: -1px; margin: 0 2px 0 0; }
+  .ps-keys { flex: 0 0 100%; margin: 12px 0 4px; font-size: 12px; color: var(--dim); }   /* two lines, each named: the bar's key, the axis' key */
+  .ps-keys > div { display: flex; flex-wrap: wrap; gap: 1px 16px; align-items: center; }
+  .ps-keys > div + div { margin-top: 2px; }
+  .ps-keys b { min-width: 60px; font-weight: 600; color: var(--ink); }
+  .ps-keys span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .ps-keys i { position: static; flex: none; transform: none; margin: 0; box-shadow: none; }
+  .ps-keys .ps-seg, .ps-keys .ps-spare { width: 14px; height: 10px; border-radius: 2px; }
+  .ps-keys .ps-hand { width: 16px; } .ps-keys .ps-needline { height: 12px; } .ps-keys .ps-m.need { height: 14px; } .ps-keys .ps-m.fneed { height: 13px; } .ps-keys .ps-conn, .ps-keys .ps-env { width: 22px; } .ps-keys .ps-env { position: relative; }
+  .ps-table { --ps-s1: #d9a35e; --ps-s2: #b06f25; --ps-s3: #6b3f10; }   /* one amber ramp, light to dark: in HWDB, produced, passed QC */
+  .ps-bar { --ps-s1: #d9a35e; --ps-s2: #b06f25; --ps-s3: #6b3f10; }
+  .ps-table:not([data-view=timeline]) .ps-g { display: none; }
+  .ps-table[data-view=timeline] [data-col] { display: none; }
+  /* the Timeline's card: a type row's numbers, dates and comment, by the pointer */
+  .ps-card { position: fixed; z-index: 60; max-width: 340px; padding: 9px 11px; border-radius: 7px; pointer-events: none; font-size: 12.5px; line-height: 1.4;
+    color: #f6f1e4; background: var(--ink); box-shadow: 0 6px 20px rgb(28 24 18 / .25); }
+  .ps-card[hidden] { display: none; }
+  .ps-card-h { font-size: 13.5px; font-weight: 600; color: #fff; }
+  .ps-card-sub { font-family: var(--font-mono); font-size: 11.5px; color: #c9bfa9; margin-bottom: 6px; }
+  .ps-card-row { display: flex; justify-content: space-between; gap: 16px; }
+  .ps-card-row span:first-child { display: inline-flex; align-items: center; gap: 6px; color: #c9bfa9; }
+  .ps-card-row span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+  .ps-card-row .ps-seg { position: static; width: 10px; height: 3px; min-width: 0; border-radius: 2px; --ps-s1: #d9a35e; --ps-s2: #b06f25; --ps-s3: #8a5a22; }
+  .ps-card-note { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgb(255 255 255 / .15); color: #c9bfa9; overflow-wrap: anywhere; }
+  @media print { .ps-card { display: none; } }
+  /* the Timeline by needed-by date: the type rows alone — no folders, no indent, no fold — each with the names it sat under */
+  .ps-path { display: none; font-size: 11px; font-weight: 400; color: var(--faint); }
+  .ps-table[data-order=date] .ps-path { display: block; }
+  .ps-table[data-order=date] tr.ps-folder { display: none; }
+  .ps-table[data-order=date] tbody tr:not(.ps-folder) { display: table-row; }   /* a folded row too */
+  .ps-table[data-order=date] th.cl-rowlab { padding-left: 10px !important; }
+  .ps-table[data-order=date] .ps-tog, .ps-table[data-order=date] .ps-folds { display: none; }
+  .ps-table td.ps-g { padding: 0 10px; vertical-align: middle; }
+  .ps-table td.ps-tl { padding: 0; width: 100%; min-width: 520px; background: var(--ps-grid); }
+  .ps-table tr.ps-folder > td.ps-tl { background: var(--ps-grid), var(--surface); }   /* the axis' lines run through a folder's band too */
+  .ps-table th.ps-tlh { padding-left: 0; padding-right: 0; min-width: 520px; }
+  .ps-ax { position: relative; height: 15px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .ps-ax span { position: absolute; top: 0; padding-left: 5px; white-space: nowrap; }
+  .ps-ax span.now { transform: translateX(-100%); padding: 0 6px 0 0; color: var(--ink); font-weight: 600; }
+  .ps-cnt { font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .ps-pc { display: grid; grid-template-columns: 130px auto; gap: 10px; align-items: center; }
+  .ps-ptrk { position: relative; height: 28px; }
+  .ps-ptrk > i { position: absolute; }
+  .ps-base { top: 6px; height: 11px; left: 0; background: var(--surface-2); }
+  .ps-spare { top: 6px; height: 11px; background: var(--rule-hard); border-radius: 0 3px 3px 0; }
+  .ps-unset { top: 6px; height: 11px; left: 0; right: 0; border: 1px dashed var(--rule-hard); border-radius: 3px; }
+  .ps-seg { top: 6px; height: 11px; min-width: 3px; }
+  .ps-seg.s1 { background: var(--ps-s1); } .ps-seg.s2 { background: var(--ps-s2); } .ps-seg.s3 { background: var(--ps-s3); }
+  .ps-seg.end { border-radius: 0 4px 4px 0; }
+  .ps-hand { top: 20px; height: 4px; left: 0; min-width: 3px; background: var(--faint); border-radius: 0 2px 2px 0; }
+  .ps-hand.q { background: var(--dim); }
+  .ps-af { top: 18px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; border: 2px solid var(--dim); background: var(--page); }
+  .ps-needline { top: 2px; height: 23px; width: 2px; margin-left: -1px; background: var(--ink); }
+  .ps-fig { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--dim); text-align: right; }
+  .ps-fig b { display: none; color: var(--ink); font-weight: 600; }
+  th .ps-fig { font-family: inherit; font-size: inherit; color: inherit; } th .ps-fig b { color: inherit; font-weight: inherit; }
+  .ps-table[data-num=ok] .ps-fig b[data-n=ok], .ps-table[data-num=made] .ps-fig b[data-n=made], .ps-table[data-num=n] .ps-fig b[data-n=n],
+  .ps-table[data-num=produced] .ps-fig b[data-n=produced], .ps-table[data-num=passed_qc] .ps-fig b[data-n=passed_qc], .ps-table[data-num=at_factory] .ps-fig b[data-n=at_factory] { display: inline; }
+  .ps-trk { position: relative; height: 28px; }
+  .ps-trk > * { position: absolute; top: 50%; }
+  .ps-conn { height: 6px; margin-top: -3px; border-radius: 3px; }
+  .ps-conn.ok { background: var(--good); } .ps-conn.late { background: var(--bad); } .ps-conn.zero { background: var(--warn); }
+  .ps-m { transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--page); }
+  .ps-m.done { width: 13px; height: 13px; border-radius: 50%; background: var(--ps-s3); }
+  .ps-m.fdone { width: 12px; height: 12px; border-radius: 50%; background: var(--page); border: 2.5px solid var(--ps-s3); }
+  .ps-m.need { width: 4px; height: 20px; border-radius: 1px; background: var(--ink); }
+  .ps-m.fneed { width: 7px; height: 17px; border-radius: 1px; background: var(--page); border: 1.5px solid var(--ink); }
+  .ps-fl { font-size: 12px; color: var(--dim); white-space: nowrap; transform: translateY(-50%); padding: 0 11px; }
+  .ps-fl.left { transform: translate(-100%, -50%); }
+  .ps-env { height: 2px; margin-top: -1px; background: var(--faint); }
+  .ps-env::before, .ps-env::after { content: ""; position: absolute; top: -4px; width: 2px; height: 10px; background: var(--faint); }
+  .ps-env::before { left: 0; } .ps-env::after { right: 0; }
   .ps-fold-btn { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 999px; cursor: pointer; color: var(--dim); background: var(--page); border: 1px solid var(--rule); }
   .ps-fold-btn:hover { border-color: var(--rule-hard); color: var(--ink); }
   /* the fold controls as icons in the first header cell (Chao 2026-12-03): no outline, so nothing like the overview's pills */
