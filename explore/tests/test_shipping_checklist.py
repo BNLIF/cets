@@ -441,17 +441,49 @@ class ShippingFlowTest(TestCase):
         self.assertContains(r, "location post for D05700300001-00012 failed: nope")
         self.assertEqual(BoxChecklist.for_instance("dev").get(part_id=BOX, workflow="shipping").current_scene, 5)
 
-    def test_ship_box_skips_a_cables_far_end(self):
-        # #262: a peer row is the other end of a cable link, not contents
+    def test_scene5_posts_on_the_whole_assembly(self):
+        # #264 (Hajime 2026-12-15): the FEB's own items go In-Transit too;
+        # a cable's far end is not contents; the box is posted first.
         api = _api()
-        payload = {"location": {"id": 0}, "arrived": "2026-07-13 08:00", "comments": ""}
-        posted, err = checklists.ship_box(api, BOX, payload, [
-            {"part_id": "D05700300001-00012", "peer": False},
-            {"part_id": "D05700300001-00099", "peer": True},
-            {"part_id": None, "peer": False}])
-        self.assertIsNone(err)
-        self.assertEqual(posted, [BOX, "D05700300001-00012"])
-        self.assertEqual([c.args[0] for c in api.post_location.call_args_list], posted)
+        tree = {BOX: [("D05700300001-00012", "FEB1")],
+                "D05700300001-00012": [("D05700300002-00001", "ASIC1"), ("C00000000001-00001.J1", "J1")]}
+        api.get_subcomponents.side_effect = lambda pid: {"data": [
+            {"part_id": c, "operation": "mount", "functional_position": pos,
+             **({"cable_connector": "J1"} if "." in c else {})} for c, pos in tree.get(pid, [])]}
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self._run_to_scene(api, 4)
+            self.client.post(PAGE, {
+                "action": "advance", "received_approval": "on",
+                "approved_by": "FD Log", "approved_time": "2026-07-12T09:00",
+                "confirm_attached_sheet": "on", "confirm_insured": "on",
+                "approval_file": _pdf("appr.pdf")})
+            r = self.client.post(PAGE, {
+                "action": "advance", "shipment_time": "2026-07-13T08:00",
+                "affirm_shipment": "on"}, follow=True)
+        posted = [c.args[0] for c in api.post_location.call_args_list]
+        self.assertEqual(posted[0], BOX)
+        self.assertEqual(sorted(posted[1:]), ["D05700300001-00012", "D05700300002-00001"])
+        self.assertContains(r, "Box and 2 item(s) marked In-Transit in HWDB.")
+
+    def test_scene5_stops_when_an_items_contents_cannot_be_read(self):
+        api = _api()
+        api.get_subcomponents.side_effect = lambda pid: (
+            (_ for _ in ()).throw(RuntimeError("down")) if pid == "D05700300001-00012" else {"data": [
+                {"part_id": "D05700300001-00012", "type_name": "FEB", "functional_position": "FEB1", "operation": "mount"}]})
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self._run_to_scene(api, 4)
+            self.client.post(PAGE, {
+                "action": "advance", "received_approval": "on",
+                "approved_by": "FD Log", "approved_time": "2026-07-12T09:00",
+                "confirm_attached_sheet": "on", "confirm_insured": "on",
+                "approval_file": _pdf("appr.pdf")})
+            r = self.client.post(PAGE, {
+                "action": "advance", "shipment_time": "2026-07-13T08:00",
+                "affirm_shipment": "on"}, follow=True)
+        api.post_location.assert_not_called()
+        self.assertContains(r, "Could not read the contents of D05700300001-00012; nothing posted.")
 
     def test_ship_box_passes_over_an_item_already_in_transit_at_that_time(self):
         # Chao 2026-12-15: a step 5 submitted again with the same shipment
@@ -463,12 +495,12 @@ class ShippingFlowTest(TestCase):
             "D05700300001-00012": [{"arrived": "2026-11-05T15:37:00-06:00", "location": {"id": 128, "name": "BNL"}}],
         }.get(pid, [])}
         payload = {"location": {"id": 0}, "arrived": "2026-11-30 13:52", "comments": ""}
-        posted, err = checklists.ship_box(api, BOX, payload, [{"part_id": "D05700300001-00012", "peer": False}])
+        posted, err = checklists.ship_box(api, BOX, payload, ["D05700300001-00012"])
         self.assertIsNone(err)
         self.assertEqual(posted, ["D05700300001-00012"])           # the box is there already
         # a different time is a new ship: both posted
         posted, _ = checklists.ship_box(api, BOX, {**payload, "arrived": "2026-12-01 09:00"},
-                                        [{"part_id": "D05700300001-00012", "peer": False}])
+                                        ["D05700300001-00012"])
         self.assertEqual(posted, [BOX, "D05700300001-00012"])
 
     def test_scene5_submitted_again_posts_nothing(self):

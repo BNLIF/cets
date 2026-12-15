@@ -186,8 +186,9 @@
       </div>
       <label class="inline" style="margin-top:10px;"><input type="checkbox" name="affirm_shipment" required>
         The cargo has physically shipped.</label>
-      <p class="ps-hint" style="margin-top:8px;">Continuing posts the In-Transit location onto the box and its contents{% if not logistics %}
-        and records the Shipping Checklist on it{% endif %}.</p>
+      <p class="ps-hint" style="margin-top:8px;">Continuing posts the In-Transit location onto the box and every item in it, to the bottom
+        of its assembly{% if not logistics %}, and records the Shipping Checklist on the box{% endif %}.
+        A large assembly takes a while.</p>
 
     {% elif scene == 6 %}
       {# #239: the Bill of Lading is often not there until the box has shipped; with step 2's there is nothing to do #}

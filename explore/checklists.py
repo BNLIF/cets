@@ -25,7 +25,10 @@ from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from . import shipdocs
+import requests
+
+from . import parts, shipdocs
+from .shipments import current_manifest
 from .auth import FNAL_USERNAME_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -708,6 +711,29 @@ def receiving_mailto(part_id: str, poc_name: str, poc_email: str,
                       f"Final Receiving checklist for shipment {part_id}", body)
 
 
+def assembly_items(api, part_id: str, manifest: list[dict]) -> tuple[list[str], list[str]]:
+    """Every item in the box's assembly below it, to the bottom (#264,
+    Hajime 2026-12-15): the box's contents, theirs, and so on, breadth
+    first — read a level at a time across the worker pool. An item already
+    on the list is not read again (an item linked under one of its own
+    descendants would loop), and a cable's far end (a ``peer`` row) is not
+    contents. Returns the items and the items whose contents could not be
+    read."""
+    seen, items, unread = {part_id}, [], []
+    frontier = [m["part_id"] for m in manifest if m.get("part_id") and not m.get("peer")]
+    while frontier:
+        frontier = [pid for pid in dict.fromkeys(frontier) if pid not in seen]
+        if not frontier:
+            break
+        seen.update(frontier)
+        items.extend(frontier)
+        subs = parts.fetch_map(api, lambda c, pid: current_manifest(c.get_subcomponents(pid).get("data") or []), frontier)
+        unread.extend(pid for pid in frontier if subs.get(pid) is None)
+        frontier = [m["part_id"] for pid in frontier for m in (subs.get(pid) or [])
+                    if m.get("part_id") and not m.get("peer")]
+    return items, unread
+
+
 def _in_transit_already(api, part_id: str, arrived: str) -> bool:
     """Whether ``part_id``'s latest location is In-Transit at ``arrived``
     (to the minute) — a step 5 submitted again with nothing changed (Chao
@@ -719,26 +745,47 @@ def _in_transit_already(api, part_id: str, arrived: str) -> bool:
     return (latest.get("arrived") or "")[:16].replace("T", " ") == (arrived or "")[:16]
 
 
-def ship_box(api, part_id: str, payload: dict, manifest: list[dict]) -> tuple[list[str], str | None]:
-    """Step 5's writes: post the In-Transit location (id 0) on the box, then
-    on every item linked to it (#262, Hajime 2026-12-15 — before, the box
-    alone, as the Dashboard's shipping5 screen). A cable's far end (a
-    ``peer`` row) is not contents. An item already In-Transit at that time
-    is passed over. Returns the PIDs posted and an error or None."""
-    posted = []
-    for pid in [part_id] + [m["part_id"] for m in manifest if m.get("part_id") and not m.get("peer")]:
-        if _in_transit_already(api, pid, payload.get("arrived")):
-            continue
+def _post_location(api, pid: str, payload: dict, unless_there: bool) -> str | None:
+    """One item's location post: "ok", "skip", or the error."""
+    try:
+        if unless_there and _in_transit_already(api, pid, payload.get("arrived")):
+            return "skip"
         body = api.post_location(pid, payload)
-        if body.get("status") != "OK":
-            return posted, f"location post for {pid} failed: {body.get('data') or body}"
-        posted.append(pid)
-    return posted, None
+    except requests.RequestException as e:
+        return f"location post for {pid} failed: {e}"
+    if body.get("status") != "OK":
+        return f"location post for {pid} failed: {body.get('data') or body}"
+    return "ok"
 
 
-def receive_box(api, checklist, manifest: list[dict]) -> str | None:
+def post_locations(api, pids: list[str], payload: dict, *, unless_there: bool = False) -> tuple[list[str], str | None]:
+    """Post ``payload`` as a location on each of ``pids`` across the worker
+    pool: the PIDs posted, and the first error or None. With
+    ``unless_there`` an item already In-Transit at that time is passed
+    over."""
+    res = parts.fetch_map(api, lambda c, pid: _post_location(c, pid, payload, unless_there), pids)
+    posted = [pid for pid in pids if res.get(pid) == "ok"]
+    errs = [res.get(pid) or f"location post for {pid} failed" for pid in pids if res.get(pid) not in ("ok", "skip")]
+    return posted, (errs[0] if errs else None)
+
+
+def ship_box(api, part_id: str, payload: dict, items: list[str]) -> tuple[list[str], str | None]:
+    """Step 5's writes: post the In-Transit location (id 0) on the box, then
+    on every item in its assembly (#262, Hajime 2026-12-15 — before, the box
+    alone, as the Dashboard's shipping5 screen; #264: the whole tree). An
+    item already In-Transit at that time is passed over. Returns the PIDs
+    posted and an error or None."""
+    r = _post_location(api, part_id, payload, True)
+    if r not in ("ok", "skip"):
+        return [], r
+    posted, err = post_locations(api, items, payload, unless_there=True)
+    return ([part_id] if r == "ok" else []) + posted, err
+
+
+def receive_box(api, checklist, manifest: list[dict], items: list[str] | None = None) -> str | None:
     """Scene 2's writes — the Dashboard's ``update_locations_and_detach``:
-    post the arrival location on the box, then on every subcomponent, then
+    post the arrival location on the box, then on every item in its
+    assembly (``items``, the direct contents when not given; #264), then
     PATCH all occupied functional positions to ``None`` (the structural
     write that "opens the box"). The transshipping route posts the box's
     location only and keeps the contents linked. Error or None."""
@@ -753,10 +800,11 @@ def receive_box(api, checklist, manifest: list[dict]) -> str | None:
         return f"location post for {checklist.part_id} failed: {body.get('data') or body}"
     if checklist.route == "confirm_transshipping":
         return None
-    for m in manifest:
-        body = api.post_location(m["part_id"], payload)
-        if body.get("status") != "OK":
-            return f"location post for {m['part_id']} failed: {body.get('data') or body}"
+    if items is None:
+        items = [m["part_id"] for m in manifest if m.get("part_id") and not m.get("peer")]
+    _, err = post_locations(api, items, payload)
+    if err:
+        return err
     if manifest:
         body = api.patch_subcomponents(checklist.part_id, {
             "component": {"part_id": checklist.part_id},

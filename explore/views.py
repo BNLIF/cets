@@ -10131,16 +10131,16 @@ def explore_shipping_view(request, part_id):
                 messages.error(request, f"Shipping HWDB update failed — {perr}")
                 return redirect(page_url)
             messages.success(request, "Shipping Checklist patched into HWDB.")
-        if scene == 5:  # mark In-Transit: the box, then its contents (#262)
-            contents = [m for m in current_manifest(_safe_get_data(api.get_subcomponents, part_id))
-                        if m["part_id"] and not m["peer"]]
-            try:
-                posted, lerr = checklists.ship_box(api, part_id, {
-                    "location": {"id": 0},
-                    "arrived": merged.get("shipment_time"),
-                    "comments": merged.get("comments", "")}, contents)
-            except requests.RequestException as e:
-                posted, lerr = [], _hwdb_error_detail(e)
+        if scene == 5:  # mark In-Transit: the box, then its whole assembly (#262, #264)
+            items, unread = checklists.assembly_items(
+                api, part_id, current_manifest(_safe_get_data(api.get_subcomponents, part_id)))
+            if unread:
+                messages.error(request, f"Could not read the contents of {', '.join(unread)}; nothing posted.")
+                return redirect(page_url)
+            posted, lerr = checklists.ship_box(api, part_id, {
+                "location": {"id": 0},
+                "arrived": merged.get("shipment_time"),
+                "comments": merged.get("comments", "")}, items)
             if lerr:
                 messages.error(request, f"Location update failed — {lerr}")
                 return redirect(page_url)
@@ -10362,9 +10362,15 @@ def explore_receiving_view(request, part_id):
                     who = {}
                 received_by = who.get("full_name") or who.get("username") or activity.actor_of(request)
             manifest = _manifest()
+            items = []
+            if cl.route != "confirm_transshipping":   # #264: the whole assembly
+                items, unread = checklists.assembly_items(api, part_id, manifest)
+                if unread:
+                    messages.error(request, f"Could not read the contents of {', '.join(unread)}; nothing recorded.")
+                    return redirect(page_url)
             try:
                 rerr = (checklists.patch_receiving(api, cl, received_by)
-                        or checklists.receive_box(api, cl, manifest))
+                        or checklists.receive_box(api, cl, manifest, items))
             except requests.RequestException as e:
                 rerr = _hwdb_error_detail(e)
             if rerr:
@@ -10379,8 +10385,8 @@ def explore_receiving_view(request, part_id):
             else:
                 messages.success(
                     request, f"Receiving Checklist recorded; arrival location posted for the "
-                             f"box and {len(manifest)} item(s); all contents detached.")
-                detail = f"{len(manifest)} item(s) detached"
+                             f"box and {len(items)} item(s); all contents detached.")
+                detail = f"location posted on {len(items)} item(s), {len(manifest)} detached"
             activity.log(inst, ActivityEvent.KIND_LOCATION,
                          f"{part_id} arrived — location posted, {detail}",
                          part_id=part_id, part_type_id=ptid,

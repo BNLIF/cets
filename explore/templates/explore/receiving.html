@@ -133,7 +133,8 @@
         Continuing records the Receiving Checklist (location, received by, when) on the box and
         {% if cl.route == 'confirm_transshipping' %}posts the arrival location onto it
         (transshipping — contents stay linked).{% else %}posts the arrival location onto the
-        box and every sub-component, then unlinks all contents.{% endif %}</p>
+        box and every item in it, to the bottom of its assembly, then unlinks the box's contents.
+        A large assembly takes a while.{% endif %}</p>
 
     {% elif scene == 3 %}
       <p style="font-size:13px; color:var(--ink); margin:0 0 10px;">Please send an email to your POC to let

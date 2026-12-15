@@ -87,9 +87,9 @@ class ReceivingEngineTest(TestCase):
         err = checklists.receive_box(api, _cl(), MANIFEST)
         self.assertIsNone(err)
         posted = [c.args for c in api.post_location.call_args_list]
-        self.assertEqual(posted, [(BOX, PAYLOAD),
-                                  ("D05700300001-00012", PAYLOAD),
-                                  ("D05700300001-00013", PAYLOAD)])
+        self.assertEqual(posted[0], (BOX, PAYLOAD))                 # the box first
+        self.assertEqual(sorted(posted[1:]), [("D05700300001-00012", PAYLOAD),   # the items across the pool
+                                              ("D05700300001-00013", PAYLOAD)])
         api.patch_subcomponents.assert_called_once_with(BOX, {
             "component": {"part_id": BOX},
             "subcomponents": {"FEB1": None, "FEB2": None}})
@@ -129,11 +129,52 @@ class ReceivingEngineTest(TestCase):
 
     def test_child_failure_reports_its_pid(self):
         api = _api()
-        api.post_location.side_effect = [
-            {"status": "OK"}, {"status": "ERROR", "data": "nope"}]
+        api.post_location.side_effect = lambda pid, payload: (
+            {"status": "ERROR", "data": "nope"} if pid == "D05700300001-00012" else {"status": "OK"})
         err = checklists.receive_box(api, _cl(), MANIFEST)
         self.assertIn("D05700300001-00012", err)
         api.patch_subcomponents.assert_not_called()
+
+    def test_receive_box_posts_on_the_whole_assembly_given(self):
+        # #264 (Hajime 2026-12-15): the items of the assembly, to the bottom;
+        # the detach stays the box's own positions.
+        api = _api()
+        err = checklists.receive_box(api, _cl(), MANIFEST, ["D05700300001-00012", "D05700300001-00013", "D05700300002-00001"])
+        self.assertIsNone(err)
+        self.assertEqual(sorted(c.args[0] for c in api.post_location.call_args_list),
+                         sorted([BOX, "D05700300001-00012", "D05700300001-00013", "D05700300002-00001"]))
+        api.patch_subcomponents.assert_called_once_with(BOX, {
+            "component": {"part_id": BOX},
+            "subcomponents": {"FEB1": None, "FEB2": None}})
+
+    def test_assembly_items_walks_to_the_bottom_without_looping(self):
+        # #264: contents, theirs, and so on; an item linked under its own
+        # descendant is read once; a cable's far end is not contents.
+        api = _api()
+        tree = {
+            BOX: ["D05700300001-00012", "D05700300001-00013"],
+            "D05700300001-00012": ["D05700300002-00001", BOX],            # linked back to the box
+            "D05700300001-00013": [],
+            "D05700300002-00001": ["D05700300001-00012", "C00000000001-00001.J1"],   # its own parent, a cable end
+        }
+        api.get_subcomponents.side_effect = lambda pid: {"data": [
+            {"part_id": c, "operation": "mount", "functional_position": f"P{i}",
+             **({"cable_connector": "J1"} if "." in c else {})}
+            for i, c in enumerate(tree.get(pid, []))]}
+        from explore.shipments import current_manifest
+        items, unread = checklists.assembly_items(api, BOX, current_manifest(api.get_subcomponents(BOX)["data"]))
+        self.assertEqual(items, ["D05700300001-00012", "D05700300001-00013", "D05700300002-00001"])
+        self.assertEqual(unread, [])
+        read = [c.args[0] for c in api.get_subcomponents.call_args_list]
+        self.assertEqual(len(read), len(set(read)))                 # each item read once
+
+    def test_assembly_items_names_an_item_it_could_not_read(self):
+        api = _api()
+        api.get_subcomponents.side_effect = lambda pid: (
+            (_ for _ in ()).throw(RuntimeError("down")) if pid == "D05700300001-00013" else {"data": []})
+        items, unread = checklists.assembly_items(api, BOX, MANIFEST)
+        self.assertEqual(items, ["D05700300001-00012", "D05700300001-00013"])
+        self.assertEqual(unread, ["D05700300001-00013"])
 
     def test_arrival_email_verbatim(self):
         html = checklists.receiving_email_html(
@@ -179,7 +220,8 @@ class ReceivingFlowTest(TestCase):
             self.client.post(PAGE, {"action": "advance", "confirm_list": "on"})
             self._receive_scene2()
         posted = [c.args[0] for c in api.post_location.call_args_list]
-        self.assertEqual(posted, [BOX, "D05700300001-00012", "D05700300001-00013"])
+        self.assertEqual(posted[0], BOX)
+        self.assertEqual(sorted(posted[1:]), ["D05700300001-00012", "D05700300001-00013"])
         self.assertEqual(api.post_location.call_args_list[0].args[1], PAYLOAD)
         # The Receiving Checklist goes in first, named after the account
         # (whoami's full name), with the location as "Name (id)".
