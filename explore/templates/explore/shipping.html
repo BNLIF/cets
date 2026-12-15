@@ -70,8 +70,8 @@
   </form>
 
   {% elif cl.completed_at %}
-  <p class="ps-sub">{{ cl.route_label }} · completed {{ cl.completed_at|date:"Y-m-d H:i" }} — the box is
-    In-Transit in HWDB.</p>
+  <p class="ps-sub">{{ cl.route_label }} · completed {{ cl.completed_at|date:"Y-m-d H:i" }} — the box and its
+    contents are In-Transit in HWDB.</p>
   <div class="ps-card">
     <h2>Done</h2>
     <p style="font-size:13.5px; color:var(--ink);">The receiving site runs the <em>Receiving</em> checklist
@@ -186,7 +186,7 @@
       </div>
       <label class="inline" style="margin-top:10px;"><input type="checkbox" name="affirm_shipment" required>
         The cargo has physically shipped.</label>
-      <p class="ps-hint" style="margin-top:8px;">Continuing posts the In-Transit location onto the box{% if not logistics %}
+      <p class="ps-hint" style="margin-top:8px;">Continuing posts the In-Transit location onto the box and its contents{% if not logistics %}
         and records the Shipping Checklist on it{% endif %}.</p>
 
     {% elif scene == 6 %}

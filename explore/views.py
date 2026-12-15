@@ -10129,24 +10129,30 @@ def explore_shipping_view(request, part_id):
                 messages.error(request, f"Shipping HWDB update failed — {perr}")
                 return redirect(page_url)
             messages.success(request, "Shipping Checklist patched into HWDB.")
-        if scene == 5:  # mark In-Transit
+        if scene == 5:  # mark In-Transit: the box, then its contents (#262)
+            contents = [m for m in current_manifest(_safe_get_data(api.get_subcomponents, part_id))
+                        if m["part_id"] and not m["peer"]]
             try:
-                body = api.post_location(part_id, {
+                posted, lerr = checklists.ship_box(api, part_id, {
                     "location": {"id": 0},
                     "arrived": merged.get("shipment_time"),
-                    "comments": merged.get("comments", "")})
+                    "comments": merged.get("comments", "")}, contents)
             except requests.RequestException as e:
-                messages.error(request, f"Location update failed — {_hwdb_error_detail(e)}")
+                posted, lerr = [], _hwdb_error_detail(e)
+            if lerr:
+                messages.error(request, f"Location update failed — {lerr}")
                 return redirect(page_url)
-            if body.get("status") != "OK":
-                messages.error(request, f"Location update failed — {body.get('data') or body}")
-                return redirect(page_url)
-            _refresh_box_quietly(api, inst, ptid, part_id)
-            messages.success(request, "Box marked In-Transit in HWDB.")
-            activity.log(inst, ActivityEvent.KIND_LOCATION,
-                         f"{part_id} shipped — marked In-Transit",
-                         part_id=part_id, part_type_id=ptid,
-                         actor=activity.actor_of(request))
+            if posted:
+                _refresh_box_quietly(api, inst, ptid, part_id)
+                n = len(posted) - (part_id in posted)
+                what = f"box and {n} item(s)" if part_id in posted else f"{n} item(s)"
+                messages.success(request, f"{what.capitalize()} marked In-Transit in HWDB.")
+                activity.log(inst, ActivityEvent.KIND_LOCATION,
+                             f"{part_id} shipped — {what} marked In-Transit",
+                             part_id=part_id, part_type_id=ptid,
+                             actor=activity.actor_of(request))
+            else:
+                messages.info(request, "Already In-Transit at that time in HWDB; nothing posted.")
 
         if scene == checklists.N_SHIPPING_SCENES:
             cl.completed_at = timezone.now()

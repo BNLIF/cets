@@ -400,9 +400,11 @@ class ShippingFlowTest(TestCase):
             self.client.post(PAGE, {
                 "action": "advance", "shipment_time": "2026-07-13T08:00",
                 "comments": "off it goes", "affirm_shipment": "on"})
-        api.post_location.assert_called_once_with(BOX, {
-            "location": {"id": 0}, "arrived": "2026-07-13 08:00",
-            "comments": "off it goes"})
+        # #262 (Hajime 2026-12-15): the box, then each item linked to it
+        payload = {"location": {"id": 0}, "arrived": "2026-07-13 08:00",
+                   "comments": "off it goes"}
+        self.assertEqual([c.args for c in api.post_location.call_args_list],
+                         [(BOX, payload), ("D05700300001-00012", payload)])
         # scene 6 is content with step 2's Bill of Lading; scene 7 wraps up
         with m1, m2:
             html = self.client.get(PAGE).content.decode()
@@ -419,6 +421,74 @@ class ShippingFlowTest(TestCase):
             self.client.post(PAGE, {"action": "advance"})
         cl = BoxChecklist.for_instance("dev").get(part_id=BOX)
         self.assertIsNotNone(cl.completed_at)
+
+    def test_scene5_stops_at_a_content_items_failed_post(self):
+        # #262: the box went In-Transit, an item's post was refused — the
+        # step stays, the error names the item.
+        api = _api()
+        api.post_location.side_effect = [{"status": "OK"}, {"status": "ERROR", "data": "nope"}]
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self._run_to_scene(api, 4)
+            self.client.post(PAGE, {
+                "action": "advance", "received_approval": "on",
+                "approved_by": "FD Log", "approved_time": "2026-07-12T09:00",
+                "confirm_attached_sheet": "on", "confirm_insured": "on",
+                "approval_file": _pdf("appr.pdf")})
+            r = self.client.post(PAGE, {
+                "action": "advance", "shipment_time": "2026-07-13T08:00",
+                "affirm_shipment": "on"}, follow=True)
+        self.assertContains(r, "location post for D05700300001-00012 failed: nope")
+        self.assertEqual(BoxChecklist.for_instance("dev").get(part_id=BOX, workflow="shipping").current_scene, 5)
+
+    def test_ship_box_skips_a_cables_far_end(self):
+        # #262: a peer row is the other end of a cable link, not contents
+        api = _api()
+        payload = {"location": {"id": 0}, "arrived": "2026-07-13 08:00", "comments": ""}
+        posted, err = checklists.ship_box(api, BOX, payload, [
+            {"part_id": "D05700300001-00012", "peer": False},
+            {"part_id": "D05700300001-00099", "peer": True},
+            {"part_id": None, "peer": False}])
+        self.assertIsNone(err)
+        self.assertEqual(posted, [BOX, "D05700300001-00012"])
+        self.assertEqual([c.args[0] for c in api.post_location.call_args_list], posted)
+
+    def test_ship_box_passes_over_an_item_already_in_transit_at_that_time(self):
+        # Chao 2026-12-15: a step 5 submitted again with the same shipment
+        # time wrote five identical In-Transit rows on a test box.
+        api = _api()
+        api.get_locations.side_effect = lambda pid: {"data": {
+            BOX: [{"arrived": "2026-11-05T15:37:00-06:00", "location": {"id": 128, "name": "BNL"}},
+                  {"arrived": "2026-11-30T13:52:00-06:00", "location": {"id": 0, "name": "In-Transit"}}],
+            "D05700300001-00012": [{"arrived": "2026-11-05T15:37:00-06:00", "location": {"id": 128, "name": "BNL"}}],
+        }.get(pid, [])}
+        payload = {"location": {"id": 0}, "arrived": "2026-11-30 13:52", "comments": ""}
+        posted, err = checklists.ship_box(api, BOX, payload, [{"part_id": "D05700300001-00012", "peer": False}])
+        self.assertIsNone(err)
+        self.assertEqual(posted, ["D05700300001-00012"])           # the box is there already
+        # a different time is a new ship: both posted
+        posted, _ = checklists.ship_box(api, BOX, {**payload, "arrived": "2026-12-01 09:00"},
+                                        [{"part_id": "D05700300001-00012", "peer": False}])
+        self.assertEqual(posted, [BOX, "D05700300001-00012"])
+
+    def test_scene5_submitted_again_posts_nothing(self):
+        api = _api()
+        api.get_locations.return_value = {"data": [
+            {"arrived": "2026-07-13T08:00:00-05:00", "location": {"id": 0, "name": "In-Transit"}}]}
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self._run_to_scene(api, 4)
+            self.client.post(PAGE, {
+                "action": "advance", "received_approval": "on",
+                "approved_by": "FD Log", "approved_time": "2026-07-12T09:00",
+                "confirm_attached_sheet": "on", "confirm_insured": "on",
+                "approval_file": _pdf("appr.pdf")})
+            r = self.client.post(PAGE, {
+                "action": "advance", "shipment_time": "2026-07-13T08:00",
+                "affirm_shipment": "on"}, follow=True)
+        api.post_location.assert_not_called()
+        self.assertContains(r, "Already In-Transit at that time in HWDB; nothing posted.")
+        self.assertEqual(BoxChecklist.for_instance("dev").get(part_id=BOX, workflow="shipping").current_scene, 6)
 
     def test_final_bol_is_posted_after_the_shipment(self):
         # #239: no Bill of Lading in step 2 — step 6 asks for it, posts it
@@ -522,8 +592,7 @@ class ShippingFlowTest(TestCase):
         self.assertEqual(cl_map["POC name"], "POC Person")
         self.assertNotIn("Image ID for BoL", cl_map)
         self.assertEqual([c[0] for c in api.method_calls if c[0] in ("patch_component", "post_location")],
-                         ["patch_component", "post_location"])
-        api.post_location.assert_called_once()
+                         ["patch_component", "post_location", "post_location"])   # box, then its one item (#262)
         cl.refresh_from_db()
         self.assertEqual(cl.current_scene, 7)                              # Domestic: no final-BoL step either
 

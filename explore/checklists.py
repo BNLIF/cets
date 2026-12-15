@@ -708,6 +708,34 @@ def receiving_mailto(part_id: str, poc_name: str, poc_email: str,
                       f"Final Receiving checklist for shipment {part_id}", body)
 
 
+def _in_transit_already(api, part_id: str, arrived: str) -> bool:
+    """Whether ``part_id``'s latest location is In-Transit at ``arrived``
+    (to the minute) — a step 5 submitted again with nothing changed (Chao
+    2026-12-15: five identical rows on a test box)."""
+    rows = api.get_locations(part_id).get("data") or []
+    latest = max(rows, key=lambda r: r.get("arrived") or "", default=None)
+    if not latest or (latest.get("location") or {}).get("id") != 0:
+        return False
+    return (latest.get("arrived") or "")[:16].replace("T", " ") == (arrived or "")[:16]
+
+
+def ship_box(api, part_id: str, payload: dict, manifest: list[dict]) -> tuple[list[str], str | None]:
+    """Step 5's writes: post the In-Transit location (id 0) on the box, then
+    on every item linked to it (#262, Hajime 2026-12-15 — before, the box
+    alone, as the Dashboard's shipping5 screen). A cable's far end (a
+    ``peer`` row) is not contents. An item already In-Transit at that time
+    is passed over. Returns the PIDs posted and an error or None."""
+    posted = []
+    for pid in [part_id] + [m["part_id"] for m in manifest if m.get("part_id") and not m.get("peer")]:
+        if _in_transit_already(api, pid, payload.get("arrived")):
+            continue
+        body = api.post_location(pid, payload)
+        if body.get("status") != "OK":
+            return posted, f"location post for {pid} failed: {body.get('data') or body}"
+        posted.append(pid)
+    return posted, None
+
+
 def receive_box(api, checklist, manifest: list[dict]) -> str | None:
     """Scene 2's writes — the Dashboard's ``update_locations_and_detach``:
     post the arrival location on the box, then on every subcomponent, then
