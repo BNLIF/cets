@@ -775,7 +775,8 @@ class StatusPageTest(TestCase):
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
         self.assertIn(f'<span class="mono" style="font-size:12px; color:var(--dim);">{PTID}</span>\n    <span class="ps-viewbar" data-for="{PTID}"><span class="ps-view" role="group" aria-label="View"><button type="button" data-view="table" aria-pressed="true">Table</button>'
-                      '<button type="button" data-view="timeline" aria-pressed="false" title="Each row’s progress as a bar and its dates on a time axis">Timeline</button></span><span class="ps-tlctl" hidden><label>Against needed <select', html)
+                      '<button type="button" data-view="timeline" aria-pressed="false" title="Each row’s progress as a bar and its dates on a time axis">Timeline</button></span><label class="ps-arr">Arrange <select class="ps-arrange"', html)
+        self.assertIn('<option value="">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden><label>Against needed <select', html)
         self.assertIn('<select class="ps-pick" autocomplete="off" title="The number in the figure — the bar shows them all"><option value="ok">Passed QC</option><option value="made">Produced</option>'
                       '<option value="n">In HWDB</option><option value="produced">Produced (by hand)</option><option value="passed_qc">Passed QC (by hand)</option>'
                       '<option value="at_factory">At assembly factory</option></select>', html)
@@ -861,13 +862,21 @@ class StatusPageTest(TestCase):
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {PDS: {SIPM: 2}})
         production.cache_list("dev", PTID, LIST["rows"])
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {PDS: {SIPM: 2}})
-        # a table no type of which goes into another: no pick, and ?a=dep is the table as listed
+        # a table no type of which goes into another (Chao 2026-12-17: "we should show the option list in either case"): the pick all the
+        # same, and picked it says there is nothing to arrange by — the rows as listed
         api.get_component_type.side_effect = lambda t: {"data": {"category": "generic", "connectors": {}}}
+        none = '<span class="ps-nodep">No dependency in HWDB for any type</span>'
         with m1, m2:
             html = self.client.get(self.URL + "?a=dep").content.decode()
-        self.assertNotIn('class="ps-arrange"', html)
+            plain = self.client.get(self.URL).content.decode()
+        self.assertIn('<option value="dep" selected>By dependency</option></select></label>' + none + '<span class="ps-tlctl" hidden>', html)
         self.assertLess(html.index(f'data-t="{SIPM}"'), html.index(f'data-t="{PDS}"'))
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {})
+        self.assertIn('<option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden>', plain)
+        self.assertNotIn(none, plain)   # the style names the class; the words are not on the page
+        over = self.client.get(f"/hw/dev/status/?c={PTID}&a=dep").content.decode()   # the overview, off what was kept, says the same
+        self.assertIn('<option value="dep" selected>By dependency</option></select></label>' + none, over)
+        self.assertNotIn(none, self.client.get(f"/hw/dev/status/?c={PTID}").content.decode())
 
     def test_folder_row(self):
         # #232: a folder draws its name and totals, folds, and costs no HWDB call

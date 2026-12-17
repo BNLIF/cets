@@ -531,8 +531,7 @@ def _production_cached_table(inst, tid, today=None, by_dependency=False):
         return None, None
     rows = production.normalize_list({"rows": lst.rows})   # a row cached before 2026-11-20's fix may lack keys
     lst.can_arrange = production.has_dependencies(rows, lst.parts)
-    lst.arranged = by_dependency and lst.can_arrange
-    if lst.arranged:
+    if by_dependency and lst.can_arrange:
         rows = production.by_dependency(rows, lst.parts)
     ids = production.type_ids(rows)
     plans = production.apply_p6(production.row_plans(inst, rows, tid))
@@ -748,7 +747,7 @@ def _production_status_list(request, inst) -> list[dict]:
                     "tree": any(r["has_children"] for r in table or []),
                     "cols": production.columns(table or []),
                     "chart": production.chart(table or [], timezone.localdate()),
-                    "can_arrange": bool(lst) and lst.can_arrange, "arranged": bool(lst) and lst.arranged})
+                    "can_arrange": bool(lst) and lst.can_arrange, "dep_asked": tid == by_dep})
     return out
 
 
@@ -825,9 +824,8 @@ def explore_production_status_view(request, part_type_id):
     made = {t: {p: n for p, n in kids.items() if p in others} for t, kids in made.items()}
     made = {t: kids for t, kids in made.items() if kids}
     production.cache_list(inst, part_type_id, rows if has_list else None, links, made)
-    can_arrange = production.has_dependencies(rows, made)
-    arranged = can_arrange and request.GET.get("a") == "dep"
-    if arranged:
+    can_arrange, dep_asked = production.has_dependencies(rows, made), request.GET.get("a") == "dep"
+    if can_arrange and dep_asked:
         rows = production.by_dependency(rows, made)
     plans = production.apply_p6(plans)
     # #261: the batch types' pieces — the mirror keeps no Item Specs, so each type whose plan names a Batch key
@@ -860,7 +858,7 @@ def explore_production_status_view(request, part_type_id):
         "tree": any(r["has_children"] for r in table),
         "cols": production.columns(table),
         "chart": production.chart(table, timezone.localdate()),
-        "can_arrange": can_arrange, "arranged": arranged,   # #265
+        "can_arrange": can_arrange, "dep_asked": dep_asked,   # #265
         "list_url": _rev(request, "explore:production_list", args=[part_type_id]),
         "resources_url": _rev(request, "explore:production_resources", args=[part_type_id]),   # #213
         "roles_url": _rev(request, "explore:production_roles", args=[part_type_id])
