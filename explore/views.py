@@ -555,7 +555,7 @@ def _production_cached_table(inst, tid, today=None, by_dependency=False):
     plans = production.apply_p6(production.row_plans(inst, rows, tid))
     return lst, production.table(rows, plans, production.counts(inst, ids), production.names(inst, ids),
                                  today or timezone.localdate(), production.row_typed(inst, rows, tid),
-                                 production.cached_batch(inst, plans))
+                                 production.cached_batch(inst, plans), parts)   # #266: the links again, for what a part inherits
 
 
 @login_not_required
@@ -869,7 +869,7 @@ def explore_production_status_view(request, part_type_id):
             messages.error(request, f"The batch items of {tid} could not be read from HWDB — {got}")
     table = production.table(rows, plans, production.counts(inst, ids),
                              production.names(inst, ids), timezone.localdate(), typed,
-                             production.cached_batch(inst, plans))
+                             production.cached_batch(inst, plans), made)   # #266: the links again, for what a part inherits
     return render(request, "explore/production_status.html", {
         "active_nav": "production",
         "sidebar": navigation.sidebar_tree(inst, {}),

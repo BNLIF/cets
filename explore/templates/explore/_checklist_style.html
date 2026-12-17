@@ -208,6 +208,10 @@
   .ps-was { margin: 0 7px 0 0; font-size: 12.5px; }
   .ps-x { font-family: var(--font-mono); }
   .ps-arr { display: inline-flex; gap: 6px; align-items: center; color: var(--dim); }
+  /* #266: an inherited needed-by — under the row's own date, small; alone (solo) in its place; an ↑ as a quiet pill beside P6's */
+  .ps-inh { display: block; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+  .ps-inh.solo { display: inline; font-size: inherit; color: inherit; }
+  .ps-it { font-size: 10.5px; font-weight: 700; line-height: 1; color: var(--dim); background: var(--surface-2); padding: 1px 4px 2px; border-radius: 999px; }
   .ps-nodep { color: var(--warn); }
   .ps-trk > .ps-asm { top: 0; bottom: 0; width: 0; border-left: 1.5px solid var(--dim); }
   .ps-asm::before { content: ""; position: absolute; top: 0; left: -5.25px; border: 4.5px solid transparent; border-top: 6px solid var(--dim); border-bottom: 0; }

@@ -368,7 +368,7 @@ class EngineTest(TestCase):
         self.assertEqual([(r["label"], r["times"], r["was"], r["has_children"]) for r in t[1:5]],
                          [(crp, "", "Instrumented CRP", True), ("CRU", 2, "", True), ("Panel", 2, "Anode panel", True), ("Collection", 3, "Anode segment", False)])
         self.assertEqual([r["dep_warn"] for r in t[1:5]], ["", "", "Last completed by Mar 2028 is after CRU’s Jan 2028", ""])
-        self.assertEqual(t[3]["raw"]["over"], "2028-01")
+        self.assertEqual(t[3]["raw"]["ineed"], "2028-01")
         ax = production.chart(t, date(2027, 1, 15))
         self.assertTrue(ax["asm"])
         cru_done = next(m["x"] for m in t[2]["g"]["marks"] if m["k"] == "done")
@@ -386,6 +386,61 @@ class EngineTest(TestCase):
         self.assertFalse(production.chart(t0, date(2027, 1, 15))["asm"])
         self.assertEqual({(r["times"], r["was"], r["dep_warn"]) for r in t0}, {("", "", "")})
         self.assertEqual([r["name"] for r in t0], [r["label"] for r in t0])   # as listed a row's name is its label
+
+    def test_inherited_needed_by(self):
+        # #266 (Anselmo + Marzio + Chao 2026-12-17): a part's needed-by dates from its nearest assembly's completed-by — shown beside its own,
+        # never in its place; the float off the inherited one only where the row has none of its own
+        crp, cru, panel, seg, frame, box = "D05500100001", "D05500200001", "D05500300001", "D05500500001", "D05500800001", "D05505100001"
+        f = lambda label, level: {"folder": True, "label": label, "level": level}
+        rows = production.normalize_list({"rows": [f("Top", 0), {"type": crp, "label": "CRP", "level": 1}, {"type": cru, "label": "CRU", "level": 1},
+                                                   {"type": panel, "label": "Panel", "level": 1}, {"type": seg, "label": "Segment", "level": 1},
+                                                   {"type": frame, "label": "Frame", "level": 1}, {"type": box, "label": "Box", "level": 1}]})
+        parts = {crp: {cru: 2}, cru: {panel: 2, frame: 1}, panel: {seg: 3}}
+        plans = {crp: production.normalize_plan({"completed_by": "2028-07", "first_completed_by": "2027-09"}),
+                 cru: production.normalize_plan({"completed_by": "2028-01", "needed_by": "2028-04"}),
+                 panel: production.normalize_plan({"completed_by": "2028-03"}), seg: production.normalize_plan({"completed_by": "2027-04", "first_completed_by": "2026-11"})}
+        t = {r["label"]: r for r in production.table(rows, plans, {}, {}, today=date(2027, 1, 15), parts=parts)}   # as listed: the links say it, not the nesting
+        got = lambda k: [(n, t[n][k]) for n in ("CRP", "CRU", "Panel", "Segment", "Frame", "Box") if t[n][k]]
+        # the last needed-by: the assembly's last completed-by, and whose; the CRU keeps its own beside it
+        self.assertEqual(got("needed_inh"), [("CRU", "Jul 2028"), ("Panel", "Jan 2028"), ("Segment", "Mar 2028"), ("Frame", "Jan 2028")])
+        self.assertEqual(got("needed_inh_of"), [("CRU", "CRP"), ("Panel", "CRU"), ("Segment", "Panel"), ("Frame", "CRU")])
+        self.assertEqual((t["CRU"]["needed_by"], t["CRU"]["float"], t["CRU"]["float_inh"]), ("Apr 2028", "3", False))   # its own date, its own float
+        # no needed-by of its own: the float is to the inherited one, and says so — late where the part is completed after its assembly
+        self.assertEqual([(n, t[n]["float"], t[n]["float_inh"]) for n in ("Panel", "Segment", "Frame")], [("Panel", "-2", True), ("Segment", "11", True), ("Frame", "", False)])
+        self.assertEqual(got("dep_warn"), [("Panel", "Last completed by Mar 2028 is after CRU’s Jan 2028")])
+        self.assertEqual(t["Top"]["float"], "-2")   # a folder's tightest float counts them
+        # the first needed-by: the nearest assembly that has a first completed-by — the CRU and the panel have none, so the CRP's, three up for the segment
+        self.assertEqual(got("first_needed_inh"), [("CRU", "Sep 2027"), ("Panel", "Sep 2027"), ("Segment", "Sep 2027"), ("Frame", "Sep 2027")])
+        self.assertEqual(t["Segment"]["first_needed_inh_of"], "CRP")
+        self.assertEqual((t["Segment"]["raw"]["ineed"], t["Segment"]["raw"]["ifneed"], t["Box"]["raw"]["ineed"]), ("2028-03", "2027-09", ""))
+        # an assembly with no date is passed over; of two assemblies as near, the earlier date
+        del plans[panel]
+        t2 = {r["label"]: r for r in production.table(rows, plans, {}, {}, today=date(2027, 1, 15), parts={**parts, crp: {cru: 2, seg: 1}})}
+        self.assertEqual((t2["Segment"]["needed_inh"], t2["Segment"]["needed_inh_of"]), ("Jul 2028", "CRP"))   # the panel has none: the CRP's, one up — nearer than the CRU's, two up
+        t3 = {r["label"]: r for r in production.table(rows, plans, {}, {}, today=date(2027, 1, 15), parts={**parts, crp: {cru: 2, seg: 1}, cru: {panel: 2, frame: 1, seg: 4}})}
+        self.assertEqual((t3["Segment"]["needed_inh"], t3["Segment"]["needed_inh_of"]), ("Jan 2028", "CRU"))   # the CRP and the CRU as near: the earlier
+        # a ring is cut where the arrangement cuts it: the CRU goes into the CRP, so the panel's link back up to it gives the CRU nothing
+        ring = {r["label"]: r for r in production.table(rows, {**plans, panel: production.normalize_plan({"completed_by": "2026-05"})}, {}, {}, today=date(2027, 1, 15),
+                                                        parts={**parts, panel: {seg: 3, cru: 1}})}
+        self.assertEqual((ring["CRU"]["needed_inh"], ring["CRU"]["needed_inh_of"]), ("Jul 2028", "CRP"))
+        # arranged by dependency the same dates; nothing to inherit without a link
+        plans[panel] = production.normalize_plan({"completed_by": "2028-03"})
+        arranged = production.table(production.by_dependency(rows, parts), plans, {}, {}, today=date(2027, 1, 15), parts=parts)
+        self.assertEqual({r["label"]: (r["needed_inh"], r["float"]) for r in arranged if r["type"]}, {n: (t[n]["needed_inh"], t[n]["float"]) for n in t if t[n]["type"]})
+        self.assertEqual({r["needed_inh"] + r["first_needed_inh"] for r in production.table(rows, plans, {}, {}, today=date(2027, 1, 15))}, {""})
+        # the Timeline: the line at the inherited date; a row with no needed-by of its own has its float's band and words to it, and sorts by it
+        ax = production.chart(arranged, date(2027, 1, 15))
+        g = {r["label"]: r["g"] for r in arranged}
+        self.assertTrue(ax["asm"])
+        self.assertEqual((g["Segment"]["conn"]["k"], g["Segment"]["fl"]["text"], g["Segment"]["key"]), ("ok", "11 mo float, inherited", "2028-03-15"))
+        self.assertEqual(g["Segment"]["asm"]["x"], next(m["x"] for m in g["Panel"]["marks"] if m["k"] == "done"))
+        self.assertEqual((g["Panel"]["asm"]["late"], "conn" in g["Panel"], g["Panel"]["fl"]["text"]), (True, False, "⚠ 2 mo late, inherited"))   # late: the red stretch, no band
+        self.assertEqual((g["CRU"]["fl"]["text"], g["CRU"]["key"], "asm" in g["CRU"]), ("3 mo float", "2028-04-15", True))   # its own pair, the line beside it
+        self.assertEqual((g["Frame"]["key"], "fl" in g["Frame"], "asm" in g["Box"]), ("2028-01-15", False, False))
+        # the export: the inherited pair in columns of their own
+        head = production.EXPORT_COLUMNS
+        row = dict(zip(head, next(r for r in production.export_rows(arranged) if r[0] == "Segment")))
+        self.assertEqual((row["Last needed by"], row["Last needed by (inherited)"], row["First needed by (inherited)"], row["Float (months)"]), ("", "Mar 2028", "Sep 2027", 11))
 
     def test_tree_rows_plan_of_and_the_dependency_mark(self):
         # #211: CRP › FEMB › ASIC; the FEMB row shows another consortium's plan; a part finishing after its assembly is marked
@@ -835,7 +890,12 @@ class StatusPageTest(TestCase):
                       'by the types’ sub-component positions in HWDB"><option value="list">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden>', html)
         self.assertLess(html.index(f'data-t="{SIPM}"'), html.index(f'data-t="{PDS}"'))
         self.assertNotIn('class="ps-x"', html)
-        self.assertNotIn('<i class="ps-asm', html)
+        # #266, in either arrangement: the SiPM boards' needed-by, May 2028, with the one they inherit under it — the module's completed-by —, their float still their own
+        self.assertIn('>May 2028<span class="ps-inh" title="Inherited — PDS module’s last completed by" data-of="PDS module’s last completed by">Jun 2026 <span class="ps-it">&uarr;</span></span></td>\n'
+                      '    <td data-col="float" class="cl-const ps-num">17</td>', html)
+        self.assertIn('<span class="ps-warn" title="Last completed by Dec 2026 is after PDS module’s Jun 2026">&#9888;</span>', html)
+        self.assertIn('<div class="ps-trk"><i class="ps-asm late" style="left:', html)
+        self.assertNotIn('PDS module’s first completed by', html)   # the module has no first completed-by to pass down
         with m1, m2:
             html = self.client.get(self.URL + "?a=dep").content.decode()
         self.assertIn('<option value="dep" selected>By dependency</option>', html)
@@ -847,7 +907,8 @@ class StatusPageTest(TestCase):
         self.assertIn('<span class="ps-warn" title="Last completed by Dec 2026 is after PDS module’s Jun 2026">&#9888;</span>', html)
         self.assertIn('<div class="ps-trk"><i class="ps-asm late" style="left:', html)
         self.assertIn('<i class="ps-asmgap" style="left:', html)
-        self.assertIn('<span><i class="ps-asm"></i>Its assembly’s last completed by</span></div></div>', html)
+        self.assertIn('<span><i class="ps-asm"></i>Inherited last needed by</span></div></div>', html)
+        self.assertIn('>May 2028<span class="ps-inh" title="Inherited — PDS module’s last completed by" data-of="PDS module’s last completed by">Jun 2026 <span class="ps-it">&uarr;</span></span></td>', html)
         self.assertIn('p.set("a", arr.value);\n      if (document.querySelector(".hc-cons")) p.set("c", tbl.dataset.table);', html)   # a pick names its choice, ?a=dep or ?a=list
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).rows[0]["type"], SIPM)   # the list is kept as listed
         # the overview, off what was kept: by dependency for the table ?c= names, as listed otherwise — the pick offered either way
@@ -933,6 +994,21 @@ class StatusPageTest(TestCase):
         self.assertEqual([c.args[0] for c in api.get_component_type.call_args_list], [SIPM])
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {})
         self.assertIn('<span class="ps-nodep">No dependency in HWDB for any type</span>', html)
+
+    def test_inherited_needed_by_alone_in_its_cell(self):
+        # #266: a row with no needed-by of its own shows the inherited one in its place, with the ↑ — and its float is to that date, and says so
+        api = _api(plans={SIPM: {"needed": 10, "completed_by": "2026-03"}, PDS: {"needed": 1, "completed_by": "2026-06"}})
+        api.get_component_type.side_effect = lambda t: {"data": {"category": "generic", "connectors": {"SiPM 1": SIPM} if t == PDS else {}}}
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertIn('<td data-col="need" class="cl-const"><span class="ps-inh solo" title="Inherited — PDS module’s last completed by" data-of="PDS module’s last completed by">Jun 2026 <span class="ps-it">&uarr;</span></span></td>\n'
+                      '    <td data-col="float" class="cl-const ps-num">3<span class="ps-inh solo" title="To the inherited last needed-by — the row has none of its own" data-of="to the inherited last needed-by"> <span class="ps-it">&uarr;</span></span></td>', html)
+        self.assertIn('<td data-col="need" class="cl-const ps-none">—</td>\n    <td data-col="float" class="cl-const ps-num ps-none">—</td>', html)   # the module: nothing to inherit
+        self.assertIn('<span class="ps-fl" style="left:', html)
+        self.assertIn('">3 mo float, inherited</span>', html)
+        self.assertIn('var first = function (td) { var n = td && td.firstChild; return n ? (n.nodeValue == null ? n.textContent : n.nodeValue).trim() : ""; };', html)   # the card reads a cell that starts with the inherited date
+        self.assertIn('notes.push(l.textContent + " ↑ " + (w.classList.contains("solo") ? "" : w.firstChild.nodeValue.trim() + ", ") + w.dataset.of);', html)
 
     def test_folder_row(self):
         # #232: a folder draws its name and totals, folds, and costs no HWDB call
@@ -1545,9 +1621,9 @@ class DetectorPagesTest(TestCase):
         lines = r.content.decode("utf-8-sig").splitlines()
         self.assertTrue(r.content.startswith(b"\xef\xbb\xbf"))   # Excel reads it as UTF-8
         self.assertEqual(lines[0], ",".join(production.EXPORT_COLUMNS))
-        self.assertEqual(lines[1], "Boards,0,,48000,1200,30,,,1,1,0,,,,,Dec 2026,May 2028,17,")   # a folder: its totals
-        self.assertEqual(lines[2], "SiPM boards (6 SiPMs),1," + SIPM + ",48000,1200,30,,,1,1,0,,,,,Dec 2026,May 2028,17,'- waits on the vendor")   # numbers plain, no formula
-        self.assertEqual(lines[3], PDS + ",1," + PDS + ",,,,,,0,0,0,,,,,,,,")
+        self.assertEqual(lines[1], "Boards,0,,48000,1200,30,,,1,1,0,,,,,Dec 2026,May 2028,,,17,")   # a folder: its totals
+        self.assertEqual(lines[2], "SiPM boards (6 SiPMs),1," + SIPM + ",48000,1200,30,,,1,1,0,,,,,Dec 2026,May 2028,,,17,'- waits on the vendor")   # numbers plain, no formula
+        self.assertEqual(lines[3], PDS + ",1," + PDS + ",,,,,,0,0,0,,,,,,,,,,")
         r = self.client.get(f"/hw/dev/status/{PTID}/export.xlsx")
         self.assertEqual(r["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
@@ -1555,7 +1631,7 @@ class DetectorPagesTest(TestCase):
         got = [list(row) for row in ws.iter_rows(values_only=True)]
         self.assertEqual(got[0], production.EXPORT_COLUMNS)
         self.assertEqual(got[2][:6], ["SiPM boards (6 SiPMs)", 1, SIPM, 48000, 1200, 30])
-        self.assertEqual((ws["S3"].value, ws["S3"].data_type), ("- waits on the vendor", "s"))
+        self.assertEqual((ws["U3"].value, ws["U3"].data_type), ("- waits on the vendor", "s"))   # the last column, after #266's inherited pair
         self.assertEqual((ws["A3"].alignment.indent, ws.freeze_panes, ws["A1"].font.bold), (1, "B2", True))
         self.assertEqual(self.client.get(f"/hw/dev/status/{PTID}/export.pdf").status_code, 404)
         a, b = _mocked(_api(lst={"rows": [{"type": SIPM}]}))

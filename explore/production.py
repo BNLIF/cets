@@ -464,6 +464,12 @@ def has_dependencies(rows: list[dict], parts: dict | None) -> bool:
 
 def by_dependency(rows: list[dict], parts: dict | None) -> list[dict]:
     """#265: a list's rows arranged by what goes into what, for ``table``
+    (``_arranged``, the rows alone)."""
+    return _arranged(rows, parts)[0]
+
+
+def _arranged(rows: list[dict], parts: dict | None) -> tuple[list[dict], dict[str, list[str]]]:
+    """``(rows, over)``: a list's rows arranged by what goes into what
     — every type row under the row of each type it goes into (``parts``:
     the cached ``made_of`` of the listed types; and the row it is nested
     under by hand), wherever in the list that is, to the bottom; a type
@@ -475,8 +481,12 @@ def by_dependency(rows: list[dict], parts: dict | None) -> list[dict]:
     folder in a section of nothing else). A row carries ``times``, how
     many positions of the row above take it (None when HWDB names none),
     and ``was``, the folder it came from — which the table names it by,
-    its own label after it."""
+    its own label after it. ``over`` is the links the walk followed, for
+    each part the types it was put under: a ring of types is so cut where
+    the arrangement cuts it, and what a part inherits (#266) agrees with
+    where it is drawn."""
     made, home = _dependencies(rows, parts)
+    over_of: dict[str, list[str]] = {}
     is_part = {p for kids in made.values() for p in kids}
     by_type: dict[str, list[int]] = {}
     for i, r in enumerate(rows):
@@ -488,6 +498,8 @@ def by_dependency(rows: list[dict], parts: dict | None) -> list[dict]:
         r = rows[i]
         out.append({**r, "level": level, "times": made[over][r["type"]] if over else None,
                     "was": home[i]})
+        if over and over not in over_of.setdefault(r["type"], []):
+            over_of[r["type"]].append(over)
         for j in sorted(j for p in made.get(r["type"], {}) if p not in branch for j in by_type[p]):
             place(j, level + 1, r["type"], branch | {rows[j]["type"]})
 
@@ -525,6 +537,36 @@ def by_dependency(rows: list[dict], parts: dict | None) -> list[dict]:
         for k in loose:
             place(k, base + (1 if with_parts else 0), "", frozenset({rows[k]["type"]}))
         i = j
+    return out, over_of
+
+
+def _inherit(rows: list[dict], vals: list, parts: dict | None) -> dict[str, dict]:
+    """#266 (Anselmo + Marzio + Chao 2026-12-17): what each listed type
+    inherits — ``{type: {"done": (date, assembly type), "fdone": …}}``: its
+    nearest ancestor's last completed-by, which is the part's last
+    needed-by when it has no other, and that ancestor's first completed-by
+    likewise. Nearest is the closest assembly up the links that has the
+    date — one without it is passed over; of several as near, the earliest
+    date. A type listed twice goes by its first row's plan."""
+    # table() takes rows as loosely as it always did (a row may lack its level): the walk gets them whole
+    over = _arranged([{**r, "type": r.get("type") or "", "label": r.get("label") or "", "level": r.get("level") or 0} for r in rows], parts)[1]
+    first: dict[str, dict] = {}
+    for r, v in zip(rows, vals):
+        if r["type"]:
+            first.setdefault(r["type"], v)
+    out: dict[str, dict] = {}
+    for t in over:
+        got = {}
+        for k in ("done", "fdone"):
+            near, seen = list(over[t]), {t}
+            while near and k not in got:
+                dated = [(first[a][k], a) for a in near if first[a][k] and _when(first[a][k])]
+                if dated:
+                    got[k] = min(dated, key=lambda d: (_when(d[0]), d[1]))
+                seen.update(near)
+                near = [a for n in near for a in over.get(n, []) if a not in seen]
+        if got:
+            out[t] = got
     return out
 
 
@@ -931,32 +973,54 @@ def _batch_note(v: dict) -> str:
 
 def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
           nm: dict[str, str], today: date | None = None, typed: dict[str, dict] | None = None,
-          batch: dict[tuple, dict] | None = None) -> list[dict]:
+          batch: dict[tuple, dict] | None = None, parts: dict | None = None) -> list[dict]:
     """The consortium's table: per listed type its label (or name), plan
     values and count, shaped for the partial — ``month`` cells carry
     ``past`` for the green tint, the count cell its status breakdown. A
     folder row (#232) carries the totals of the type rows under it.
     ``typed`` (#251) is the rows' numbers typed by hand, by ``plan_key``;
-    ``batch`` (#261) the pieces read for the batch types, by ``(type, key)``."""
+    ``batch`` (#261) the pieces read for the batch types, by ``(type, key)``.
+    ``parts`` (#265) is what the listed types are made of: with a row
+    nested under a type's row by hand it says what each part goes into,
+    and a part inherits its needed-by dates from there (#266, ``_inherit``)
+    — shown beside its own; the float is off the inherited one where the
+    row has no needed-by of its own (``float_inh``), and the ⚠ of #211
+    marks a part completed after the assembly it inherits from."""
     today = today or date.today()
     now = (today.year, today.month)
     vals = [None if r.get("folder") else _values(r, plans, cnt, typed or {}, batch or {}) for r in rows]
+    inherited = _inherit(rows, vals, parts)
+    for r, v in zip(rows, vals):   # before the folders' totals: a folder's tightest float counts these too
+        if v is None:
+            continue
+        got = inherited.get(r["type"]) or {}
+        v.update(inh=got, float_inh=False)
+        if not v["need"] and "done" in got:
+            v["float"] = months_between(v["done"], got["done"][0])
+            v["float_inh"] = v["float"] is not None
     for i, r in enumerate(rows):
         if r.get("folder"):
             vals[i] = _totals(rows, vals, i)
+
+    def named(r) -> tuple[str, str, str]:
+        label = r.get("label") or nm.get(r["type"]) or r["type"]
+        was = "" if (r.get("was") or "").lower() == label.lower() else r.get("was") or ""
+        return label, was, f"{was} {label}" if was else label   # #265, arranged by dependency: the folder it came from, then its label
+    names: dict[str, str] = {}   # a type's name, by its first row — what a part's inherited date is said to be of
+    for r in rows:
+        if r["type"]:
+            names.setdefault(r["type"], named(r)[2])
     out = []
-    parents: list[dict | None] = []   # #211: the open ancestors, by level
-    path: list[str] = []              # their labels — a folder's fold key
+    path: list[str] = []              # the open rows' labels — a folder's fold key
     for i, r in enumerate(rows):
         tid, v, folder = r["type"], vals[i], bool(r.get("folder"))
         p = v["p"]
         done, need, fdone, fneed = v["done"], v["need"], v["fdone"], v["fneed"]
         level = r.get("level") or 0
-        del parents[level:], path[level:]
-        parent = parents[-1] if parents else None
-        label = r.get("label") or nm.get(tid) or tid
-        was = "" if (r.get("was") or "").lower() == label.lower() else r.get("was") or ""
-        name = f"{was} {label}" if was else label   # #265, arranged by dependency: the folder it came from, then its label
+        del path[level:]
+        label, was, name = named(r)
+        inh = v.get("inh") or {}
+        ineed, ifneed = inh.get("done") or ("", ""), inh.get("fdone") or ("", "")   # (the date, the assembly's type)
         out.append({
             "type": tid, "label": label, "name": name,
             "folder": folder, "n_types": v.get("n_types", 0),
@@ -965,8 +1029,12 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
             # #265, arranged by dependency: ×n of the row above, and the folder it came from unless that says its own name again
             "times": r.get("times") or "", "was": was,
             "has_children": i + 1 < len(rows) and (rows[i + 1].get("level") or 0) > level,
-            "dep_warn": "" if folder else _after_parent("Last completed by", done, parent, "completed_by"),
-            "first_dep_warn": "" if folder else _after_parent("First completed by", fdone, parent, "first_completed_by"),
+            "dep_warn": _after_parent("Last completed by", done, {"label": names.get(ineed[1]), "completed_by": ineed[0]}, "completed_by"),
+            "first_dep_warn": _after_parent("First completed by", fdone, {"label": names.get(ifneed[1]), "first_completed_by": ifneed[0]}, "first_completed_by"),
+            # #266: the needed-by dates the row inherits, and whose completed-by each is
+            "needed_inh": month_label(ineed[0]), "needed_inh_of": names.get(ineed[1]) or "",
+            "first_needed_inh": month_label(ifneed[0]), "first_needed_inh_of": names.get(ifneed[1]) or "",
+            "float_inh": bool(v.get("float_inh")),
             "has_plan": plan_key(r) in plans,
             "needed": "" if v["needed"] is None else f"{v['needed']:,}",
             **{k: "" if v[k] is None else f"{v[k]:,}" for k, _l in TYPED_KEYS},   # #251: typed by hand
@@ -991,17 +1059,16 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
             # #263: the same values unformatted, for the Timeline view (chart)
             "raw": {"needed": v["needed"], **{k: v[k] for k, _l in TYPED_KEYS}, "n": v["n"], "made": v["made"], "ok": v["ok"],
                     "fdone": fdone, "fneed": fneed, "done": done, "need": need, "float": v["float"],
-                    "over": "" if folder or not parent else parent["completed_by"]},   # #265: its assembly's last completed-by
+                    "ineed": ineed[0], "ifneed": ifneed[0]},   # #266: the inherited pair
         })
-        # a folder is no assembly: the rows in it are checked against the assembly it sits under, if any
-        parents.append(parent if folder else {"label": name, "completed_by": done, "first_completed_by": fdone})
         path.append(label)
     return out
 
 
 def _after_parent(what: str, mine, parent: dict | None, key: str) -> str:
     """#211: the dependency mark — the part's month comes after the
-    assembly's it goes into (both known) → the tooltip; "" otherwise."""
+    assembly's it goes into (both known) → the tooltip; "" otherwise.
+    The assembly is the one the part inherits the date from (#266)."""
     theirs = (parent or {}).get(key) or ""
     a, b = _ym(mine), _ym(theirs)
     if a is None or b is None or a <= b:
@@ -1062,7 +1129,8 @@ def chart(table: list[dict], today: date | None = None) -> dict | None:
 
     - a type row's ``key``, the day the view's other order sorts by —
       its last needed-by, else the last completed-by, else the first
-      batch's two ("" with no date) — and ``path``, the names it sits
+      batch's two, an inherited needed-by (#266) next after its own ("" with
+      no date) — and ``path``, the names it sits
       under, which that order shows since the tree is gone;
     - a type row's ``bar``, scaled to its own needed plus spares (None
       without a number): ``segs`` the HWDB counts end to end — passed
@@ -1073,9 +1141,11 @@ def chart(table: list[dict], today: date | None = None) -> dict | None:
     - its ``marks`` (the four dates), ``conn`` (the last pair's float:
       ``ok``, ``late`` or ``zero``) and ``fl`` (the float in words, to
       the right of the pair or, near the right edge, to its left);
-    - its ``asm`` (#265), for a row under the row of a type: that
-      assembly's last completed-by — ``late`` and ``w``, the stretch to
-      its own, when it is completed after it (the table's ⚠);
+    - its ``asm`` (#265, #266): the last needed-by it inherits, its
+      nearest assembly's last completed-by — ``late`` and ``w``, the
+      stretch to its own, when it is completed after it (the table's ⚠);
+      a row with no needed-by of its own has its float's band and words
+      to that date (``conn``, ``fl`` — the words say "inherited");
     - a folder row's ``env``: the earliest to the latest date under it.
 
     Returns the axis: ``years``, ``today`` and ``grid``, the lines behind
@@ -1119,7 +1189,7 @@ def chart(table: list[dict], today: date | None = None) -> dict | None:
                     g["fl"] = {"text": "tightest: " + float_words(raw["float"]), "x": pc(a if b > 72 else b), "left": b > 72}
             continue
         g["path"] = " › ".join(path[:-1])
-        g["key"] = next((d.isoformat() for d in (_when(raw[k]) for k in ("need", "done", "fneed", "fdone")) if d), "")
+        g["key"] = next((d.isoformat() for d in (_when(raw[k]) for k in ("need", "ineed", "done", "fneed", "ifneed", "fdone")) if d), "")
         need, sp = raw["needed"], raw["spares"] or 0
         g["figs"] = [(k, r[k] or "–") for k, _l in CHART_NUMS]
         if need is not None or raw["n"] or any(raw[k] is not None for k in ("produced", "passed_qc", "at_factory")):
@@ -1138,10 +1208,15 @@ def chart(table: list[dict], today: date | None = None) -> dict | None:
                         "handq": pc(raw["passed_qc"] / dom * 100) if raw["passed_qc"] else "",
                         "af": pc(raw["at_factory"] / dom * 100) if raw["at_factory"] else ""}
         g["marks"] = [{"k": k, "x": pc(x(_when(raw[k])))} for k in _CHART_DATES if _when(raw[k])]
-        a, b, over = _when(raw["done"]), _when(raw["need"]), _when(raw["over"])
+        a, b, over = _when(raw["done"]), _when(raw["need"]), _when(raw["ineed"])
         if over:
             late = bool(r["dep_warn"]) and bool(a)
             g["asm"] = {"x": pc(x(over)), "late": late, "w": pc(x(a) - x(over)) if late else ""}
+        if a and over and not b and not late:   # no needed-by of its own: the float is to the inherited one (late: the red stretch says it)
+            g["conn"] = {"k": "zero" if raw["float"] == 0 else "ok", "x": pc(x(a)), "w": pc(x(over) - x(a))}
+        if over and not b and raw["float"] is not None:
+            hi = max(x(d) for d in days(r) + [over])
+            g["fl"] = {"text": float_words(raw["float"]) + ", inherited", "x": pc(min(x(d) for d in days(r) + [over]) if hi > 78 else hi), "left": hi > 78}
         if a and b:
             f = raw["float"]
             lo, hi = x(min(a, b)), x(max(a, b))
@@ -1181,9 +1256,9 @@ TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("prod
 
 EXPORT_COLUMNS = ["Component", "Level", "Type ID", "Needed", "Spares", "Produced (by hand)", "Passed QC (by hand)", "At assembly factory", "In HWDB",
                   "Produced (HWDB)", "Passed QC (HWDB)", "Batch items produced", "Batch items passed QC", "First completed by", "First needed by", "Last completed by", "Last needed by",
-                  "Float (months)", "Comment"]
+                  "First needed by (inherited)", "Last needed by (inherited)", "Float (months)", "Comment"]
 _EXPORT_KEYS = ("needed", "spares", "produced", "passed_qc", "at_factory", "n", "made", "ok", "bmade", "bok",
-                "first_completed_by", "first_needed_by", "completed_by", "needed_by", "float")
+                "first_completed_by", "first_needed_by", "completed_by", "needed_by", "first_needed_inh", "needed_inh", "float")
 _EXPORT_TEXT = (0, len(EXPORT_COLUMNS) - 1)   # the two columns of typed words
 
 
