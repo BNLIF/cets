@@ -920,6 +920,7 @@ class ProductionList(InstanceScoped):
     part_type_id = models.CharField(max_length=20, db_index=True)
     rows = models.JSONField(default=list)
     links = models.JSONField(default=list, blank=True)   # Anselmo 2026-12-03: the table's links, [{label, url}] — spreadsheets kept elsewhere
+    parts = models.JSONField(default=dict, blank=True)   # #265: what the listed types are made of, {type: {part type: positions}} — HWDB's sub-component positions as last read
     read_at = models.DateTimeField(auto_now=True)
 
     class Meta:

@@ -40,7 +40,6 @@
     {% if roles_url %}<a class="es-btn quiet" style="text-decoration:none;" href="{{ roles_url }}" title="Give a role to every type of this table — administrators">Roles</a>{% endif %}
     <a class="es-btn quiet" style="text-decoration:none;" href="{{ list_url }}?next={{ request.get_full_path|urlencode }}" title="The component types this table reports, one per line">{% if can_edit %}&#9998; {% endif %}Component list</a>
   </div>
-  <p class="es-sub">Production status — read from HWDB just now. Dates and comments come from each type’s plan, counts from the items in HWDB. A date marked <span class="ps-p6" style="font-size:9.5px; font-weight:600; letter-spacing:.04em; color:var(--accent-ink); background:var(--accent-soft); padding:1px 5px; border-radius:999px;">P6</span> is the chosen P6 activity’s, to the day; one without was typed as a month.</p>
 
   {% if links %}<p class="ps-link">{% for k in links %}<a href="{{ k.url }}" target="_blank" rel="noopener">{{ k.label|default:k.url }} &#x2197;</a>{% endfor %}</p>{% endif %}
   {% if not rows %}
@@ -48,5 +47,6 @@
   {% else %}
   {% include "explore/_production_table.html" with consortium=part_type_id %}
   {% endif %}
+  <p class="es-sub" style="margin-top:14px;">Production status — read from HWDB just now. Dates and comments come from each type’s plan, counts from the items in HWDB. A date marked <span class="ps-p6" style="font-size:9.5px; font-weight:600; letter-spacing:.04em; color:var(--accent-ink); background:var(--accent-soft); padding:1px 5px; border-radius:999px;">P6</span> is the chosen P6 activity’s, to the day; one without was typed as a month.</p>
 </div>
 {% endblock %}

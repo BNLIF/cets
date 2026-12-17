@@ -317,6 +317,71 @@ class EngineTest(TestCase):
         self.assertIsNone(production.chart([]))
         self.assertEqual([production.float_words(f) for f in (None, 3, 0, -1)], ["", "3 mo float", "no float", "⚠ 1 mo late"])
 
+    def test_arranged_by_dependency(self):
+        # #265: the same rows under the type each goes into — HWDB's sub-component positions, and a row nested by hand
+        crp, cru, panel, seg, frame, tray, box, femb = ("D05500100001", "D05500200001", "D05500300001", "D05500500001", "D05500800001",
+                                                        "D05501200001", "D05505100001", "D08100500001")
+        # a type's record: how many positions take each type; a position of several types counts for each; a cable is made of nothing
+        rec = {"category": "generic", "connectors": {"Panel 1": panel, "Panel 2": panel, "Frame": f"{frame},{tray}", "Free": None}}
+        self.assertEqual(production.made_of(rec), {panel: 2, frame: 1, tray: 1})
+        self.assertEqual([production.made_of(r) for r in ({**rec, "category": "cable"}, {"connectors": None}, None, "no record")], [{}, {}, {}, {}])
+        f = lambda label, level: {"folder": True, "label": label, "level": level}
+        rows = production.normalize_list({"rows": [
+            f("Top CRP", 0), f("Instrumented CRP", 1), {"type": crp, "level": 2}, f("CRU", 1), {"type": cru, "label": "CRU", "level": 2},
+            f("Anode panel", 2), {"type": panel, "label": "Panel", "level": 3}, f("Anode segment", 2), {"type": seg, "label": "Collection", "level": 3},
+            f("Composite frame", 1), {"type": frame, "label": "Composite Frame", "level": 2}, f("Cable tray", 1), {"type": tray, "label": "Tray", "level": 2},
+            f("Shipping", 0), {"type": box, "label": "Box", "level": 1},
+            f("Electronics", 0), {"type": femb, "label": "FEMB", "level": 1}]})
+        parts = {crp: {cru: 2, "D09900100001": 4}, cru: {panel: 2, frame: 1, cru: 1}, panel: {seg: 3}, "D09900100002": {tray: 1}}   # a type not listed is no link, nor a type in itself
+        self.assertTrue(production.has_dependencies(rows, parts))
+        self.assertFalse(production.has_dependencies(rows, {}) or production.has_dependencies(rows, None))
+        out = production.by_dependency(rows, parts)
+        self.assertEqual([(r["level"], r["label"] or r["type"], r.get("times"), r.get("was", "")) for r in out], [
+            (0, "Top CRP", None, ""),
+            (1, crp, None, "Instrumented CRP"), (2, "CRU", 2, "CRU"), (3, "Panel", 2, "Anode panel"), (4, "Collection", 3, "Anode segment"),
+            (3, "Composite Frame", 1, "Composite frame"),
+            (1, "In no assembly", None, ""), (2, "Tray", None, "Cable tray"),   # neither part nor assembly: last in its section, under a folder of their own
+            (0, "Shipping", None, ""), (1, "Box", None, ""),                     # a section of nothing else: no such folder; a top folder is no "came from"
+            (0, "Electronics", None, ""), (1, "FEMB", None, "")])
+        self.assertEqual([r for r in out if r["type"] == cru], [{"type": cru, "label": "CRU", "level": 2, "plan_of": "", "times": 2, "was": "CRU"}])   # the row's own keys kept
+        self.assertEqual(out[6], {"type": "", "label": "In no assembly", "level": 1, "plan_of": "", "folder": True})
+        # a part in another section goes under its assembly there, and its own section, left empty, goes; a part of two assemblies shows under each
+        both = production.by_dependency(rows, {**parts, cru: {panel: 2, frame: 1, femb: 8}, crp: {cru: 2, frame: 1}})
+        self.assertEqual([(r["level"], r["label"] or r["type"], r.get("times")) for r in both], [
+            (0, "Top CRP", None), (1, crp, None), (2, "CRU", 2), (3, "Panel", 2), (4, "Collection", 3), (3, "Composite Frame", 1), (3, "FEMB", 8),
+            (2, "Composite Frame", 1), (1, "In no assembly", None), (2, "Tray", None), (0, "Shipping", None), (1, "Box", None)])
+        # types each going into the next: the first listed starts the branch, and a type already on it is not followed again
+        ring = production.by_dependency(rows, {crp: {cru: 1}, cru: {panel: 1}, panel: {crp: 1}})
+        self.assertEqual([(r["level"], r["label"] or r["type"]) for r in ring][:4], [(0, "Top CRP"), (1, crp), (2, "CRU"), (3, "Panel")])
+        self.assertEqual(sorted(r["type"] for r in ring if r["type"]), sorted(r["type"] for r in rows if r["type"]))   # every type row, once
+        # a type row nested under another by hand is a link too, with no count; rows at the top without a folder are a section with no heading
+        hand = production.normalize_list({"rows": [{"type": box, "label": "Box"}, {"type": crp, "label": "CRP"}, f("Parts", 1), {"type": cru, "label": "CRU", "level": 2},
+                                                   {"type": tray, "label": "Tray"}]})
+        self.assertTrue(production.has_dependencies(hand, {}))
+        self.assertEqual([(r["level"], r["label"], r.get("times"), r.get("was", "")) for r in production.by_dependency(hand, {})],
+                         [(0, "CRP", None, ""), (1, "CRU", None, "Parts"), (0, "In no assembly", None, ""), (1, "Box", None, ""), (1, "Tray", None, "")])
+        # the table drawn off the arranged rows: the two words beside a name — not a folder that only says the name again —, the ⚠ against the row
+        # above, and in the Timeline the assembly's last completed-by on each of its parts' rows
+        plans = {crp: production.normalize_plan({"completed_by": "2028-07"}), cru: production.normalize_plan({"completed_by": "2028-01", "needed_by": "2028-04"}),
+                 panel: production.normalize_plan({"completed_by": "2028-03"}), seg: production.normalize_plan({"completed_by": "2027-04"})}
+        t = production.table(out, plans, {}, {cru: "CRU"}, today=date(2027, 1, 15))
+        self.assertEqual([(r["label"], r["times"], r["was"], r["has_children"]) for r in t[1:5]],
+                         [(crp, "", "Instrumented CRP", True), ("CRU", 2, "", True), ("Panel", 2, "Anode panel", True), ("Collection", 3, "Anode segment", False)])
+        self.assertEqual([r["dep_warn"] for r in t[1:5]], ["", "", "Last completed by Mar 2028 is after CRU’s Jan 2028", ""])
+        self.assertEqual(t[3]["raw"]["over"], "2028-01")
+        ax = production.chart(t, date(2027, 1, 15))
+        self.assertTrue(ax["asm"])
+        cru_done = next(m["x"] for m in t[2]["g"]["marks"] if m["k"] == "done")
+        self.assertEqual(t[3]["g"]["asm"]["x"], cru_done)                                   # the panel's row: a line at the CRU's date,
+        self.assertTrue(t[3]["g"]["asm"]["late"] and float(t[3]["g"]["asm"]["w"]) > 0)      # red, with the stretch to its own later date
+        self.assertEqual(t[4]["g"]["asm"], {"x": next(m["x"] for m in t[3]["g"]["marks"] if m["k"] == "done"), "late": False, "w": ""})
+        self.assertNotIn("asm", t[1]["g"])                                                  # under a folder alone: no assembly
+        self.assertEqual(t[4]["g"]["path"], f"Top CRP › {crp} › CRU › Panel")              # the names a row sits under: the assemblies
+        # as listed nothing sits under a type's row: no line, and the key does not name one
+        t0 = production.table(rows, plans, {}, {}, today=date(2027, 1, 15))
+        self.assertFalse(production.chart(t0, date(2027, 1, 15))["asm"])
+        self.assertEqual({(r["times"], r["was"], r["dep_warn"]) for r in t0}, {("", "", "")})
+
     def test_tree_rows_plan_of_and_the_dependency_mark(self):
         # #211: CRP › FEMB › ASIC; the FEMB row shows another consortium's plan; a part finishing after its assembly is marked
         crp, femb, asic, other = "D08100400001", "D08100500001", "D08100100001", "Z00100600003"
@@ -748,6 +813,61 @@ class StatusPageTest(TestCase):
         over = self.client.get("/hw/dev/status/").content.decode()
         self.assertIn(f'{PTID}</a>\n        <span class="ps-viewbar" data-for="{PTID}"><span class="ps-view"', over)   # after the table's name and type id
         self.assertIn('<td class="ps-g ps-pg"><div class="ps-pc"><div class="ps-ptrk"><i class="ps-base"', over)
+
+    def test_arranged_by_dependency(self):
+        # #265: opening the table reads what each listed type is made of and keeps it; ?a=dep draws the rows under the type they go into
+        api = _api(plans={SIPM: PLAN, PDS: {"needed": 100, "completed_by": "2026-06"}})
+        records = {PDS: {"category": "generic", "connectors": {"SiPM 1": SIPM, "SiPM 2": SIPM, "Flange": "D00400300099"}}, SIPM: {"category": "generic", "connectors": {}}}
+        api.get_component_type.side_effect = lambda t: {"data": records[t]}
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL).content.decode()
+        self.assertEqual(sorted(c.args[0] for c in api.get_component_type.call_args_list), [SIPM, PDS])   # one record per listed type
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {PDS: {SIPM: 2}})   # the listed types alone
+        # as listed still, the pick beside the view's switch
+        self.assertIn('Timeline</button></span><label class="ps-arr">Arrange <select class="ps-arrange" autocomplete="off" title="By dependency: each row under the type it goes into — '
+                      'by the types’ sub-component positions in HWDB"><option value="">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden>', html)
+        self.assertLess(html.index(f'data-t="{SIPM}"'), html.index(f'data-t="{PDS}"'))
+        self.assertNotIn('class="ps-x"', html)
+        self.assertNotIn('<i class="ps-asm', html)
+        with m1, m2:
+            html = self.client.get(self.URL + "?a=dep").content.decode()
+        self.assertIn('<option value="dep" selected>By dependency</option>', html)
+        self.assertIn(f'<tr data-level="0" data-t="{PDS}">\n    <th scope="row" class="cl-rowlab"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button>', html)
+        self.assertIn(f'<tr data-level="1" data-t="{SIPM}">', html)
+        self.assertLess(html.index(f'data-t="{PDS}"'), html.index(f'data-t="{SIPM}"'))
+        self.assertIn('title="the type’s page">SiPM boards (6 SiPMs)</a><small class="ps-x" title="2 positions of the type above take it">&times;2</small><a class="ps-plan"', html)
+        # the SiPM boards are completed in Dec 2026, after the module they go into, Jun 2026: the ⚠ in the table, the line in the Timeline
+        self.assertIn('<span class="ps-warn" title="Last completed by Dec 2026 is after PDS module’s Jun 2026">&#9888;</span>', html)
+        self.assertIn('<div class="ps-trk"><i class="ps-asm late" style="left:', html)
+        self.assertIn('<i class="ps-asmgap" style="left:', html)
+        self.assertIn('<span><i class="ps-asm"></i>Its assembly’s last completed by</span></div></div>', html)
+        self.assertIn('if (arr.value) p.set("a", arr.value); else p.delete("a");', html)
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).rows[0]["type"], SIPM)   # the list is kept as listed
+        # the overview, off what was kept: by dependency for the table ?c= names, as listed otherwise — the pick offered either way
+        ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
+        over = self.client.get(f"/hw/dev/status/?c={PTID}&a=dep").content.decode()
+        self.assertIn('<option value="dep" selected>By dependency</option>', over)
+        self.assertLess(over.index(f'data-t="{PDS}"'), over.index(f'data-t="{SIPM}"'))
+        self.assertIn('if (a && a.value) p.set("a", a.value);', over)
+        for q in ("", "?a=dep", f"?c={SIPM}&a=dep"):
+            over = self.client.get("/hw/dev/status/" + q).content.decode()
+            self.assertIn('<option value="dep">By dependency</option>', over)
+            self.assertLess(over.index(f'data-t="{SIPM}"'), over.index(f'data-t="{PDS}"'))
+        # a record that cannot be read keeps what was kept of the type; a save of the list leaves it too
+        api.get_component_type.side_effect = requests.ConnectionError("down")
+        with m1, m2:
+            self.client.get(self.URL)
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {PDS: {SIPM: 2}})
+        production.cache_list("dev", PTID, LIST["rows"])
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {PDS: {SIPM: 2}})
+        # a table no type of which goes into another: no pick, and ?a=dep is the table as listed
+        api.get_component_type.side_effect = lambda t: {"data": {"category": "generic", "connectors": {}}}
+        with m1, m2:
+            html = self.client.get(self.URL + "?a=dep").content.decode()
+        self.assertNotIn('class="ps-arrange"', html)
+        self.assertLess(html.index(f'data-t="{SIPM}"'), html.index(f'data-t="{PDS}"'))
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {})
 
     def test_folder_row(self):
         # #232: a folder draws its name and totals, folds, and costs no HWDB call

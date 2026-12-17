@@ -64,6 +64,15 @@ more columns, the pieces of the items produced and of those that passed
 QC. The mirror keeps no specifications, so ``batch_counts`` reads the
 type's items from HWDB (the status page does, when it opens) and
 ``ProductionBatch`` keeps the sums for the overview and the export.
+
+#265 (Anselmo + Chao 2026-12-17): the tables are laid out by subsystem,
+so a part and the assembly it goes into sit side by side and the tree
+says nothing of what goes into what. A table has a second arrangement,
+**by dependency** (``by_dependency``): the same rows, each under the row
+of the type it goes into — by the types' sub-component positions in
+HWDB (``made_of``, read by the status page and kept with the cached
+list, ``ProductionList.parts``) and by a type row nested under another
+by hand (#211).
 """
 
 from __future__ import annotations
@@ -391,16 +400,131 @@ def cache_plan(inst: str, part_type_id: str, plan: dict | None, consortium: str 
                   "updated_by": plan["updated_by"][:150], "updated": plan["updated"][:40]})
 
 
-def cache_list(inst: str, part_type_id: str, rows: list[dict] | None, links: list[dict] | None = None) -> None:
+def cache_list(inst: str, part_type_id: str, rows: list[dict] | None, links: list[dict] | None = None,
+               parts: dict | None = None) -> None:
     """The list as last read or saved, normalised — the readers of the
     cache count on every row's keys (a folder row as saved from the text
-    form has no ``type``: the overview failed on one, 2026-11-20)."""
+    form has no ``type``: the overview failed on one, 2026-11-20).
+    ``parts`` (#265) is what the listed types are made of, as just read;
+    None — a save of the list, which reads no type — leaves what is kept."""
     if rows is None:
         ProductionList.objects.filter(instance=inst, part_type_id=part_type_id).delete()
         return
     rows = normalize_list({"rows": rows})
     ProductionList.objects.update_or_create(instance=inst, part_type_id=part_type_id,
-                                            defaults={"rows": rows, "links": links or []})
+                                            defaults={"rows": rows, "links": links or [],
+                                                      **({} if parts is None else {"parts": parts})})
+
+
+# ---- arranged by dependency (#265) ----------------------------------------------
+
+NO_ASSEMBLY = "In no assembly"
+
+
+def made_of(record) -> dict[str, int]:
+    """What a type is made of, off its HWDB record: ``{part type: how many
+    of its sub-component positions take it}``. A position taking several
+    types (#210) counts for each; a cable type is made of nothing — its
+    connectors name what it plugs into."""
+    from .parts import accepted_types   # parts reads positions, which reads this module
+    if not isinstance(record, dict) or record.get("category") == "cable":
+        return {}
+    connectors = record.get("connectors")
+    return dict(Counter(t for v in (connectors if isinstance(connectors, dict) else {}).values()
+                        for t in dict.fromkeys(accepted_types(v))))
+
+
+def _dependencies(rows: list[dict], parts: dict | None) -> tuple[dict[str, dict], list[str]]:
+    """``(made, home)``: for each listed type the listed types that go into
+    it — ``{assembly: {part: positions, or None for a row nested under it
+    by hand}}``, a type never its own part — and for each row the folder
+    it sits in directly ("" for none, and for a top folder: that one stays
+    as the row's section)."""
+    listed = {r["type"] for r in rows if r["type"]}
+    made = {a: {p: n for p, n in kids.items() if p in listed and p != a}
+            for a, kids in (parts or {}).items() if a in listed and isinstance(kids, dict)}
+    home, above = [], []   # above: the open rows by level
+    for r in rows:
+        del above[r["level"]:]
+        over = above[-1] if above else None
+        home.append(over["label"] if over and over.get("folder") and over["level"] else "")
+        if r["type"]:   # the nearest type row over it, any folders between looked through as the ⚠ does
+            a = next((o["type"] for o in reversed(above) if o["type"]), "")
+            if a and a != r["type"]:
+                made.setdefault(a, {}).setdefault(r["type"], None)
+        above.append(r)
+    return {a: kids for a, kids in made.items() if kids}, home
+
+
+def has_dependencies(rows: list[dict], parts: dict | None) -> bool:
+    """Whether any listed type goes into another — else the table has no
+    arrangement by dependency to offer."""
+    return bool(_dependencies(rows, parts)[0])
+
+
+def by_dependency(rows: list[dict], parts: dict | None) -> list[dict]:
+    """#265: a list's rows arranged by what goes into what, for ``table``
+    — every type row under the row of each type it goes into (``parts``:
+    the cached ``made_of`` of the listed types; and the row it is nested
+    under by hand), wherever in the list that is, to the bottom; a type
+    going into two assemblies shows under each, one already on its own
+    branch is not followed again. The folders give way, except the top
+    ones, which stay as the table's sections: under each, first the rows
+    that go into nothing listed and have parts, with their parts; then,
+    under a folder ``NO_ASSEMBLY``, the rows that have neither (no such
+    folder in a section of nothing else). A row carries ``times``, how
+    many positions of the row above take it (None when HWDB names none),
+    and ``was``, the folder it came from."""
+    made, home = _dependencies(rows, parts)
+    is_part = {p for kids in made.values() for p in kids}
+    by_type: dict[str, list[int]] = {}
+    for i, r in enumerate(rows):
+        if r["type"]:
+            by_type.setdefault(r["type"], []).append(i)
+    out: list[dict] = []
+
+    def place(i: int, level: int, over: str, branch: frozenset) -> None:
+        r = rows[i]
+        out.append({**r, "level": level, "times": made[over][r["type"]] if over else None,
+                    "was": home[i]})
+        for j in sorted(j for p in made.get(r["type"], {}) if p not in branch for j in by_type[p]):
+            place(j, level + 1, r["type"], branch | {rows[j]["type"]})
+
+    def reach(i: int) -> None:
+        if i not in reached:
+            reached.add(i)
+            for p in made.get(rows[i]["type"], {}):
+                for j in by_type[p]:
+                    reach(j)
+
+    # the rows a branch starts at: those that go into nothing listed — and, of a ring of types each going into
+    # the next, the first listed, which nothing else would reach
+    tops, reached = set(), set()
+    for ring in (False, True):
+        for i, r in enumerate(rows):
+            if r["type"] and i not in reached and (ring or r["type"] not in is_part):
+                tops.add(i)
+                reach(i)
+
+    i = 0
+    while i < len(rows):   # a section: a top folder and what it holds, or a run of top rows that are no folders
+        j, head = i + 1, rows[i] if rows[i].get("folder") else None
+        while j < len(rows) and (rows[j]["level"] > 0 or (head is None and not rows[j].get("folder"))):
+            j += 1
+        mine = [k for k in range(i, j) if k in tops]
+        with_parts = [k for k in mine if rows[k]["type"] in made]
+        loose = [k for k in mine if rows[k]["type"] not in made]
+        base = 1 if head else 0
+        if head and mine:
+            out.append({**head, "level": 0})
+        for k in with_parts:
+            place(k, base, "", frozenset({rows[k]["type"]}))
+        if loose and with_parts:
+            out.append({"type": "", "label": NO_ASSEMBLY, "level": base, "plan_of": "", "folder": True})
+        for k in loose:
+            place(k, base + (1 if with_parts else 0), "", frozenset({rows[k]["type"]}))
+        i = j
+    return out
 
 
 def cache_typed(inst: str, part_type_id: str, typed: dict | None, consortium: str = "") -> None:
@@ -835,6 +959,8 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
             "folder": folder, "n_types": v.get("n_types", 0),
             "key": "f:" + "/".join(path + [label]) if folder else tid,   # what the fold is remembered by
             "level": level, "plan_of": r.get("plan_of") or "",
+            # #265, arranged by dependency: ×n of the row above, and the folder it came from unless that says its own name again
+            "times": r.get("times") or "", "was": "" if (r.get("was") or "").lower() == label.lower() else r.get("was") or "",
             "has_children": i + 1 < len(rows) and (rows[i + 1].get("level") or 0) > level,
             "dep_warn": "" if folder else _after_parent("Last completed by", done, parent, "completed_by"),
             "first_dep_warn": "" if folder else _after_parent("First completed by", fdone, parent, "first_completed_by"),
@@ -861,7 +987,8 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
             "updated_by": p.get("updated_by") or "", "updated": p.get("updated") or "",
             # #263: the same values unformatted, for the Timeline view (chart)
             "raw": {"needed": v["needed"], **{k: v[k] for k, _l in TYPED_KEYS}, "n": v["n"], "made": v["made"], "ok": v["ok"],
-                    "fdone": fdone, "fneed": fneed, "done": done, "need": need, "float": v["float"]},
+                    "fdone": fdone, "fneed": fneed, "done": done, "need": need, "float": v["float"],
+                    "over": "" if folder or not parent else parent["completed_by"]},   # #265: its assembly's last completed-by
         })
         # a folder is no assembly: the rows in it are checked against the assembly it sits under, if any
         parents.append(parent if folder else {"label": label, "completed_by": done, "first_completed_by": fdone})
@@ -943,6 +1070,9 @@ def chart(table: list[dict], today: date | None = None) -> dict | None:
     - its ``marks`` (the four dates), ``conn`` (the last pair's float:
       ``ok``, ``late`` or ``zero``) and ``fl`` (the float in words, to
       the right of the pair or, near the right edge, to its left);
+    - its ``asm`` (#265), for a row under the row of a type: that
+      assembly's last completed-by — ``late`` and ``w``, the stretch to
+      its own, when it is completed after it (the table's ⚠);
     - a folder row's ``env``: the earliest to the latest date under it.
 
     Returns the axis: ``years``, ``today`` and ``grid``, the lines behind
@@ -1005,7 +1135,10 @@ def chart(table: list[dict], today: date | None = None) -> dict | None:
                         "handq": pc(raw["passed_qc"] / dom * 100) if raw["passed_qc"] else "",
                         "af": pc(raw["at_factory"] / dom * 100) if raw["at_factory"] else ""}
         g["marks"] = [{"k": k, "x": pc(x(_when(raw[k])))} for k in _CHART_DATES if _when(raw[k])]
-        a, b = _when(raw["done"]), _when(raw["need"])
+        a, b, over = _when(raw["done"]), _when(raw["need"]), _when(raw["over"])
+        if over:
+            late = bool(r["dep_warn"]) and bool(a)
+            g["asm"] = {"x": pc(x(over)), "late": late, "w": pc(x(a) - x(over)) if late else ""}
         if a and b:
             f = raw["float"]
             lo, hi = x(min(a, b)), x(max(a, b))
@@ -1020,7 +1153,8 @@ def chart(table: list[dict], today: date | None = None) -> dict | None:
             v = x(date(y, 1 + 3 * q, 1))
             if v <= 100:
                 lines.append(f"linear-gradient(var(--rule{'-soft' if q else '-hard'}), var(--rule{'-soft' if q else '-hard'})) {pc(v)}% 0 / 1px 100% no-repeat")
-    return {"years": [{"y": y, "x": pc(at)} for y, at in years if at <= 100], "today": pc(x(today)), "grid": ", ".join(lines), "nums": CHART_NUMS}
+    return {"years": [{"y": y, "x": pc(at)} for y, at in years if at <= 100], "today": pc(x(today)), "grid": ", ".join(lines), "nums": CHART_NUMS,
+            "asm": any("asm" in r["g"] for r in table)}   # #265: whether the key names the assembly's line
 
 
 def columns(table: list[dict]) -> dict[str, bool]:

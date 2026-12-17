@@ -521,14 +521,19 @@ def explore_production_p6_view(request):
     return redirect(back)
 
 
-def _production_cached_table(inst, tid, today=None):
+def _production_cached_table(inst, tid, today=None, by_dependency=False):
     """A consortium type's cached component list and the table drawn off it,
     the cached plans and the mirror's counts — ``(None, None)`` for a list
-    never read. No HWDB call."""
+    never read. No HWDB call. ``by_dependency`` (#265): the rows arranged
+    by what goes into what, where the list has such a link."""
     lst = ProductionList.for_instance(inst).filter(part_type_id=tid).first()
     if lst is None:
         return None, None
     rows = production.normalize_list({"rows": lst.rows})   # a row cached before 2026-11-20's fix may lack keys
+    lst.can_arrange = production.has_dependencies(rows, lst.parts)
+    lst.arranged = by_dependency and lst.can_arrange
+    if lst.arranged:
+        rows = production.by_dependency(rows, lst.parts)
     ids = production.type_ids(rows)
     plans = production.apply_p6(production.row_plans(inst, rows, tid))
     return lst, production.table(rows, plans, production.counts(inst, ids), production.names(inst, ids),
@@ -725,10 +730,11 @@ def _production_status_list(request, inst) -> list[dict]:
     counts — no HWDB call."""
     out = []
     today = timezone.localdate()
+    by_dep = request.GET.get("c") if request.GET.get("a") == "dep" else ""   # #265: ?a=dep arranges the table ?c= names
     for tid in curation.consortium_types(inst):
         node = HierarchyNode.for_instance(inst).filter(
             level=HierarchyNode.LEVEL_TYPE, part_type_id=tid).first()
-        lst, table = _production_cached_table(inst, tid, today)
+        lst, table = _production_cached_table(inst, tid, today, by_dependency=tid == by_dep)
         out.append({"part_type_id": tid, "name": (node.name if node else "") or tid,
                     "detector": production.detector_of(node.full_name) if node else "",   # HD / VD sub-tabs on the overview
                     "url": _rev(request, "explore:production_status", args=[tid]),
@@ -741,7 +747,8 @@ def _production_status_list(request, inst) -> list[dict]:
                     "rows": table,
                     "tree": any(r["has_children"] for r in table or []),
                     "cols": production.columns(table or []),
-                    "chart": production.chart(table or [], timezone.localdate())})
+                    "chart": production.chart(table or [], timezone.localdate()),
+                    "can_arrange": bool(lst) and lst.can_arrange, "arranged": bool(lst) and lst.arranged})
     return out
 
 
@@ -805,7 +812,23 @@ def explore_production_status_view(request, part_type_id):
                     out[production.plan_key(r)] = theirs
                 elif r["type"] in out:
                     out[production.plan_key(r)] = out[r["type"]]
-    production.cache_list(inst, part_type_id, rows if has_list else None, links)
+    # #265: what each listed type is made of — its sub-component positions, one record read per type — kept with the
+    # list for the arrangement by dependency; a type whose record cannot be read keeps what was kept of it
+    kept = ProductionList.for_instance(inst).filter(part_type_id=part_type_id).values_list("parts", flat=True).first() or {}
+
+    def _made_of(a, tid):
+        try:
+            return production.made_of(a.get_component_type(tid).get("data"))
+        except requests.RequestException:
+            return kept.get(tid) or {}
+    made = dict(zip(others, _each_type(inst, bearer, list(others), _made_of))) if others else {}
+    made = {t: {p: n for p, n in kids.items() if p in others} for t, kids in made.items()}
+    made = {t: kids for t, kids in made.items() if kids}
+    production.cache_list(inst, part_type_id, rows if has_list else None, links, made)
+    can_arrange = production.has_dependencies(rows, made)
+    arranged = can_arrange and request.GET.get("a") == "dep"
+    if arranged:
+        rows = production.by_dependency(rows, made)
     plans = production.apply_p6(plans)
     # #261: the batch types' pieces — the mirror keeps no Item Specs, so each type whose plan names a Batch key
     # is read from HWDB here and the sums kept for the overview; a read that fails leaves what was kept
@@ -837,6 +860,7 @@ def explore_production_status_view(request, part_type_id):
         "tree": any(r["has_children"] for r in table),
         "cols": production.columns(table),
         "chart": production.chart(table, timezone.localdate()),
+        "can_arrange": can_arrange, "arranged": arranged,   # #265
         "list_url": _rev(request, "explore:production_list", args=[part_type_id]),
         "resources_url": _rev(request, "explore:production_resources", args=[part_type_id]),   # #213
         "roles_url": _rev(request, "explore:production_roles", args=[part_type_id])

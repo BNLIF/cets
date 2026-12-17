@@ -39,7 +39,7 @@
   .hc-pill[aria-selected="true"] { color: var(--accent-ink); border-color: var(--accent-ink); background: var(--surface); }
   .mono { font-family: var(--font-mono); }
   .hc-none { color: var(--dim); font-size: 13.5px; }
-  .hc-sub-note { color: var(--dim); font-size: 13px; margin: -6px 0 14px; }
+  .hc-sub-note { color: var(--dim); font-size: 13px; margin: 14px 0 0; }
 </style>
 {% include "explore/_checklist_style.html" %}
 
@@ -48,7 +48,6 @@
     <a class="hc-tab" aria-selected="true" href="{% url 'explore:production_overview' %}">Production status</a>
     <a class="hc-tab" aria-selected="false" href="{% url 'explore:production_schedule' %}">P6 schedule</a>
   </div>
-  <p class="hc-sub-note">Dates and comments come from each type’s plan, counts from the items in HWDB. A date marked <span class="ps-p6" style="font-size:9.5px; font-weight:600; letter-spacing:.04em; color:var(--accent-ink); background:var(--accent-soft); padding:1px 5px; border-radius:999px;">P6</span> is the chosen P6 activity’s, to the day; one without was typed as a month.</p>
   {% if status_types %}
     {# the sub-tabs and the pills are links (?d=HD, ?c=<type>) — a click filters in place and rewrites the address, so any view has a URL #}
     {% if detectors %}<div class="hc-sub" role="tablist">{% for d in detectors %}<a role="tab" href="?d={{ d|default:"other" }}" data-d="{{ d|default:"other" }}" aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">{{ d|default:"Other" }}</a>{% endfor %}</div>{% endif %}
@@ -59,7 +58,7 @@
     {% for c in status_types %}
     <div class="hc-cons" data-c="{{ c.part_type_id }}"{% if not forloop.first %} hidden{% endif %}>
       <h2>{{ c.name }} {% if c.type_url %}<a class="mono" href="{{ c.type_url }}" title="the table’s type page">{{ c.part_type_id }}</a>{% else %}<span class="mono">{{ c.part_type_id }}</span>{% endif %}
-        {% if c.rows %}{% include "explore/_production_view_switch.html" with chart=c.chart consortium=c.part_type_id %}{% endif %}
+        {% if c.rows %}{% include "explore/_production_view_switch.html" with chart=c.chart consortium=c.part_type_id can_arrange=c.can_arrange arranged=c.arranged %}{% endif %}
         <a class="hc-cons-open" href="{{ c.resources_url }}" title="Each component type’s checklists, procedures and executive summaries, built from the component list">Resources</a>
         {% if c.rows %}<span class="hc-cons-open">Export <a href="{% url 'explore:production_export' part_type_id=c.part_type_id fmt='csv' %}" title="The whole table as a CSV file — every row and column">.csv</a> <a href="{% url 'explore:production_export' part_type_id=c.part_type_id fmt='xlsx' %}" title="The whole table as an Excel file — every row and column">.xlsx</a></span>{% endif %}
         {% if can_edit %}<a class="hc-cons-open" href="{{ c.list_url }}?next={% url 'explore:production_overview' %}%3Fc%3D{{ c.part_type_id }}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>{% endif %}
@@ -75,6 +74,8 @@
   {% else %}
   <p class="hc-none">No consortium type yet — an architect marks one in the Category dropdown on its type page.</p>
   {% endif %}
+  {# Chao 2026-12-17: below the tables, not above them — to save the space over a table #}
+  <p class="hc-sub-note">Dates and comments come from each type’s plan, counts from the items in HWDB. A date marked <span class="ps-p6" style="font-size:9.5px; font-weight:600; letter-spacing:.04em; color:var(--accent-ink); background:var(--accent-soft); padding:1px 5px; border-radius:999px;">P6</span> is the chosen P6 activity’s, to the day; one without was typed as a month.</p>
 </div>
 {% if status_types %}
 <script>
@@ -92,6 +93,8 @@
     if (c) p.set("c", c.dataset.c);
     var t = c && document.querySelector('table.ps-table[data-table="' + c.dataset.c + '"]');
     if (t && t.dataset.view) p.set("v", t.dataset.view);   // the shown table's view, Table or Timeline — the table's own script reads it
+    var a = c && document.querySelector('.ps-viewbar[data-for="' + c.dataset.c + '"] .ps-arrange');
+    if (a && a.value) p.set("a", a.value);   // and its arrangement, when the server sent it by dependency
     history.replaceState(null, "", location.pathname + "?" + p.toString());
   }
   function pick(id) {

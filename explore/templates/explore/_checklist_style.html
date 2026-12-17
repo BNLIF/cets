@@ -175,7 +175,7 @@
   .ps-view button + button { border-left: 1px solid var(--rule-hard); }
   .ps-view button[aria-pressed=true] { color: var(--page); background: var(--ink); }
   .ps-tlctl { display: inline-flex; gap: 4px 14px; flex-wrap: wrap; align-items: center; color: var(--dim); }
-  .ps-tlctl select { font: inherit; padding: 1px 4px; border: 1px solid var(--rule-hard); border-radius: 5px; color: var(--body); background: var(--page); }
+  .ps-tlctl select, .ps-arr select { font: inherit; padding: 1px 4px; border: 1px solid var(--rule-hard); border-radius: 5px; color: var(--body); background: var(--page); }
   .ps-tlctl input { vertical-align: -1px; margin: 0 2px 0 0; }
   .ps-keys { flex: 0 0 100%; margin: 12px 0 4px; font-size: 12px; color: var(--dim); }   /* two lines, each named: the bar's key, the axis' key */
   .ps-keys > div { display: flex; flex-wrap: wrap; gap: 1px 16px; align-items: center; }
@@ -203,6 +203,16 @@
   @media print { .ps-card { display: none; } }
   /* the Timeline by needed-by date: the type rows alone — no folders, no indent, no fold — each with the names it sat under */
   .ps-path { display: none; font-size: 11px; font-weight: 400; color: var(--faint); }
+  /* #265, arranged by dependency: beside a row's name how many of it the row above takes and the folder it came from; the Arrange list; in the Timeline the assembly's date — a line the height of the row with a cap, so the rows of one assembly join into one line */
+  .ps-x, .ps-was { margin-left: 7px; font-size: 11.5px; font-weight: 400; color: var(--dim); white-space: nowrap; }
+  .ps-x { font-family: var(--font-mono); }
+  .ps-arr { display: inline-flex; gap: 6px; align-items: center; color: var(--dim); }
+  .ps-trk > .ps-asm { top: 0; bottom: 0; width: 0; border-left: 1.5px solid var(--dim); }
+  .ps-asm::before { content: ""; position: absolute; top: 0; left: -5.25px; border: 4.5px solid transparent; border-top: 6px solid var(--dim); border-bottom: 0; }
+  .ps-asm.late { border-left-color: var(--bad); } .ps-asm.late::before { border-top-color: var(--bad); }
+  .ps-trk > .ps-asmgap { height: 0; margin-top: -1px; border-top: 2px dashed var(--bad); }
+  .ps-keys .ps-asm { position: relative; height: 14px; width: 0; margin: 0 5px; border-left: 1.5px solid var(--dim); }
+  .ps-trk > .ps-fl { text-shadow: 0 0 2px var(--page), 0 0 2px var(--page), 2px 0 2px var(--page), -2px 0 2px var(--page); }
   .ps-table[data-order=date] .ps-path { display: block; }
   .ps-table[data-order=date] tr.ps-folder { display: none; }
   .ps-table[data-order=date] tbody tr:not(.ps-folder) { display: table-row; }   /* a folded row too */
