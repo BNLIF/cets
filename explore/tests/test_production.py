@@ -376,11 +376,16 @@ class EngineTest(TestCase):
         self.assertTrue(t[3]["g"]["asm"]["late"] and float(t[3]["g"]["asm"]["w"]) > 0)      # red, with the stretch to its own later date
         self.assertEqual(t[4]["g"]["asm"], {"x": next(m["x"] for m in t[3]["g"]["marks"] if m["k"] == "done"), "late": False, "w": ""})
         self.assertNotIn("asm", t[1]["g"])                                                  # under a folder alone: no assembly
-        self.assertEqual(t[4]["g"]["path"], f"Top CRP › {crp} › CRU › Panel")              # the names a row sits under: the assemblies
+        # a row goes by the folder it came from with its label after it (Anselmo 2026-12-17) — in the ⚠'s words and the names a row sits under
+        self.assertEqual([r["name"] for r in t[:5]], ["Top CRP", f"Instrumented CRP {crp}", "CRU", "Anode panel Panel", "Anode segment Collection"])
+        self.assertEqual(t[4]["g"]["path"], f"Top CRP › Instrumented CRP {crp} › CRU › Anode panel Panel")
+        late = production.table(out, {**plans, seg: production.normalize_plan({"completed_by": "2028-05"})}, {}, {cru: "CRU"}, today=date(2027, 1, 15))
+        self.assertEqual(late[4]["dep_warn"], "Last completed by May 2028 is after Anode panel Panel’s Mar 2028")
         # as listed nothing sits under a type's row: no line, and the key does not name one
         t0 = production.table(rows, plans, {}, {}, today=date(2027, 1, 15))
         self.assertFalse(production.chart(t0, date(2027, 1, 15))["asm"])
         self.assertEqual({(r["times"], r["was"], r["dep_warn"]) for r in t0}, {("", "", "")})
+        self.assertEqual([r["name"] for r in t0], [r["label"] for r in t0])   # as listed a row's name is its label
 
     def test_tree_rows_plan_of_and_the_dependency_mark(self):
         # #211: CRP › FEMB › ASIC; the FEMB row shows another consortium's plan; a part finishing after its assembly is marked
@@ -776,7 +781,7 @@ class StatusPageTest(TestCase):
             html = self.client.get(self.URL).content.decode()
         self.assertIn(f'<span class="mono" style="font-size:12px; color:var(--dim);">{PTID}</span>\n    <span class="ps-viewbar" data-for="{PTID}"><span class="ps-view" role="group" aria-label="View"><button type="button" data-view="table" aria-pressed="true">Table</button>'
                       '<button type="button" data-view="timeline" aria-pressed="false" title="Each row’s progress as a bar and its dates on a time axis">Timeline</button></span><label class="ps-arr">Arrange <select class="ps-arrange"', html)
-        self.assertIn('<option value="">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden><label>Against needed <select', html)
+        self.assertIn('<option value="list">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden><label>Against needed <select', html)
         self.assertIn('<select class="ps-pick" autocomplete="off" title="The number in the figure — the bar shows them all"><option value="ok">Passed QC</option><option value="made">Produced</option>'
                       '<option value="n">In HWDB</option><option value="produced">Produced (by hand)</option><option value="passed_qc">Passed QC (by hand)</option>'
                       '<option value="at_factory">At assembly factory</option></select>', html)
@@ -827,7 +832,7 @@ class StatusPageTest(TestCase):
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {PDS: {SIPM: 2}})   # the listed types alone
         # as listed still, the pick beside the view's switch
         self.assertIn('Timeline</button></span><label class="ps-arr">Arrange <select class="ps-arrange" autocomplete="off" title="By dependency: each row under the type it goes into — '
-                      'by the types’ sub-component positions in HWDB"><option value="">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden>', html)
+                      'by the types’ sub-component positions in HWDB"><option value="list">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden>', html)
         self.assertLess(html.index(f'data-t="{SIPM}"'), html.index(f'data-t="{PDS}"'))
         self.assertNotIn('class="ps-x"', html)
         self.assertNotIn('<i class="ps-asm', html)
@@ -843,18 +848,30 @@ class StatusPageTest(TestCase):
         self.assertIn('<div class="ps-trk"><i class="ps-asm late" style="left:', html)
         self.assertIn('<i class="ps-asmgap" style="left:', html)
         self.assertIn('<span><i class="ps-asm"></i>Its assembly’s last completed by</span></div></div>', html)
-        self.assertIn('if (arr.value) p.set("a", arr.value); else p.delete("a");', html)
+        self.assertIn('p.set("a", arr.value);\n      if (document.querySelector(".hc-cons")) p.set("c", tbl.dataset.table);', html)   # a pick names its choice, ?a=dep or ?a=list
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).rows[0]["type"], SIPM)   # the list is kept as listed
         # the overview, off what was kept: by dependency for the table ?c= names, as listed otherwise — the pick offered either way
         ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
         over = self.client.get(f"/hw/dev/status/?c={PTID}&a=dep").content.decode()
         self.assertIn('<option value="dep" selected>By dependency</option>', over)
         self.assertLess(over.index(f'data-t="{PDS}"'), over.index(f'data-t="{SIPM}"'))
-        self.assertIn('if (a && a.value) p.set("a", a.value);', over)
-        for q in ("", "?a=dep", f"?c={SIPM}&a=dep"):
-            over = self.client.get("/hw/dev/status/" + q).content.decode()
-            self.assertIn('<option value="dep">By dependency</option>', over)
-            self.assertLess(over.index(f'data-t="{SIPM}"'), over.index(f'data-t="{PDS}"'))
+        self.assertIn('if (a) p.set("a", a.value);', over)
+        # the choice is kept per table for the login (Chao 2026-12-17: "it seems it sometimes remember and sometimes not"): a page reached
+        # by a link without ?a= comes as it was left — the overview and the table's own page alike; ?a= without the table it is for changes nothing
+        with m1, m2:
+            for url in ("/hw/dev/status/", "/hw/dev/status/?a=list", f"/hw/dev/status/?c={SIPM}&a=list", self.URL, self.URL + "?v=timeline"):
+                page = self.client.get(url).content.decode()
+                self.assertIn('<option value="dep" selected>By dependency</option>', page, url)
+                self.assertLess(page.index(f'data-t="{PDS}"'), page.index(f'data-t="{SIPM}"'), url)
+            self.assertEqual(self.client.session["ps_dep_dev"], [PTID])
+            # ?a=list for the table: as listed, and kept so — from either page
+            for back, urls in ((f"/hw/dev/status/?c={PTID}&a=list", ("/hw/dev/status/", self.URL)), (self.URL + "?a=list", (self.URL, "/hw/dev/status/"))):
+                for url in (back, *urls):
+                    page = self.client.get(url).content.decode()
+                    self.assertIn('<option value="dep">By dependency</option>', page, url)
+                    self.assertLess(page.index(f'data-t="{SIPM}"'), page.index(f'data-t="{PDS}"'), url)
+                self.assertEqual(self.client.session["ps_dep_dev"], [])
+                self.client.get(self.URL + "?a=dep")
         # a record that cannot be read keeps what was kept of the type; a save of the list leaves it too
         api.get_component_type.side_effect = requests.ConnectionError("down")
         with m1, m2:
@@ -868,7 +885,7 @@ class StatusPageTest(TestCase):
         none = '<span class="ps-nodep">No dependency in HWDB for any type</span>'
         with m1, m2:
             html = self.client.get(self.URL + "?a=dep").content.decode()
-            plain = self.client.get(self.URL).content.decode()
+            plain = self.client.get(self.URL + "?a=list").content.decode()
         self.assertIn('<option value="dep" selected>By dependency</option></select></label>' + none + '<span class="ps-tlctl" hidden>', html)
         self.assertLess(html.index(f'data-t="{SIPM}"'), html.index(f'data-t="{PDS}"'))
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {})
@@ -876,7 +893,46 @@ class StatusPageTest(TestCase):
         self.assertNotIn(none, plain)   # the style names the class; the words are not on the page
         over = self.client.get(f"/hw/dev/status/?c={PTID}&a=dep").content.decode()   # the overview, off what was kept, says the same
         self.assertIn('<option value="dep" selected>By dependency</option></select></label>' + none, over)
-        self.assertNotIn(none, self.client.get(f"/hw/dev/status/?c={PTID}").content.decode())
+        self.assertNotIn(none, self.client.get(f"/hw/dev/status/?c={PTID}&a=list").content.decode())
+
+    def test_by_dependency_a_row_is_named_by_its_folder(self):
+        # #265 (Anselmo 2026-12-17): arranged by dependency the folders are gone, and the folder's name says more than the label — it comes first, as the link
+        lst = {"rows": [{"folder": True, "label": "Photon detectors", "level": 0}, {"folder": True, "label": "SiPM", "level": 1}, {"type": SIPM, "label": "Board", "level": 2},
+                        {"folder": True, "label": "Modules", "level": 1}, {"type": PDS, "level": 2}]}
+        api = _api(lst=lst)
+        api.get_component_type.side_effect = lambda t: {"data": {"category": "generic", "connectors": {"SiPM 1": SIPM, "SiPM 2": SIPM} if t == PDS else {}}}
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(self.URL + "?a=dep").content.decode()
+            listed = self.client.get(self.URL + "?a=list").content.decode()
+        self.assertIn(f'<small class="ps-was">Modules</small><a href="/hw/dev/?node={PDS}" title="the type’s page">PDS module</a><a class="ps-plan"', html)   # the component's own name stays the link
+        self.assertIn(f'<small class="ps-was">SiPM</small><a href="/hw/dev/?node={SIPM}" title="the type’s page">Board</a><small class="ps-x" title="2 positions of the type above take it">&times;2</small><a class="ps-plan"', html)
+        self.assertNotIn('class="ps-folder">\n    <th scope="row" class="cl-rowlab" style="padding-left:18px;">', html)   # the folders under the top one gave way
+        self.assertIn('add("ps-card-h", (was ? was.textContent + " " : "") + tr.cells[0].querySelector("a").textContent);', html)   # the card's heading: both
+        self.assertIn('title="the type’s page">Board</a><a class="ps-plan"', listed)   # as listed: the label, its folder the row above
+        self.assertNotIn('<small class="ps-was">', listed)
+
+    def test_by_dependency_a_shipping_type_is_no_assembly(self):
+        # Chao 2026-12-17: "the shipping containers are only for transporting, so they should not be in the dependency tree" — a crate's positions
+        # are what it carries: the type is not read, and a link of it kept from before is not followed
+        from explore.models import ShippingTypeOverride
+        api = _api()
+        api.get_component_type.side_effect = lambda t: {"data": {"category": "generic", "connectors": {"Slot 1": SIPM} if t == PDS else {}}}
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            self.client.get(self.URL)
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {PDS: {SIPM: 1}})
+        ShippingTypeOverride.objects.create(instance="dev", part_type_id=PDS)
+        ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
+        over = self.client.get(f"/hw/dev/status/?c={PTID}&a=dep").content.decode()   # the overview, the link still kept: as listed, and it says so
+        self.assertIn('<span class="ps-nodep">No dependency in HWDB for any type</span>', over)
+        self.assertLess(over.index(f'data-t="{SIPM}"'), over.index(f'data-t="{PDS}"'))
+        api.get_component_type.reset_mock()
+        with m1, m2:
+            html = self.client.get(self.URL + "?a=dep").content.decode()
+        self.assertEqual([c.args[0] for c in api.get_component_type.call_args_list], [SIPM])
+        self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).parts, {})
+        self.assertIn('<span class="ps-nodep">No dependency in HWDB for any type</span>', html)
 
     def test_folder_row(self):
         # #232: a folder draws its name and totals, folds, and costs no HWDB call

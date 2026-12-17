@@ -521,6 +521,21 @@ def explore_production_p6_view(request):
     return redirect(back)
 
 
+def _kept_by_dependency(request, inst, tid=None) -> set[str]:
+    """#265 (Chao 2026-12-17: "it seems it sometimes remember and sometimes
+    not"): the tables this login keeps arranged by dependency, on this
+    instance — in the session, so a page comes arranged at its first load
+    whatever link led to it. ``?a=dep`` or ``?a=list`` in the address is
+    for table ``tid``: it wins over what is kept and becomes it."""
+    key = f"ps_dep_{inst}"
+    kept = set(request.session.get(key) or [])
+    a = request.GET.get("a")
+    if tid and a in ("dep", "list") and (a == "dep") != (tid in kept):
+        kept ^= {tid}
+        request.session[key] = sorted(kept)
+    return kept
+
+
 def _production_cached_table(inst, tid, today=None, by_dependency=False):
     """A consortium type's cached component list and the table drawn off it,
     the cached plans and the mirror's counts — ``(None, None)`` for a list
@@ -530,9 +545,12 @@ def _production_cached_table(inst, tid, today=None, by_dependency=False):
     if lst is None:
         return None, None
     rows = production.normalize_list({"rows": lst.rows})   # a row cached before 2026-11-20's fix may lack keys
-    lst.can_arrange = production.has_dependencies(rows, lst.parts)
+    # a shipping type is no assembly (Chao 2026-12-17) — also for links kept before that was so
+    shipping = curation.shipping_among(inst, lst.parts)
+    parts = {a: kids for a, kids in lst.parts.items() if a not in shipping}
+    lst.can_arrange = production.has_dependencies(rows, parts)
     if by_dependency and lst.can_arrange:
-        rows = production.by_dependency(rows, lst.parts)
+        rows = production.by_dependency(rows, parts)
     ids = production.type_ids(rows)
     plans = production.apply_p6(production.row_plans(inst, rows, tid))
     return lst, production.table(rows, plans, production.counts(inst, ids), production.names(inst, ids),
@@ -729,11 +747,13 @@ def _production_status_list(request, inst) -> list[dict]:
     counts — no HWDB call."""
     out = []
     today = timezone.localdate()
-    by_dep = request.GET.get("c") if request.GET.get("a") == "dep" else ""   # #265: ?a=dep arranges the table ?c= names
-    for tid in curation.consortium_types(inst):
+    tids = curation.consortium_types(inst)
+    c = request.GET.get("c")
+    by_dep = _kept_by_dependency(request, inst, c if c in tids else None)   # #265: ?a= is for the table ?c= names; the others as kept
+    for tid in tids:
         node = HierarchyNode.for_instance(inst).filter(
             level=HierarchyNode.LEVEL_TYPE, part_type_id=tid).first()
-        lst, table = _production_cached_table(inst, tid, today, by_dependency=tid == by_dep)
+        lst, table = _production_cached_table(inst, tid, today, by_dependency=tid in by_dep)
         out.append({"part_type_id": tid, "name": (node.name if node else "") or tid,
                     "detector": production.detector_of(node.full_name) if node else "",   # HD / VD sub-tabs on the overview
                     "url": _rev(request, "explore:production_status", args=[tid]),
@@ -747,7 +767,7 @@ def _production_status_list(request, inst) -> list[dict]:
                     "tree": any(r["has_children"] for r in table or []),
                     "cols": production.columns(table or []),
                     "chart": production.chart(table or [], timezone.localdate()),
-                    "can_arrange": bool(lst) and lst.can_arrange, "dep_asked": tid == by_dep})
+                    "can_arrange": bool(lst) and lst.can_arrange, "dep_asked": tid in by_dep})
     return out
 
 
@@ -812,7 +832,9 @@ def explore_production_status_view(request, part_type_id):
                 elif r["type"] in out:
                     out[production.plan_key(r)] = out[r["type"]]
     # #265: what each listed type is made of — its sub-component positions, one record read per type — kept with the
-    # list for the arrangement by dependency; a type whose record cannot be read keeps what was kept of it
+    # list for the arrangement by dependency; a type whose record cannot be read keeps what was kept of it. A shipping
+    # type is not read (Chao 2026-12-17: "the shipping containers are only for transporting, so they should not be in
+    # the dependency tree for production monitoring"): its positions are what it carries, not what it is made of
     kept = ProductionList.for_instance(inst).filter(part_type_id=part_type_id).values_list("parts", flat=True).first() or {}
 
     def _made_of(a, tid):
@@ -820,11 +842,13 @@ def explore_production_status_view(request, part_type_id):
             return production.made_of(a.get_component_type(tid).get("data"))
         except requests.RequestException:
             return kept.get(tid) or {}
-    made = dict(zip(others, _each_type(inst, bearer, list(others), _made_of))) if others else {}
+    shipping = curation.shipping_among(inst, others)
+    built = [t for t in others if t not in shipping]
+    made = dict(zip(built, _each_type(inst, bearer, built, _made_of))) if built else {}
     made = {t: {p: n for p, n in kids.items() if p in others} for t, kids in made.items()}
     made = {t: kids for t, kids in made.items() if kids}
     production.cache_list(inst, part_type_id, rows if has_list else None, links, made)
-    can_arrange, dep_asked = production.has_dependencies(rows, made), request.GET.get("a") == "dep"
+    can_arrange, dep_asked = production.has_dependencies(rows, made), part_type_id in _kept_by_dependency(request, inst, part_type_id)
     if can_arrange and dep_asked:
         rows = production.by_dependency(rows, made)
     plans = production.apply_p6(plans)

@@ -94,7 +94,7 @@
     var t = c && document.querySelector('table.ps-table[data-table="' + c.dataset.c + '"]');
     if (t && t.dataset.view) p.set("v", t.dataset.view);   // the shown table's view, Table or Timeline — the table's own script reads it
     var a = c && document.querySelector('.ps-viewbar[data-for="' + c.dataset.c + '"] .ps-arrange');
-    if (a && a.value) p.set("a", a.value);   // and its arrangement, when the server sent it by dependency
+    if (a) p.set("a", a.value);   // and its arrangement, as listed or by dependency, as the server sent it
     history.replaceState(null, "", location.pathname + "?" + p.toString());
   }
   function pick(id) {

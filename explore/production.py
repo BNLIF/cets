@@ -474,7 +474,8 @@ def by_dependency(rows: list[dict], parts: dict | None) -> list[dict]:
     under a folder ``NO_ASSEMBLY``, the rows that have neither (no such
     folder in a section of nothing else). A row carries ``times``, how
     many positions of the row above take it (None when HWDB names none),
-    and ``was``, the folder it came from."""
+    and ``was``, the folder it came from — which the table names it by,
+    its own label after it."""
     made, home = _dependencies(rows, parts)
     is_part = {p for kids in made.values() for p in kids}
     by_type: dict[str, list[int]] = {}
@@ -954,13 +955,15 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
         del parents[level:], path[level:]
         parent = parents[-1] if parents else None
         label = r.get("label") or nm.get(tid) or tid
+        was = "" if (r.get("was") or "").lower() == label.lower() else r.get("was") or ""
+        name = f"{was} {label}" if was else label   # #265, arranged by dependency: the folder it came from, then its label
         out.append({
-            "type": tid, "label": label,
+            "type": tid, "label": label, "name": name,
             "folder": folder, "n_types": v.get("n_types", 0),
             "key": "f:" + "/".join(path + [label]) if folder else tid,   # what the fold is remembered by
             "level": level, "plan_of": r.get("plan_of") or "",
             # #265, arranged by dependency: ×n of the row above, and the folder it came from unless that says its own name again
-            "times": r.get("times") or "", "was": "" if (r.get("was") or "").lower() == label.lower() else r.get("was") or "",
+            "times": r.get("times") or "", "was": was,
             "has_children": i + 1 < len(rows) and (rows[i + 1].get("level") or 0) > level,
             "dep_warn": "" if folder else _after_parent("Last completed by", done, parent, "completed_by"),
             "first_dep_warn": "" if folder else _after_parent("First completed by", fdone, parent, "first_completed_by"),
@@ -991,7 +994,7 @@ def table(rows: list[dict], plans: dict[str, dict], cnt: dict[str, dict],
                     "over": "" if folder or not parent else parent["completed_by"]},   # #265: its assembly's last completed-by
         })
         # a folder is no assembly: the rows in it are checked against the assembly it sits under, if any
-        parents.append(parent if folder else {"label": label, "completed_by": done, "first_completed_by": fdone})
+        parents.append(parent if folder else {"label": name, "completed_by": done, "first_completed_by": fdone})
         path.append(label)
     return out
 
@@ -1100,7 +1103,7 @@ def chart(table: list[dict], today: date | None = None) -> dict | None:
         raw, g = r["raw"], {}
         r["g"] = g
         del path[r["level"]:]
-        path.append(r["label"])
+        path.append(r["name"])
         if r["folder"]:
             kids = []
             for k in table[i + 1:]:

@@ -181,6 +181,13 @@ def _ptid_coord(part_type_id: str) -> tuple[int, int] | None:
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
+def shipping_among(instance: str, part_type_ids) -> set[str]:
+    """Those of the types that are shipping types — ``is_shipping_type`` for
+    many, the curation read once."""
+    explicit, subs = shipping_types(instance), shipping_subsystems(instance)
+    return {t for t in part_type_ids if t in explicit or (subs and _ptid_coord(t) in subs)}
+
+
 def is_shipping_type(instance: str, part_type_id: str) -> bool:
     if part_type_id in shipping_types(instance):
         return True
