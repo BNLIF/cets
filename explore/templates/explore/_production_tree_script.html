@@ -7,7 +7,8 @@
   // so after Collapse all each click shows one level more, and in a table half open it is the outermost folds that go first.
   // Collapse one level is its mirror: of the open parents in sight, those of the deepest level fold.
   // Columns (Chao 2026-11-04): a tick per column above the table, the unticked ones remembered per table (psCols:<table>);
-  // until something is stored the markup's defaults hold (Type ID off). autocomplete=off: a reload must not put the
+  // until something is stored the markup's defaults hold (Type ID off). An optional column (data-opt, #266: the inherited dates) is
+  // off until ticked even over a choice stored before it existed: the store names it only once it is shown. autocomplete=off: a reload must not put the
   // browser's remembered tick back over the stored one after this ran (Chao 2026-11-04, Chrome did).
   // The overview includes this once per table, each copy running before the next table is parsed — so the handlers
   // and functions are set up once, and every copy initialises the tables parsed so far that no copy has yet.
@@ -37,7 +38,11 @@
     }
     function showCols(bar) {
       var tbl = tableOf(bar), hide = {};
-      bar.querySelectorAll(".ps-cols input").forEach(function (c) { if (!c.checked) hide[c.dataset.col] = 1; });
+      bar.querySelectorAll(".ps-cols input").forEach(function (c) {
+        if (!c.checked) hide[c.dataset.col] = 1;
+        else if (c.dataset.opt) hide[c.dataset.col] = 0;   // an optional column (data-opt) is off unless the store says it is shown
+        if (c.dataset.opt) tbl.classList.toggle("ps-show-" + c.dataset.col, c.checked);   // the styles tell by it what the cells beside it show
+      });
       tbl.querySelectorAll("[data-col]").forEach(function (cell) { cell.hidden = !!hide[cell.dataset.col]; });
       return hide;
     }
@@ -48,7 +53,7 @@
     function restoreCols(bar) {
       var raw = null, off = {};
       try { raw = localStorage.getItem("psCols:" + tableOf(bar).dataset.table); off = JSON.parse(raw || "{}"); } catch (e) {}
-      if (raw) bar.querySelectorAll(".ps-cols input").forEach(function (c) { c.checked = !off[c.dataset.col]; });
+      if (raw) bar.querySelectorAll(".ps-cols input").forEach(function (c) { c.checked = c.dataset.col in off ? !off[c.dataset.col] : !c.dataset.opt; });
       showCols(bar);   // no store until a tick changes
     }
     document.addEventListener("change", function (e) {

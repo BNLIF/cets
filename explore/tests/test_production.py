@@ -469,8 +469,9 @@ class EngineTest(TestCase):
         self.assertEqual((rp[femb]["needed"], rp[f"{femb}@{other}"]["needed"], rp[crp]["needed"]), (1, 1920, 160))
         # the optional column: no comment anywhere
         plain = [k for k in production.TICKS[:-1] if k[0] not in ("bmade", "bok")]   # nor a batch type (#261)
-        self.assertEqual(production.columns(t), {"comment": False, "batch": False, "ticks": plain})
-        self.assertEqual(production.columns([]), {"comment": False, "batch": False, "ticks": plain})
+        # #266: the rows nested here inherit a date, so the two inherited columns have their ticks; a table where none does has neither
+        self.assertEqual(production.columns(t), {"comment": False, "batch": False, "inh": True, "ticks": plain})
+        self.assertEqual(production.columns([]), {"comment": False, "batch": False, "inh": False, "ticks": [k for k in plain if k[0] not in ("ifneed", "ineed")]})
         # a table whose row shows another's plan does not share the type (Chao 2026-11-04: the type page keeps its two plans)
         production.cache_list("dev", PTID, rows)
         production.cache_list("dev", other, [{"type": femb, "label": "", "level": 0, "plan_of": ""}])
@@ -890,9 +891,16 @@ class StatusPageTest(TestCase):
                       'by the types’ sub-component positions in HWDB"><option value="list">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden>', html)
         self.assertLess(html.index(f'data-t="{SIPM}"'), html.index(f'data-t="{PDS}"'))
         self.assertNotIn('class="ps-x"', html)
-        # #266, in either arrangement: the SiPM boards' needed-by, May 2028, with the one they inherit under it — the module's completed-by —, their float still their own
-        self.assertIn('>May 2028<span class="ps-inh" title="Inherited — PDS module’s last completed by" data-of="PDS module’s last completed by">Jun 2026 <span class="ps-it">&uarr;</span></span></td>\n'
+        # #266, in either arrangement: the SiPM boards keep their own needed-by, May 2028, alone in its cell (Anselmo 2026-12-17: two dates made the rows
+        # taller; Chao: "never show both dates") — the one they inherit, the module's completed-by, is in a column of its own, unticked until asked for
+        self.assertIn('>May 2028</td>\n    <td data-col="ineed" class="cl-const" title="PDS module’s last completed by">Jun 2026</td>\n'
                       '    <td data-col="float" class="cl-const ps-num">17</td>', html)
+        self.assertIn('<th data-col="need">Last needed by</th><th data-col="ineed" title="The last needed-by a part inherits: its nearest assembly’s last completed-by">'
+                      '<span class="ps-by">inherited</span>Last needed by</th><th data-col="float">', html)
+        self.assertIn('<label><input type="checkbox" data-col="need" autocomplete="off" checked> Last needed</label>'
+                      '<label><input type="checkbox" data-col="ineed" autocomplete="off" data-opt="1"> Last needed (inherited)</label>', html)
+        self.assertIn('<td data-col="ineed" class="cl-const ps-none">—</td>', html)   # the module inherits none
+        self.assertNotIn('class="ps-inh"', html)
         self.assertIn('<span class="ps-warn" title="Last completed by Dec 2026 is after PDS module’s Jun 2026">&#9888;</span>', html)
         self.assertIn('<div class="ps-trk"><i class="ps-asm late" style="left:', html)
         self.assertNotIn('PDS module’s first completed by', html)   # the module has no first completed-by to pass down
@@ -908,7 +916,7 @@ class StatusPageTest(TestCase):
         self.assertIn('<div class="ps-trk"><i class="ps-asm late" style="left:', html)
         self.assertIn('<i class="ps-asmgap" style="left:', html)
         self.assertIn('<span><i class="ps-asm"></i>Inherited last needed by</span></div></div>', html)
-        self.assertIn('>May 2028<span class="ps-inh" title="Inherited — PDS module’s last completed by" data-of="PDS module’s last completed by">Jun 2026 <span class="ps-it">&uarr;</span></span></td>', html)
+        self.assertIn('>May 2028</td>\n    <td data-col="ineed" class="cl-const" title="PDS module’s last completed by">Jun 2026</td>', html)
         self.assertIn('p.set("a", arr.value);\n      if (document.querySelector(".hc-cons")) p.set("c", tbl.dataset.table);', html)   # a pick names its choice, ?a=dep or ?a=list
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).rows[0]["type"], SIPM)   # the list is kept as listed
         # the overview, off what was kept: by dependency for the table ?c= names, as listed otherwise — the pick offered either way
@@ -1002,13 +1010,19 @@ class StatusPageTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
-        self.assertIn('<td data-col="need" class="cl-const"><span class="ps-inh solo" title="Inherited — PDS module’s last completed by" data-of="PDS module’s last completed by">Jun 2026 <span class="ps-it">&uarr;</span></span></td>\n'
-                      '    <td data-col="float" class="cl-const ps-num">3<span class="ps-inh solo" title="To the inherited last needed-by — the row has none of its own" data-of="to the inherited last needed-by"> <span class="ps-it">&uarr;</span></span></td>', html)
-        self.assertIn('<td data-col="need" class="cl-const ps-none">—</td>\n    <td data-col="float" class="cl-const ps-num ps-none">—</td>', html)   # the module: nothing to inherit
+        self.assertIn('<td data-col="need" class="cl-const"><span class="ps-inh" title="Inherited — PDS module’s last completed by">Jun 2026 <span class="ps-it">&uarr;</span></span>'
+                      '<span class="ps-dash">—</span></td>\n'
+                      '    <td data-col="ineed" class="cl-const" title="PDS module’s last completed by">Jun 2026</td>\n'
+                      '    <td data-col="float" class="cl-const ps-num">3 <span class="ps-it" title="To the inherited last needed-by — the row has none of its own">&uarr;</span></td>', html)
+        self.assertIn('<td data-col="need" class="cl-const ps-none">—</td>\n    <td data-col="ineed" class="cl-const ps-none">—</td>\n'
+                      '    <td data-col="float" class="cl-const ps-num ps-none">—</td>', html)   # the module: nothing to inherit
+        # the inherited date's own column, once ticked, takes it out of the cell beside it: the styles go by a class the ticks' script puts on the table
+        self.assertIn('.ps-show-ifneed td[data-col=fneed] .ps-inh, .ps-show-ineed td[data-col=need] .ps-inh { display: none; }', html)
+        self.assertIn('if (c.dataset.opt) tbl.classList.toggle("ps-show-" + c.dataset.col, c.checked);', html)
+        self.assertIn('c.checked = c.dataset.col in off ? !off[c.dataset.col] : !c.dataset.opt;', html)   # off even over a choice stored before the column existed
         self.assertIn('<span class="ps-fl" style="left:', html)
         self.assertIn('">3 mo float, inherited</span>', html)
-        self.assertIn('var first = function (td) { var n = td && td.firstChild; return n ? (n.nodeValue == null ? n.textContent : n.nodeValue).trim() : ""; };', html)   # the card reads a cell that starts with the inherited date
-        self.assertIn('notes.push(l.textContent + " ↑ " + (w.classList.contains("solo") ? "" : w.firstChild.nodeValue.trim() + ", ") + w.dataset.of);', html)
+        self.assertIn('|| td.querySelector(".ps-inh")) return;', html)   # the card: such a cell is not the row's own date — the inherited column's row says it
 
     def test_folder_row(self):
         # #232: a folder draws its name and totals, folds, and costs no HWDB call

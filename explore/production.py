@@ -1241,14 +1241,15 @@ def columns(table: list[dict]) -> dict[str, bool]:
     leaves the empty ones out. The first batch's two dates always show
     (Chao, the same day)."""
     comment, batch = any(r["comment"] for r in table), any(r["batch_key"] for r in table)   # #261: the two batch columns only where a row is a batch type
-    return {"comment": comment, "batch": batch,
-            "ticks": [t for t in TICKS if (t[0] != "comment" or comment) and (t[0] not in ("bmade", "bok") or batch)]}
+    inh = any(r["needed_inh"] or r["first_needed_inh"] for r in table)   # #266: the two inherited columns only where a row inherits a date
+    return {"comment": comment, "batch": batch, "inh": inh,
+            "ticks": [t for t in TICKS if (t[0] != "comment" or comment) and (t[0] not in ("bmade", "bok") or batch) and (t[0] not in ("ifneed", "ineed") or inh)]}
 
 
 TICKS = [("type", "Type ID"), ("needed", "Needed"), ("spares", "Spares"), ("produced", "Produced (by hand)"), ("passed_qc", "Passed QC (by hand)"), ("at_factory", "At assembly factory"),
          ("n", "In HWDB"), ("made", "Produced (HWDB)"), ("ok", "Passed QC (HWDB)"),
-         ("bmade", "Batch items produced"), ("bok", "Batch items passed QC"), ("fdone", "First completed"), ("fneed", "First needed"),
-         ("done", "Last completed"), ("need", "Last needed"), ("float", "Float"), ("comment", "Comment")]   # a tick per column (Chao 2026-11-04)
+         ("bmade", "Batch items produced"), ("bok", "Batch items passed QC"), ("fdone", "First completed"), ("fneed", "First needed"), ("ifneed", "First needed (inherited)"),
+         ("done", "Last completed"), ("need", "Last needed"), ("ineed", "Last needed (inherited)"), ("float", "Float"), ("comment", "Comment")]   # a tick per column (Chao 2026-11-04)
 
 
 
