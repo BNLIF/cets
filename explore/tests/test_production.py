@@ -1630,9 +1630,12 @@ class DetectorPagesTest(TestCase):
         self.assertIn('title="the type’s page">SiPM boards (6 SiPMs)</a><a class="ps-plan"', html)   # the cached table, no HWDB call
         self.assertIn('<td data-col="needed" class="cl-const ps-num">48,000</td>', html)
         self.assertIn(f'<a class="ps-plan" href="/hw/dev/plan/{PDS}/?for={PTID}" title="No plan on this type yet — set one">&#9998;</a>', html)   # Chao 2026-11-04: a ✎ on a row without a plan, here too
-        self.assertIn(f'</a>\n      <span class="hc-read" data-c="{PTID}">read ', html)   # on the pills' line, after the pills
+        self.assertIn(f'</a>\n      \n      <span class="hc-links" data-c="{PTID}">\n        <a class="hc-cons-open" href="/hw/dev/status/{PTID}/resources/"', html)   # the table's links: on the pills' line, after the pills (Chao 2026-12-18)
+        self.assertIn(f'<h2>Test Production Status <a class="mono"', html)
+        self.assertNotIn('hc-cons-open', html.split("<h2>")[1].split("</h2>")[0])   # none left on the heading line, where they wrapped under the view's options
         self.assertIn(f'<a class="hc-cons-open" href="/hw/dev/plan-list/{PTID}/?next=/hw/dev/status/%3Fc%3D{PTID}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>\n'
-                      f'        <a class="hc-cons-open" href="/hw/dev/status/{PTID}/" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></h2>', html)   # Chao 2026-12-03: Refresh for everyone, beside Edit table
+                      f'        <span class="hc-read">read ', html)   # when it was read, before Refresh
+        self.assertIn(f'</span><a class="hc-cons-open" href="/hw/dev/status/{PTID}/" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></span>\n    </div>', html)   # Chao 2026-12-03: Refresh for everyone, beside Edit table
         self.assertIn(f'<a class="hc-cons-open" href="/hw/dev/status/{PTID}/resources/" title="Each component type’s checklists, procedures and executive summaries, built from the component list">Resources</a>', html)   # Chao 2026-11-06
         self.assertIn('localStorage.setItem("hcCons", id)', html)
         production.cache_list("dev", PTID, [])

@@ -24,12 +24,12 @@
   .hc-cons h2 .mono { font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--faint); }
   .hc-cons h2 a.mono { color: var(--accent-ink); text-decoration: none; }
   .hc-cons h2 a.mono:hover { text-decoration: underline; }
-  .hc-pills .hc-read { margin-left: auto; align-self: center; font-size: 12px; color: var(--faint); }   /* when the shown table was read — off the heading line (Chao 2026-12-15: "a bit crowded") */
-  .hc-read[hidden] { display: none; }
-  .hc-cons h2 .hc-cons-open { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--dim); }
-  .hc-cons h2 a.hc-cons-open, .hc-cons h2 .hc-cons-open a { color: var(--accent-ink); text-decoration: none; }
-  .hc-cons h2 a.hc-cons-open:hover, .hc-cons h2 .hc-cons-open a:hover { text-decoration: underline; }
-  .hc-cons h2 .hc-cons-open + .hc-cons-open { margin-left: 14px; }
+  /* the shown table's links and when it was read: at the right of the pills' line, off the heading line (Chao 2026-12-15: "a bit crowded"; 2026-12-18: the links too) */
+  .hc-pills .hc-links { margin-left: auto; align-self: center; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 2px 14px; font-size: 12px; color: var(--dim); }
+  .hc-links[hidden] { display: none; }
+  .hc-links .hc-read { color: var(--faint); }
+  .hc-links a { color: var(--accent-ink); text-decoration: none; }
+  .hc-links a:hover { text-decoration: underline; }
   .hc-cons .ps-empty { color: var(--dim); font-size: 13.5px; margin: 6px 0 0; }
   .hc-pills { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
   .hc-pill { font: inherit; font-size: 13px; padding: 3px 12px; cursor: pointer; color: var(--dim); background: var(--page);
@@ -53,17 +53,18 @@
     {% if detectors %}<div class="hc-sub" role="tablist">{% for d in detectors %}<a role="tab" href="?d={{ d|default:"other" }}" data-d="{{ d|default:"other" }}" aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">{{ d|default:"Other" }}</a>{% endfor %}</div>{% endif %}
     <div class="hc-pills" role="tablist">
       {% for c in status_types %}<a class="hc-pill" role="tab" href="?c={{ c.part_type_id }}" data-c="{{ c.part_type_id }}" data-d="{{ c.detector|default:"other" }}" aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">{{ c.name }}</a>{% endfor %}
-      {% for c in status_types %}{% if c.read_at %}<span class="hc-read" data-c="{{ c.part_type_id }}"{% if not forloop.first %} hidden{% endif %}>read {{ c.read_at|date:"Y-m-d H:i" }}</span>{% endif %}{% endfor %}
-    </div>
-    {% for c in status_types %}
-    <div class="hc-cons" data-c="{{ c.part_type_id }}"{% if not forloop.first %} hidden{% endif %}>
-      <h2>{{ c.name }} {% if c.type_url %}<a class="mono" href="{{ c.type_url }}" title="the table’s type page">{{ c.part_type_id }}</a>{% else %}<span class="mono">{{ c.part_type_id }}</span>{% endif %}
-        {% if c.rows %}{% include "explore/_production_view_switch.html" with chart=c.chart consortium=c.part_type_id can_arrange=c.can_arrange dep_asked=c.dep_asked %}{% endif %}
+      {# Chao 2026-12-18: the shown table's links are on the pills' line, with when it was read — on the heading line, after the view's switch and its options, they "often get wrapped to a second line" #}
+      {% for c in status_types %}<span class="hc-links" data-c="{{ c.part_type_id }}"{% if not forloop.first %} hidden{% endif %}>
         <a class="hc-cons-open" href="{{ c.resources_url }}" title="Each component type’s checklists, procedures and executive summaries, built from the component list">Resources</a>
         {% if c.rows %}<span class="hc-cons-open">Export <a href="{% url 'explore:production_export' part_type_id=c.part_type_id fmt='csv' %}" title="The whole table as a CSV file — every row and column">.csv</a> <a href="{% url 'explore:production_export' part_type_id=c.part_type_id fmt='xlsx' %}" title="The whole table as an Excel file — every row and column">.xlsx</a></span>{% endif %}
         {% if can_edit %}<a class="hc-cons-open" href="{{ c.list_url }}?next={% url 'explore:production_overview' %}%3Fc%3D{{ c.part_type_id }}" title="The rows of this table — the component types, nested">&#9998; Edit table</a>{% endif %}
         {% if is_admin %}<a class="hc-cons-open" href="{{ c.roles_url }}" title="Give a role to every type of this table — administrators">Roles</a>
-        {% endif %}<a class="hc-cons-open" href="{{ c.url }}" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></h2>
+        {% endif %}{% if c.read_at %}<span class="hc-read">read {{ c.read_at|date:"Y-m-d H:i" }}</span>{% endif %}<a class="hc-cons-open" href="{{ c.url }}" title="Read it from HWDB now">Refresh from HWDB &rarr;</a></span>{% endfor %}
+    </div>
+    {% for c in status_types %}
+    <div class="hc-cons" data-c="{{ c.part_type_id }}"{% if not forloop.first %} hidden{% endif %}>
+      <h2>{{ c.name }} {% if c.type_url %}<a class="mono" href="{{ c.type_url }}" title="the table’s type page">{{ c.part_type_id }}</a>{% else %}<span class="mono">{{ c.part_type_id }}</span>{% endif %}
+        {% if c.rows %}{% include "explore/_production_view_switch.html" with chart=c.chart consortium=c.part_type_id can_arrange=c.can_arrange dep_asked=c.dep_asked %}{% endif %}</h2>
       {% if c.links %}<p class="ps-link">{% for k in c.links %}<a href="{{ k.url }}" target="_blank" rel="noopener">{{ k.label|default:k.url }} &#x2197;</a>{% endfor %}</p>{% endif %}
       {% if c.rows %}{% include "explore/_production_table.html" with rows=c.rows consortium=c.part_type_id tree=c.tree cols=c.cols chart=c.chart %}
       {% elif c.rows is not None %}<p class="ps-empty">No component list on this type yet — <a href="{{ c.list_url }}">add the component types</a> it reports.</p>
@@ -102,7 +103,7 @@
     if (!ok) return;
     pills.forEach(function (p) { p.setAttribute("aria-selected", p.dataset.c === id ? "true" : "false"); });
     cons.forEach(function (d) { d.hidden = d.dataset.c !== id; });
-    document.querySelectorAll(".hc-pills .hc-read").forEach(function (r) { r.hidden = r.dataset.c !== id; });
+    document.querySelectorAll(".hc-pills .hc-links").forEach(function (r) { r.hidden = r.dataset.c !== id; });
     try { localStorage.setItem("hcCons", id); } catch (e) {}
   }
   function det(d) {
