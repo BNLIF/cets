@@ -269,7 +269,8 @@ class EngineTest(TestCase):
         self.assertEqual([(r["level"], r["has_children"], r["dep_warn"]) for r in t], [(0, False, ""), (0, False, "")])
 
     def test_the_timeline_views_drawing(self):
-        # #263: what the Timeline view draws for each row — the bar scaled to the row's own needed and spares, the dates on one axis
+        # #263, redrawn #267: what the Timeline view draws for each row — the count's bar on the time axis, its whole length Needed, from the first to the
+        # last completed-by; the two needed-by dates as lines; the float as a figure
         a, b, c = "D08100400001", "D08100500001", "D08100100001"
         rows = production.normalize_list({"rows": [{"folder": True, "label": "Boards", "level": 0}, {"type": a, "level": 1}, {"type": b, "level": 1},
                                                    {"folder": True, "label": "Later", "level": 0}, {"type": c, "level": 1}]})
@@ -280,42 +281,54 @@ class EngineTest(TestCase):
         typed = {a: production.normalize_typed({"spares": 2, "produced": 5, "at_factory": 3})}
         t = production.table(rows, plans, cnt, {}, today=date(2027, 1, 15), typed=typed)
         ax = production.chart(t, date(2027, 1, 15))
-        # the axis: from the month before the first year to the last date and a fifth more; a month drawn at its middle
-        self.assertEqual(ax["years"], [{"y": 2027, "x": "4.39"}, {"y": 2028, "x": "56.12"}])
-        self.assertEqual(ax["today"], "6.38")
-        self.assertTrue(ax["grid"].startswith("repeating-linear-gradient(to bottom, var(--dim) 0 4px, transparent 4px 7px) 6.38% 0 / 1.5px 100% no-repeat, "
-                                              "linear-gradient(var(--rule-hard), var(--rule-hard)) 4.39% 0 / 1px 100% no-repeat, linear-gradient(var(--rule-soft), var(--rule-soft)) "))
+        # the axis: from the month before the first year to the last date and a twentieth more; a month drawn at its middle
+        self.assertEqual(ax["years"], [{"y": 2027, "x": "5.02"}, {"y": 2028, "x": "64.14"}])
+        self.assertEqual(ax["today"], "7.29")
+        self.assertTrue(ax["grid"].startswith("repeating-linear-gradient(to bottom, var(--dim) 0 4px, transparent 4px 7px) 7.29% 0 / 1.5px 100% no-repeat, "
+                                              "linear-gradient(var(--rule-hard), var(--rule-hard)) 5.02% 0 / 1px 100% no-repeat, linear-gradient(var(--rule-soft), var(--rule-soft)) "))
         self.assertEqual([k for k, _l in ax["nums"]], ["ok", "made", "n", "produced", "passed_qc", "at_factory"])
+        self.assertNotIn("asm", ax)
         g = t[1]["g"]
-        # 10 in HWDB over a needed of 8 and 2 spares: 4 passed, 2 more produced, 4 more in HWDB — end to end
-        self.assertEqual(g["bar"]["segs"], [{"k": "s3", "x": "0.00", "w": "40.00", "end": False}, {"k": "s2", "x": "40.00", "w": "20.00", "end": False},
-                                            {"k": "s1", "x": "60.00", "w": "40.00", "end": True}])
-        self.assertEqual({k: v for k, v in g["bar"].items() if k != "segs"},
-                         {"base": "80.00", "spare": {"x": "80.00", "w": "20.00"}, "need": "80.00", "hand": "50.00", "handq": "", "af": "30.00"})
-        self.assertEqual(g["figs"], [("ok", "4"), ("made", "6"), ("n", "10"), ("produced", "5"), ("passed_qc", "–"), ("at_factory", "3")])
-        self.assertEqual([m["k"] for m in g["marks"]], ["fneed", "need", "done"])   # the first batch's under the last pair
-        self.assertEqual((g["conn"]["k"], g["fl"]["text"], g["fl"]["left"]), ("ok", "6 mo float", False))
+        # 10 in HWDB over a needed of 8: the bar's whole length is Needed — 4 passed, 2 more produced, and of the 4 more in HWDB what fills it; the 2
+        # spares and the 3 at the factory are not drawn, the 5 produced by hand are
+        self.assertEqual(g["bar"]["segs"], [{"k": "s3", "x": "0.00", "w": "50.00", "end": False}, {"k": "s2", "x": "50.00", "w": "25.00", "end": False},
+                                            {"k": "s1", "x": "75.00", "w": "25.00", "end": True}])
+        # one completed-by date alone: the bar is not placed — the view keeps it at the left and says what is missing — and the date has a tick
+        self.assertEqual({k: v for k, v in g["bar"].items() if k != "segs"}, {"base": True, "hand": "62.50", "handq": "", "x": "", "w": "", "note": "no first completed-by"})
+        self.assertEqual(g["tick"], "16.84")
+        self.assertEqual((g["figs"], g["nums"]), ([("ok", "4"), ("made", "6"), ("n", "10"), ("produced", "5"), ("passed_qc", "–"), ("at_factory", "3")], True))
+        self.assertEqual((g["first"], g["last"]), ("7.29", "46.65"))   # the two needed-by lines: Jan and Sep 2027
+        self.assertEqual(g["flt"], {"text": "6 mo", "late": False, "inh": False})
         self.assertEqual((g["key"], g["path"]), ("2027-09-15", "Boards"))   # the other order's day: the last needed-by; and the names the row sits under
-        self.assertEqual(g["fl"]["x"], next(m["x"] for m in g["marks"] if m["k"] == "need"))   # the words after the later of the pair
-        # done after it is needed: late; no number at all: no bar, and the words go to the left near the axis' right end
+        self.assertEqual({"marks", "conn", "fl", "asm"} & set(g), set())   # the four marks, the float's band and words, the inherited line: gone
+        # done after it is needed: late in the float's column; no number at all: no bar, the one date a tick right of its needed-by line
         g = t[2]["g"]
-        self.assertEqual((g["conn"]["k"], g["fl"]["text"], g["fl"]["left"], "bar" in g), ("late", "⚠ 2 mo late", True, False))
-        self.assertGreater(float(g["marks"][-1]["x"]), float(g["marks"][0]["x"]))   # done, 11 Jul 2028 to the day, right of needed, May 2028
+        self.assertEqual((g["flt"], "bar" in g, g["nums"], g["first"]), ({"text": "⚠ 2 mo late", "late": True, "inh": False}, False, False, ""))
+        self.assertGreater(float(g["tick"]), float(g["last"]))   # done, 11 Jul 2028 to the day, right of needed, May 2028
         # a folder: the earliest to the latest date under it, its tightest float; a row with nothing draws nothing and has no day to sort by
-        self.assertEqual((t[0]["g"]["fl"]["text"], "bar" in t[0]["g"], "key" in t[0]["g"]), ("tightest: ⚠ 2 mo late", False, False))
-        self.assertEqual(t[0]["g"]["env"]["x"], next(m["x"] for m in t[1]["g"]["marks"] if m["k"] == "fneed"))
-        self.assertEqual((t[3]["g"], t[4]["g"]["marks"], "bar" in t[4]["g"], t[4]["g"]["key"], t[4]["g"]["path"]), ({}, [], False, "", "Later"))
-        # with no last needed-by the day is the last completed-by, then the first batch's
-        plans[c] = production.normalize_plan({"completed_by": "2027-06", "first_needed_by": "2027-02"})
+        self.assertEqual(t[0]["g"], {"flt": {"text": "⚠ 2 mo late", "late": True, "inh": False}, "env": {"x": "7.29", "w": "87.95"}})   # the folder's float: its tightest
+        self.assertEqual(t[0]["g"]["env"]["x"], t[1]["g"]["first"])
+        self.assertEqual((t[3]["g"], {k: v for k, v in t[4]["g"].items() if k != "figs"}), ({}, {"path": "Later", "key": "", "nums": False, "first": "", "last": ""}))
+        # the two completed-by dates: the bar from the one to the other, no note and no tick; with no number a bar of no pieces
+        plans[a] = production.normalize_plan({"needed": 8, "first_completed_by": "2027-01", "completed_by": "2027-03", "needed_by": "2027-09"})
+        plans[c] = production.normalize_plan({"first_completed_by": "2027-02", "completed_by": "2027-06"})
         t2 = production.table(rows, plans, cnt, {}, today=date(2027, 1, 15), typed=typed)
         production.chart(t2, date(2027, 1, 15))
+        self.assertEqual(({k: t2[1]["g"]["bar"][k] for k in ("x", "w", "note")}, "tick" in t2[1]["g"]), ({"x": "7.29", "w": "9.56", "note": ""}, False))
+        self.assertEqual((t2[4]["g"]["bar"], "tick" in t2[4]["g"]), ({"segs": [], "base": False, "hand": "", "handq": "", "x": "12.31", "w": "19.44", "note": ""}, False))
+        # a count with no Needed: the pieces scaled to the largest count, nothing to fill; numbers and no date at all: "no dates"
+        t3 = production.table(rows, {}, cnt, {}, today=date(2027, 1, 15), typed={a: production.normalize_typed({"produced": 20, "passed_qc": 30})})
+        production.chart(t3, date(2027, 1, 15))
+        self.assertEqual({k: v for k, v in t3[1]["g"]["bar"].items() if k != "segs"}, {"base": False, "hand": "66.67", "handq": "100.00", "x": "", "w": "", "note": "no dates"})
+        self.assertEqual([s["w"] for s in t3[1]["g"]["bar"]["segs"]], ["13.33", "6.67", "13.33"])
+        # with no last needed-by the day is the last completed-by, then the first batch's
         self.assertEqual(t2[4]["g"]["key"], "2027-06-15")
         plans[c] = production.normalize_plan({"first_needed_by": "2027-02"})
         t2 = production.table(rows, plans, cnt, {}, today=date(2027, 1, 15), typed=typed)
         production.chart(t2, date(2027, 1, 15))
         self.assertEqual(t2[4]["g"]["key"], "2027-02-15")
         self.assertIsNone(production.chart([]))
-        self.assertEqual([production.float_words(f) for f in (None, 3, 0, -1)], ["", "3 mo float", "no float", "⚠ 1 mo late"])
+        self.assertEqual([production.float_words(f) for f in (None, 3, 0, -1)], ["", "3 mo", "0 mo", "⚠ 1 mo late"])
 
     def test_arranged_by_dependency(self):
         # #265: the same rows under the type each goes into — HWDB's sub-component positions, and a row nested by hand
@@ -361,7 +374,7 @@ class EngineTest(TestCase):
         self.assertEqual([(r["level"], r["label"], r.get("times"), r.get("was", "")) for r in production.by_dependency(hand, {})],
                          [(0, "CRP", None, ""), (1, "CRU", None, "Parts"), (0, "In no assembly", None, ""), (1, "Box", None, ""), (1, "Tray", None, "")])
         # the table drawn off the arranged rows: the two words beside a name — not a folder that only says the name again —, the ⚠ against the row
-        # above, and in the Timeline the assembly's last completed-by on each of its parts' rows
+        # above, and in the Timeline each part's last needed-by line at its assembly's last completed-by
         plans = {crp: production.normalize_plan({"completed_by": "2028-07"}), cru: production.normalize_plan({"completed_by": "2028-01", "needed_by": "2028-04"}),
                  panel: production.normalize_plan({"completed_by": "2028-03"}), seg: production.normalize_plan({"completed_by": "2027-04"})}
         t = production.table(out, plans, {}, {cru: "CRU"}, today=date(2027, 1, 15))
@@ -369,21 +382,21 @@ class EngineTest(TestCase):
                          [(crp, "", "Instrumented CRP", True), ("CRU", 2, "", True), ("Panel", 2, "Anode panel", True), ("Collection", 3, "Anode segment", False)])
         self.assertEqual([r["dep_warn"] for r in t[1:5]], ["", "", "Last completed by Mar 2028 is after CRU’s Jan 2028", ""])
         self.assertEqual(t[3]["raw"]["ineed"], "2028-01")
-        ax = production.chart(t, date(2027, 1, 15))
-        self.assertTrue(ax["asm"])
-        cru_done = next(m["x"] for m in t[2]["g"]["marks"] if m["k"] == "done")
-        self.assertEqual(t[3]["g"]["asm"]["x"], cru_done)                                   # the panel's row: a line at the CRU's date,
-        self.assertTrue(t[3]["g"]["asm"]["late"] and float(t[3]["g"]["asm"]["w"]) > 0)      # red, with the stretch to its own later date
-        self.assertEqual(t[4]["g"]["asm"], {"x": next(m["x"] for m in t[3]["g"]["marks"] if m["k"] == "done"), "late": False, "w": ""})
-        self.assertNotIn("asm", t[1]["g"])                                                  # under a folder alone: no assembly
+        production.chart(t, date(2027, 1, 15))
+        self.assertEqual(t[3]["g"]["last"], t[2]["g"]["tick"])                              # the panel's row: its line at the CRU's date, Jan 2028,
+        self.assertGreater(float(t[3]["g"]["tick"]), float(t[3]["g"]["last"]))             # its own later date right of it (the table's ⚠)
+        self.assertEqual(t[4]["g"]["last"], t[3]["g"]["tick"])                              # the segment's at the panel's own date
+        self.assertNotEqual(t[2]["g"]["last"], t[1]["g"]["tick"])                           # the CRU has a needed-by of its own, Apr 2028: its line is there
+        self.assertEqual(t[1]["g"]["last"], "")                                             # under a folder alone: nothing to inherit
         # a row goes by the folder it came from with its label after it (Anselmo 2026-12-17) — in the ⚠'s words and the names a row sits under
         self.assertEqual([r["name"] for r in t[:5]], ["Top CRP", f"Instrumented CRP {crp}", "CRU", "Anode panel Panel", "Anode segment Collection"])
         self.assertEqual(t[4]["g"]["path"], f"Top CRP › Instrumented CRP {crp} › CRU › Anode panel Panel")
         late = production.table(out, {**plans, seg: production.normalize_plan({"completed_by": "2028-05"})}, {}, {cru: "CRU"}, today=date(2027, 1, 15))
         self.assertEqual(late[4]["dep_warn"], "Last completed by May 2028 is after Anode panel Panel’s Mar 2028")
-        # as listed nothing sits under a type's row: no line, and the key does not name one
+        # as listed and without the links nothing is inherited: a line only where a row has a needed-by of its own
         t0 = production.table(rows, plans, {}, {}, today=date(2027, 1, 15))
-        self.assertFalse(production.chart(t0, date(2027, 1, 15))["asm"])
+        production.chart(t0, date(2027, 1, 15))
+        self.assertEqual({r["label"] for r in t0 if r["g"].get("last")}, {"CRU"})
         self.assertEqual({(r["times"], r["was"], r["dep_warn"]) for r in t0}, {("", "", "")})
         self.assertEqual([r["name"] for r in t0], [r["label"] for r in t0])   # as listed a row's name is its label
 
@@ -428,15 +441,16 @@ class EngineTest(TestCase):
         arranged = production.table(production.by_dependency(rows, parts), plans, {}, {}, today=date(2027, 1, 15), parts=parts)
         self.assertEqual({r["label"]: (r["needed_inh"], r["float"]) for r in arranged if r["type"]}, {n: (t[n]["needed_inh"], t[n]["float"]) for n in t if t[n]["type"]})
         self.assertEqual({r["needed_inh"] + r["first_needed_inh"] for r in production.table(rows, plans, {}, {}, today=date(2027, 1, 15))}, {""})
-        # the Timeline: the line at the inherited date; a row with no needed-by of its own has its float's band and words to it, and sorts by it
-        ax = production.chart(arranged, date(2027, 1, 15))
+        # the Timeline: a row with no needed-by of its own has its lines at the inherited dates, its float to the inherited one marked so, and sorts by it;
+        # a row with its own keeps that
+        production.chart(arranged, date(2027, 1, 15))
         g = {r["label"]: r["g"] for r in arranged}
-        self.assertTrue(ax["asm"])
-        self.assertEqual((g["Segment"]["conn"]["k"], g["Segment"]["fl"]["text"], g["Segment"]["key"]), ("ok", "11 mo float, inherited", "2028-03-15"))
-        self.assertEqual(g["Segment"]["asm"]["x"], next(m["x"] for m in g["Panel"]["marks"] if m["k"] == "done"))
-        self.assertEqual((g["Panel"]["asm"]["late"], "conn" in g["Panel"], g["Panel"]["fl"]["text"]), (True, False, "⚠ 2 mo late, inherited"))   # late: the red stretch, no band
-        self.assertEqual((g["CRU"]["fl"]["text"], g["CRU"]["key"], "asm" in g["CRU"]), ("3 mo float", "2028-04-15", True))   # its own pair, the line beside it
-        self.assertEqual((g["Frame"]["key"], "fl" in g["Frame"], "asm" in g["Box"]), ("2028-01-15", False, False))
+        self.assertEqual((g["Segment"]["flt"], g["Segment"]["key"]), ({"text": "11 mo", "late": False, "inh": True}, "2028-03-15"))
+        self.assertEqual(g["Segment"]["last"], g["Panel"]["tick"])
+        self.assertEqual(g["Panel"]["flt"], {"text": "⚠ 2 mo late", "late": True, "inh": True})
+        self.assertEqual((g["CRU"]["flt"], g["CRU"]["key"]), ({"text": "3 mo", "late": False, "inh": False}, "2028-04-15"))   # its own pair
+        self.assertNotEqual(g["CRU"]["last"], g["Panel"]["last"])
+        self.assertEqual((g["Frame"]["key"], "flt" in g["Frame"], g["Box"]["last"]), ("2028-01-15", False, ""))
         # the export: the inherited pair in columns of their own
         head = production.EXPORT_COLUMNS
         row = dict(zip(head, next(r for r in production.export_rows(arranged) if r[0] == "Segment")))
@@ -719,11 +733,11 @@ class StatusPageTest(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("<h1>Test Production Status</h1>", html)
         self.assertIn(f'<table class="cl-table cl-gridlines ps-table" data-table="{PTID}">', html)   # the fill page's table look
-        self.assertIn('<th>Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="spares" title="Spares planned">Spares</th><th data-col="produced" title="Produced, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Produced</th><th data-col="passed_qc" title="Passed QC, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Passed QC</th><th data-col="at_factory" title="At the factory that builds them in — typed on the plan page">At assembly factory</th><th data-col="n" class="ps-hwdb">In HWDB</th><th data-col="made" class="ps-hwdb" title="Of the items in HWDB, those whose status is not In Fabrication, Unknown or none"><span class="ps-by">in HWDB</span>Produced</th><th data-col="ok" class="ps-hwdb" title="Of the items in HWDB, those whose status is Passed All or Use As Is"><span class="ps-by">in HWDB</span>Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th><th class="ps-g">', html)
+        self.assertIn('<th class="ps-ch">Component</th><th data-col="type">Type ID</th><th data-col="needed">Needed</th><th data-col="spares" title="Spares planned">Spares</th><th data-col="produced" title="Produced, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Produced</th><th data-col="passed_qc" title="Passed QC, whether in HWDB or not — typed on the plan page"><span class="ps-by">by hand</span>Passed QC</th><th data-col="at_factory" title="At the factory that builds them in — typed on the plan page">At assembly factory</th><th data-col="n" class="ps-hwdb">In HWDB</th><th data-col="made" class="ps-hwdb" title="Of the items in HWDB, those whose status is not In Fabrication, Unknown or none"><span class="ps-by">in HWDB</span>Produced</th><th data-col="ok" class="ps-hwdb" title="Of the items in HWDB, those whose status is Passed All or Use As Is"><span class="ps-by">in HWDB</span>Passed QC</th><th data-col="fdone">First completed by</th><th data-col="fneed">First needed by</th><th data-col="done">Last completed by</th><th data-col="need">Last needed by</th><th data-col="float">Float (months)</th><th data-col="comment">Comment</th><th class="ps-g">', html)
         self.assertNotIn('class="ps-folds"', html)   # a flat list: no fold controls, no toggles
         self.assertNotIn('class="ps-tog', html)
-        self.assertIn(f'<tr data-level="0" data-t="{SIPM}">\n    <th scope="row" class="cl-rowlab"><a href="/hw/dev/?node={SIPM}" title="the type’s page">SiPM boards (6 SiPMs)</a>'
-                      f'<a class="ps-plan" href="/hw/dev/plan/{SIPM}/?for={PTID}" title="Edit the plan — set 2026-10-08 by chaoz">&#9998;</a></th>', html)   # Chao 2026-10-27: a pencil by the name, the Type ID cell bare
+        self.assertIn(f'<tr data-level="0" data-t="{SIPM}">\n    <th scope="row" class="cl-rowlab"><div class="ps-lab"><a href="/hw/dev/?node={SIPM}" title="the type’s page">SiPM boards (6 SiPMs)</a>'
+                      f'<a class="ps-plan" href="/hw/dev/plan/{SIPM}/?for={PTID}" title="Edit the plan — set 2026-10-08 by chaoz">&#9998;</a></div></th>', html)   # Chao 2026-10-27: a pencil by the name, the Type ID cell bare
         self.assertIn(f'<td data-col="type" class="cl-const ps-types">{SIPM}</td>', html)
         self.assertIn('<td data-col="needed" class="cl-const ps-num">48,000</td>', html)
         self.assertIn('<td data-col="n" class="cl-const ps-num ps-hwdb" title="3 available">3</td>', html)
@@ -764,15 +778,15 @@ class StatusPageTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
-        self.assertIn('<th>Component\n<span class="ps-folds"><button type="button" class="ps-fold" data-fold="close" title="Collapse all" aria-label="Collapse all">', html)   # Chao 2026-12-03: icons in the header, not pills over the table
+        self.assertIn('<th class="ps-ch">\n<span class="ps-folds"><button type="button" class="ps-fold" data-fold="close" title="Collapse all" aria-label="Collapse all">', html)   # Chao 2026-12-03: icons in the header, not pills over the table
         self.assertEqual([html.split(f'data-fold="{k}" title="')[1].split('"')[0] for k in ("close", "level-close", "level", "open")],
                          ["Collapse all", "Collapse one level", "Expand one level", "Expand all"])
         self.assertNotIn("ps-fold-btn", html.split("</style>")[-1].split("<script>")[0])   # Chao 2026-12-02: a level at a time, for deep folders
         self.assertIn('<span class="ps-cols" title="Columns to show — remembered in this browser"><label><input type="checkbox" data-col="type" autocomplete="off"> Type ID</label><label><input type="checkbox" data-col="needed" autocomplete="off" checked> Needed</label>', html)
         self.assertIn('<th data-col="float">Float (months)</th><th data-col="comment">Comment</th><th class="ps-g">', html)
         self.assertIn('localStorage.setItem("psCols:" + tableOf(bar).dataset.table', html)
-        self.assertIn(f'<tr data-level="0" data-t="{PDS}">\n    <th scope="row" class="cl-rowlab"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button><a href="/hw/dev/?node={PDS}"', html)
-        self.assertIn(f'<tr data-level="1" data-t="{SIPM}">\n    <th scope="row" class="cl-rowlab" style="padding-left:18px;"><span class="ps-tog ps-tog-none"></span><a href="/hw/dev/?node={SIPM}"', html)
+        self.assertIn(f'<tr data-level="0" data-t="{PDS}">\n    <th scope="row" class="cl-rowlab"><div class="ps-lab"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button><a href="/hw/dev/?node={PDS}"', html)
+        self.assertIn(f'<tr data-level="1" data-t="{SIPM}">\n    <th scope="row" class="cl-rowlab" style="padding-left:18px; --ps-in:18px;"><div class="ps-lab"><span class="ps-tog ps-tog-none"></span><a href="/hw/dev/?node={SIPM}"', html)
         self.assertIn(f'<a class="ps-plan" href="/hw/dev/plan/{SIPM}/?for={other}" title="Edit the plan — set 2026-10-08 by chaoz ({other}’s)">', html)
         self.assertIn('<td data-col="needed" class="cl-const ps-num">7</td>', html)   # the other consortium's plan, not the plain one
         self.assertIn('<td data-col="done" class="cl-const">Jun 2029</td>', html)
@@ -836,45 +850,56 @@ class StatusPageTest(TestCase):
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
         self.assertIn(f'<span class="mono" style="font-size:12px; color:var(--dim);">{PTID}</span>\n    <span class="ps-viewbar" data-for="{PTID}"><span class="ps-view" role="group" aria-label="View"><button type="button" data-view="table" aria-pressed="true">Table</button>'
-                      '<button type="button" data-view="timeline" aria-pressed="false" title="Each row’s progress as a bar and its dates on a time axis">Timeline</button></span><label class="ps-arr">Arrange <select class="ps-arrange"', html)
+                      '<button type="button" data-view="timeline" aria-pressed="false" title="Each row’s progress bar on a time axis, with its needed-by dates">Timeline</button></span><label class="ps-arr">Arrange <select class="ps-arrange"', html)
         self.assertIn('<option value="list">As listed</option><option value="dep">By dependency</option></select></label><span class="ps-tlctl" hidden><label>Against needed <select', html)
-        self.assertIn('<select class="ps-pick" autocomplete="off" title="The number in the figure — the bar shows them all"><option value="ok">Passed QC</option><option value="made">Produced</option>'
+        self.assertIn('<select class="ps-pick" autocomplete="off" title="The number in the figure — the bar does not change"><option value="ok">Passed QC</option><option value="made">Produced</option>'
                       '<option value="n">In HWDB</option><option value="produced">Produced (by hand)</option><option value="passed_qc">Passed QC (by hand)</option>'
                       '<option value="at_factory">At assembly factory</option></select>', html)
         self.assertIn('<option value="tree">As in the table</option><option value="date">By needed-by date</option></select></label></span></span>\n\n    <a class="es-btn quiet"', html)   # after the type's id, before the page's buttons
         self.assertNotIn("Rows with no plan", html)   # Chao 2026-12-15: every row shows in both views
         self.assertIn('<div class="ps-bar"><span class="ps-cols" title="Columns to show — remembered in this browser">', html)   # the ticks and the key stay above the table
-        self.assertIn('<div class="ps-keys" hidden><div><b>Progress</b><span><i class="ps-seg s3"></i>Passed QC</span><span><i class="ps-seg s2"></i>Produced</span><span><i class="ps-seg s1"></i>In HWDB</span>', html)
-        self.assertIn('<div><b>Timeline</b><span><i class="ps-m done"></i>Last completed by</span>', html)
+        # the key (#267): the bar's three stages and the two typed by hand in their colours — no line at Needed, no spares, no circle for the factory —
+        # then the bar on the axis, a date alone, the two needed-by lines, a folder
+        self.assertIn('<div class="ps-keys" hidden><div><b>Progress</b><span><i class="ps-seg s3"></i>Passed QC</span><span><i class="ps-seg s2"></i>Produced</span><span><i class="ps-seg s1"></i>In HWDB</span>'
+                      '<span><i class="ps-hand q"></i>By hand: passed QC</span><span><i class="ps-hand"></i>By hand: produced</span></div>\n'
+                      '<div><b>Timeline</b><span><i class="ps-kbar"></i>Production: first to last completed by</span><span><i class="ps-tick"></i>One completed-by date</span>'
+                      '<span><i class="ps-kl f"></i>First needed by</span><span><i class="ps-kl l"></i>Last needed by</span><span><i class="ps-env"></i>A folder: its earliest to its latest date</span></div></div>', html)
+        for gone in ("ps-needline", "ps-spare", "ps-af", "ps-m ", "ps-conn", "ps-asm", "ps-fl "):
+            self.assertNotIn(gone, html)
         self.assertIn('<label>Sort <select class="ps-order"', html)
         self.assertIn('<tbody style="--ps-grid: repeating-linear-gradient(to bottom, var(--dim) 0 4px, transparent 4px 7px) ', html)
         self.assertIn('<th class="ps-g"><span class="ps-fig"><b data-n="ok">Passed QC</b><b data-n="made">Produced</b>', html)
+        self.assertIn(' <span class="ps-of">/ needed</span></span></th><th class="ps-g ps-flth">Float</th><th class="ps-g ps-tlh"><div class="ps-ax">', html)   # the figure, the float, the axis
         self.assertIn('<span class="now" style="left:', html)
         body = html.split("<tbody")[1]
         sipm, pds = body.split("</tr>")[0], body.split("</tr>")[1]
-        # the SiPM row: 3 items in HWDB, all produced, none passed — against a needed of 48,000; its float between Dec 2026 and May 2028
-        self.assertIn('<td class="ps-g ps-pg"><div class="ps-pc"><div class="ps-ptrk"><i class="ps-base" style="width:100.00%;"></i>'
-                      '<i class="ps-seg s2 end" style="left:0.00%; width:0.01%;"></i><i class="ps-needline" style="left:100.00%;"></i></div>'
-                      '<span class="ps-fig"><b data-n="ok">0</b><b data-n="made">3</b><b data-n="n">3</b><b data-n="produced">–</b><b data-n="passed_qc">–</b><b data-n="at_factory">–</b> / 48,000</span></div></td>', sipm)
-        self.assertIn('<i class="ps-conn ok" style="left:', sipm)
-        self.assertIn('%;"></i><span class="ps-fl left" style="left:', sipm)   # the table's last date: the words to the left of the pair
-        self.assertIn('">17 mo float</span>', sipm)
-        self.assertIn('<i class="ps-m need" style="left:', sipm)
+        # the SiPM row: 3 items in HWDB, all produced, none passed — against a needed of 48,000; its float between Dec 2026 and May 2028, a figure
+        self.assertIn('<td class="ps-g ps-pg"><span class="ps-fig"><b data-n="ok">0</b><b data-n="made">3</b><b data-n="n">3</b><b data-n="produced">–</b><b data-n="passed_qc">–</b>'
+                      '<b data-n="at_factory">–</b> / 48,000</span></td>\n    <td class="ps-g ps-flt">17 mo</td>\n    <td class="ps-g ps-tl" data-k="2028-05-15" data-path="">', sipm)
+        # it has a last completed-by and no first: its bar at the left of the axis, what is missing beside it, a tick at the date; its last needed-by a line
+        self.assertIn('<div class="ps-trk"><div class="ps-ptrk ps-gp nodate"><i class="ps-base"></i><i class="ps-seg s2 end" style="left:0.00%; width:0.01%;"></i></div>'
+                      '<span class="ps-gnote">no first completed-by</span><i class="ps-tick" style="left:', sipm)
+        self.assertIn('%;"></i></div><i class="ps-vl l" style="left:', sipm)
+        self.assertNotIn('ps-vl f', sipm)   # no first needed-by, its own or inherited
         self.assertNotIn("title=", sipm.split('<td class="ps-g ps-pg">')[1])   # no hint of the browser's on a type row's drawing: the card says it all
         self.assertIn('card.className = "ps-card"', html)
         self.assertIn('if ((v === "timeline" || v === "table") && (!q.get("c") || q.get("c") === tbl.dataset.table)) { st.view = v;', html)   # the view has an address: ?v=timeline
         self.assertIn('p.set("v", tbl.dataset.view);', html)
         self.assertIn('bar.querySelectorAll(".ps-cols input").forEach(function (c) {', html)   # the card: the row's own cells under the ticks' names
-        self.assertTrue(sipm.rstrip().endswith("</div></td>"))   # after the row's own cells
-        self.assertIn(' data-k="2028-05-15" data-path=""', sipm)   # what the order by needed-by date sorts by
+        self.assertTrue(sipm.rstrip().endswith('%;"></i></td>'))   # after the row's own cells
+        # the joins of the two lines are the script's, drawn anew after a fold (the fold's script says when)
+        self.assertIn('tbl.addEventListener("psfold", join);', html)
+        self.assertIn('tbl.dispatchEvent(new CustomEvent("psfold"));', html)
+        self.assertIn('if (tbl.dataset.view !== "timeline" || tbl.dataset.order === "date") return;', html)
+        self.assertIn('.ps-table, .ps-bar { --ps-s1: #d9a35e; --ps-s2: #b06f25; --ps-s3: #4a9bd4; --ps-todo: #d9d2c3; }', html)
         # the PDS row has no plan and no item: nothing drawn, no day to sort by — and shown all the same
-        self.assertIn('<td class="ps-g ps-pg"><div class="ps-pc"><div class="ps-ptrk"></div><span class="ps-fig"></span></div></td>\n    <td class="ps-g ps-tl" data-k="" data-path=""><div class="ps-trk"></div></td>', pds)
+        self.assertIn('<td class="ps-g ps-pg"><span class="ps-fig"></span></td>\n    <td class="ps-g ps-flt"></td>\n    <td class="ps-g ps-tl" data-k="" data-path=""><div class="ps-trk"></div></td>', pds)
         self.assertIn('localStorage.setItem(key, JSON.stringify(st))', html)
         # the overview draws the same table off what was kept
         ConsortiumTypeOverride.objects.create(instance="dev", part_type_id=PTID)
         over = self.client.get("/hw/dev/status/").content.decode()
         self.assertIn(f'{PTID}</a>\n        <span class="ps-viewbar" data-for="{PTID}"><span class="ps-view"', over)   # after the table's name and type id
-        self.assertIn('<td class="ps-g ps-pg"><div class="ps-pc"><div class="ps-ptrk"><i class="ps-base"', over)
+        self.assertIn('<div class="ps-trk"><div class="ps-ptrk ps-gp nodate"><i class="ps-base"></i>', over)
 
     def test_arranged_by_dependency(self):
         # #265: opening the table reads what each listed type is made of and keeps it; ?a=dep draws the rows under the type they go into
@@ -902,20 +927,20 @@ class StatusPageTest(TestCase):
         self.assertIn('<td data-col="ineed" class="cl-const ps-none">—</td>', html)   # the module inherits none
         self.assertNotIn('class="ps-inh"', html)
         self.assertIn('<span class="ps-warn" title="Last completed by Dec 2026 is after PDS module’s Jun 2026">&#9888;</span>', html)
-        self.assertIn('<div class="ps-trk"><i class="ps-asm late" style="left:', html)
+        self.assertEqual(html.count('<i class="ps-vl l" style="left:'), 1)   # the Timeline: the SiPM boards' line at their own needed-by, May 2028 (#267)
         self.assertNotIn('PDS module’s first completed by', html)   # the module has no first completed-by to pass down
         with m1, m2:
             html = self.client.get(self.URL + "?a=dep").content.decode()
         self.assertIn('<option value="dep" selected>By dependency</option>', html)
-        self.assertIn(f'<tr data-level="0" data-t="{PDS}">\n    <th scope="row" class="cl-rowlab"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button>', html)
+        self.assertIn(f'<tr data-level="0" data-t="{PDS}">\n    <th scope="row" class="cl-rowlab"><div class="ps-lab"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button>', html)
         self.assertIn(f'<tr data-level="1" data-t="{SIPM}">', html)
         self.assertLess(html.index(f'data-t="{PDS}"'), html.index(f'data-t="{SIPM}"'))
         self.assertIn('title="the type’s page">SiPM boards (6 SiPMs)</a><small class="ps-x" title="2 positions of the type above take it">&times;2</small><a class="ps-plan"', html)
-        # the SiPM boards are completed in Dec 2026, after the module they go into, Jun 2026: the ⚠ in the table, the line in the Timeline
+        # the SiPM boards are completed in Dec 2026, after the module they go into, Jun 2026: the ⚠ in the table; the Timeline's line stays at their
+        # own needed-by (#267: the line of #265, at the inherited date beside the row's own, is gone)
         self.assertIn('<span class="ps-warn" title="Last completed by Dec 2026 is after PDS module’s Jun 2026">&#9888;</span>', html)
-        self.assertIn('<div class="ps-trk"><i class="ps-asm late" style="left:', html)
-        self.assertIn('<i class="ps-asmgap" style="left:', html)
-        self.assertIn('<span><i class="ps-asm"></i>Inherited last needed by</span></div></div>', html)
+        self.assertEqual(html.count('<i class="ps-vl l" style="left:'), 1)
+        self.assertNotIn("Inherited last needed by</span>", html)
         self.assertIn('>May 2028</td>\n    <td data-col="ineed" class="cl-const" title="PDS module’s last completed by">Jun 2026</td>', html)
         self.assertIn('p.set("a", arr.value);\n      if (document.querySelector(".hc-cons")) p.set("c", tbl.dataset.table);', html)   # a pick names its choice, ?a=dep or ?a=list
         self.assertEqual(ProductionList.for_instance("dev").get(part_type_id=PTID).rows[0]["type"], SIPM)   # the list is kept as listed
@@ -976,7 +1001,7 @@ class StatusPageTest(TestCase):
             listed = self.client.get(self.URL + "?a=list").content.decode()
         self.assertIn(f'<small class="ps-was">Modules</small><a href="/hw/dev/?node={PDS}" title="the type’s page">PDS module</a><a class="ps-plan"', html)   # the component's own name stays the link
         self.assertIn(f'<small class="ps-was">SiPM</small><a href="/hw/dev/?node={SIPM}" title="the type’s page">Board</a><small class="ps-x" title="2 positions of the type above take it">&times;2</small><a class="ps-plan"', html)
-        self.assertNotIn('class="ps-folder">\n    <th scope="row" class="cl-rowlab" style="padding-left:18px;">', html)   # the folders under the top one gave way
+        self.assertNotIn('class="ps-folder">\n    <th scope="row" class="cl-rowlab" style="padding-left:18px; --ps-in:18px;">', html)   # the folders under the top one gave way
         self.assertIn('add("ps-card-h", (was ? was.textContent + " " : "") + tr.cells[0].querySelector("a").textContent);', html)   # the card's heading: both
         self.assertIn('title="the type’s page">Board</a><a class="ps-plan"', listed)   # as listed: the label, its folder the row above
         self.assertNotIn('<small class="ps-was">', listed)
@@ -1020,8 +1045,9 @@ class StatusPageTest(TestCase):
         self.assertIn('.ps-show-ifneed td[data-col=fneed] .ps-inh, .ps-show-ineed td[data-col=need] .ps-inh { display: none; }', html)
         self.assertIn('if (c.dataset.opt) tbl.classList.toggle("ps-show-" + c.dataset.col, c.checked);', html)
         self.assertIn('c.checked = c.dataset.col in off ? !off[c.dataset.col] : !c.dataset.opt;', html)   # off even over a choice stored before the column existed
-        self.assertIn('<span class="ps-fl" style="left:', html)
-        self.assertIn('">3 mo float, inherited</span>', html)
+        # the Timeline (#267): the float's figure with the ↑, and the row's last needed-by line at the inherited date
+        self.assertIn('<td class="ps-g ps-flt">3 mo <span class="ps-it" title="To the inherited last needed-by — the row has none of its own">&uarr;</span></td>', html)
+        self.assertEqual(html.count('<i class="ps-vl l" style="left:'), 1)
         self.assertIn('|| td.querySelector(".ps-inh")) return;', html)   # the card: such a cell is not the row's own date — the inherited column's row says it
 
     def test_folder_row(self):
@@ -1031,8 +1057,8 @@ class StatusPageTest(TestCase):
         m1, m2 = _mocked(api)
         with m1, m2:
             html = self.client.get(self.URL).content.decode()
-        self.assertIn('<tr data-level="0" data-t="f:Photon &lt;detectors&gt;" class="ps-folder">\n    <th scope="row" class="cl-rowlab"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button>'
-                      '<span title="Totals of the 2 types under it: needed, spares and the counts summed, the earliest first dates, the latest last dates, the smallest float">Photon &lt;detectors&gt;</span></th>\n'
+        self.assertIn('<tr data-level="0" data-t="f:Photon &lt;detectors&gt;" class="ps-folder">\n    <th scope="row" class="cl-rowlab"><div class="ps-lab"><button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button>'
+                      '<span title="Totals of the 2 types under it: needed, spares and the counts summed, the earliest first dates, the latest last dates, the smallest float">Photon &lt;detectors&gt;</span></div></th>\n'
                       '    <td data-col="type" class="cl-const ps-types"></td>\n    <td data-col="needed" class="cl-const ps-num">48,000</td>\n'
                       '    <td data-col="spares" class="cl-const ps-num ps-none">—</td>\n    <td data-col="produced" class="cl-const ps-num ps-none">—</td>\n'
                       '    <td data-col="passed_qc" class="cl-const ps-num ps-none">—</td>\n    <td data-col="at_factory" class="cl-const ps-num ps-none">—</td>\n'

@@ -27,6 +27,7 @@
         under(tr).forEach(function (r) { r.hidden = true; });
       });
       try { localStorage.setItem("psFold:" + tbl.dataset.table, JSON.stringify(closed)); } catch (e) {}
+      tbl.dispatchEvent(new CustomEvent("psfold"));   // #267: the Timeline joins its lines over the rows now in sight
     }
     function restore(tbl) {
       var closed = {};
