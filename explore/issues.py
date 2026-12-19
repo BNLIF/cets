@@ -32,6 +32,8 @@ holding a ``*-coordinator`` role in HWDB — the views say who is one.
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import date
 
 from django.db.models import Count, Max, Min, Q
@@ -56,6 +58,7 @@ NEW = "discussion"
 
 IMPACTS = ["Design", "Production", "Shipping", "Installation"]
 DETECTORS = [("HD", "FD-HD"), ("VD", "FD-VD"), ("", "FD-HD and FD-VD")]   # the consortium list's headings, as the production page's HD / VD
+DETECTOR_LABEL = dict(DETECTORS)
 SORTS = [("", "Newest"), ("old", "Oldest"), ("updated", "Recently updated"), ("long", "Longest")]
 GROUPS = [("c", "Consortium")]   # the list's and the Timeline's "Group" (Chao 2026-12-19: "a group by button/list which can also be applied to the list view")
 
@@ -316,6 +319,77 @@ def timeline(rows: list[dict], today=None) -> dict | None:
     closed.sort()
     return {"ticks": ticks, "today": pc(x(today)), "grid": ", ".join(lines), "n_closed": len(closed),
             "median": took(closed[len(closed) // 2] if len(closed) % 2 else (closed[len(closed) // 2 - 1] + closed[len(closed) // 2]) // 2) if closed else ""}
+
+
+EXPORT_COLUMNS = ["Number", "Title", "Consortium", "Detector", "Impacts", "Status", "State", "Responsible", "Opened by", "Opened", "Closed",
+                  "Days open", "Comments", "Links", "Description"]
+THREAD_COLUMNS = ["Issue", "Date", "Entered", "By", "Status", "Comment"]
+_EXPORT_TEXT = (1, 2, 7, 8, 13, 14)   # the columns of typed words: never a formula
+_THREAD_TEXT = (3, 5)
+
+
+def export_rows(rows: list[dict], among: list[dict] | None = None) -> list[list]:
+    """#272: the list's rows as the rows of a spreadsheet, one per
+    ``EXPORT_COLUMNS`` — an issue's fields in words, its days as dates,
+    the days it has been or was open a number, a link a line of its
+    label and address."""
+    detector = {c["id"]: DETECTOR_LABEL.get(c["detector"], "") for c in (consortia() if among is None else among)}
+    out = []
+    for r in rows:
+        i, is_open = r["issue"], r["status"]["state"] == "open"
+        out.append([i.pk, i.title, r["consortium"], detector.get(r["cid"], ""), ", ".join(i.impacts), r["status"]["label"],
+                    "Open" if is_open else "Closed", i.responsible, i.opened_by, i.opened_on, None if is_open else i.status_on,
+                    r["days"], i.n_comments, "\n".join(f"{k.get('label') or ''} {k['url']}".strip() for k in i.links), i.description])
+    return out
+
+
+def thread_rows(rows: list[dict]) -> list[list]:
+    """#272: every line of the threads of the list's issues, one per
+    ``THREAD_COLUMNS`` — in the rows' order, a thread's lines by date. A
+    deleted comment has no text left to give."""
+    order = {r["issue"].pk: n for n, r in enumerate(rows)}
+    found = sorted(IssueEvent.objects.filter(issue__in=list(order)), key=lambda e: (order[e.issue_id], e.date, e.at, e.pk))
+    return [[e.issue_id, e.date, timezone.localtime(e.at).date(), e.by, STATUS_LABEL.get(e.status, e.status), e.text] for e in found]
+
+
+def _safe(row: list, text: tuple) -> list:
+    # a typed cell that starts like a formula gets an apostrophe before it — a spreadsheet would compute "- delayed"
+    return [("'" + v if i in text and str(v)[:1] in ("=", "+", "-", "@") else "" if v is None else v) for i, v in enumerate(row)]
+
+
+def export_csv(rows: list[dict], among: list[dict] | None = None) -> str:
+    """The list as CSV: the issues, a row each."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(EXPORT_COLUMNS)
+    w.writerows(_safe(row, _EXPORT_TEXT) for row in export_rows(rows, among))
+    return buf.getvalue()
+
+
+def export_xlsx(rows: list[dict], among: list[dict] | None = None) -> bytes:
+    """The list as a workbook of two sheets — Issues, a row each, and
+    Thread, every line of their threads — the headers bold and frozen."""
+    import openpyxl
+    from openpyxl.styles import Alignment, Font
+    wb = openpyxl.Workbook()
+    for ws, title, columns, text, body in ((wb.active, "Issues", EXPORT_COLUMNS, _EXPORT_TEXT, export_rows(rows, among)),
+                                           (wb.create_sheet(), "Thread", THREAD_COLUMNS, _THREAD_TEXT, thread_rows(rows))):
+        ws.title = title
+        ws.append(columns)
+        for c in ws[1]:
+            c.font = Font(bold=True)
+        for row in body:
+            ws.append(row)
+            cells = ws[ws.max_row]
+            for i in text:
+                cells[i].data_type = "s"   # never a formula, whatever it starts with
+                cells[i].alignment = Alignment(wrap_text=True, vertical="top")
+        ws.freeze_panes = "B2"
+        for i, name in enumerate(columns):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i + 1)].width = 60 if name in ("Description", "Comment") else 34 if name in ("Title", "Links") else 16
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 def responsibles() -> list[str]:

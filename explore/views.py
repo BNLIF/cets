@@ -564,6 +564,20 @@ def _issue_or_404(number) -> Issue:
 _ISSUE_KEYS = ("state", "c", "impact", "status", "who", "sort", "q", "g", "v")
 
 
+def _issue_query(request) -> tuple[dict, str]:
+    """What the issues' address picks, tidied — the list's and the export's
+    alike: ``q``, a value per ``_ISSUE_KEYS`` ("" where the address has
+    none or the default), and the state, "open" unless "closed" or "all"."""
+    q = {k: (request.GET.get(k) or "").strip() for k in _ISSUE_KEYS}
+    state = q["state"] if q["state"] in ("closed", "all") else "open"
+    q["state"] = "" if state == "open" else state   # open is the address without it
+    q["v"] = "timeline" if q["v"] == "timeline" else ""
+    q["g"] = q["g"] if q["g"] in dict(issues.GROUPS) else ""
+    if q["status"] and state != "all" and (q["status"] in issues.OPEN) != (state == "open"):
+        q["status"] = ""
+    return q, state
+
+
 @login_not_required
 @fnal_login_required
 def explore_issues_view(request):
@@ -577,13 +591,7 @@ def explore_issues_view(request):
     consortium, for either view (Chao: "a group by button/list which can
     also be applied to the list view"). All of it in the address. The same
     list on every instance."""
-    q = {k: (request.GET.get(k) or "").strip() for k in _ISSUE_KEYS}
-    state = q["state"] if q["state"] in ("closed", "all") else "open"
-    q["state"] = "" if state == "open" else state   # open is the address without it
-    q["v"] = "timeline" if q["v"] == "timeline" else ""
-    q["g"] = q["g"] if q["g"] in dict(issues.GROUPS) else ""
-    if q["status"] and state != "all" and (q["status"] in issues.OPEN) != (state == "open"):
-        q["status"] = ""
+    q, state = _issue_query(request)
     base = _rev(request, "explore:issues")
 
     def url(**over):
@@ -618,11 +626,35 @@ def explore_issues_view(request):
                                               if state == "all" or is_open == (state == "open")]),
                     menu("who", "Responsible", [(r, r) for r in issues.responsibles()])],
         "arrange": [menu("g", "Group", issues.GROUPS), menu("sort", "Sort", issues.SORTS, toggle=False)],
+        # #272: the list as a file — what the tab, the filters, the search and the order leave, whatever the view or the grouping
+        "exports": [(fmt, _rev(request, "explore:issues_export", [fmt]) + url(v="", g="").removeprefix(base)) for fmt in ("csv", "xlsx")],
         "statuses": issues.STATUSES,
         "chart": issues.timeline(found["rows"]) if q["v"] else None,
         "groups": issues.grouped(found["rows"], q["g"], among=listed),
         "n_open": found["n_open"], "n_closed": found["n_closed"],
     })
+
+
+@login_not_required
+@fnal_login_required
+def explore_issues_export_view(request, fmt):
+    """#272: the issues as a file, ``export.csv`` or ``export.xlsx`` — the
+    ones the list shows at the same address: the tab's, passed through the
+    filters and the search, in its order. The workbook has the threads'
+    lines on a second sheet. The Explorer is the only place the issues
+    are (#268): this is how they leave it."""
+    if fmt not in ("csv", "xlsx"):
+        raise Http404
+    q, state = _issue_query(request)
+    listed = issues.consortia()
+    rows = issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed)["rows"]
+    if fmt == "csv":
+        resp = HttpResponse(issues.export_csv(rows, listed).encode("utf-8-sig"), content_type="text/csv; charset=utf-8")   # the mark: Excel reads it as UTF-8
+    else:
+        resp = HttpResponse(issues.export_xlsx(rows, listed),
+                            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp["Content-Disposition"] = f'attachment; filename="Issues_{state}_{timezone.localdate():%Y-%m-%d}.{fmt}"'
+    return resp
 
 
 @login_not_required

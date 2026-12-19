@@ -1,8 +1,8 @@
-"""#268 – #271 (Anselmo + Chao 2026-12-19): the issues — a tracker of
+"""#268 – #272 (Anselmo + Chao 2026-12-19): the issues — a tracker of
 technical issues in the Explorer's own tables, GitHub's in shape and in
 look: the rules (the statuses, who may do what, what a form may hold, a
 status with a past date), the list's rows, filters and groups, the
-Timeline's bars, the thread's lines, and the pages. No HWDB: a coordinator is told off the session's copy of
+Timeline's bars, the export, the thread's lines, and the pages. No HWDB: a coordinator is told off the session's copy of
 the login's roles, and the consortia — the production page's tables — are
 prod's mirror's.
 
@@ -232,6 +232,66 @@ class SearchTest(TestCase):
         self.assertEqual(issues.responsibles(), ["Bo", "bo"])   # by name, the same name's spellings in one order always
 
 
+class ExportTest(TestCase):
+    """#272: the list as a file."""
+
+    def setUp(self):
+        _consortia()
+        self.today = date(2026, 12, 16)
+        self.a = issues.open_issue(_fields(title="=Frame grounding", consortium=APA, impacts=["Design", "Shipping"], responsible="bo",
+                                           description="- bonded at four points",
+                                           links=[{"label": "Talk", "url": "https://indico.example/1"}, {"label": "", "url": "https://edms.example/2"}]),
+                                   "anselmo", day=date(2026, 11, 6))
+        self.b = issues.open_issue(_fields(title="Fibre plan", consortium=DAQ), "wes", day=date(2026, 12, 1))
+        issues.set_status(self.b, "completed", "wes", day=date(2026, 12, 11))
+        self.kept = issues.add(self.a, "bo", text="seen twice")
+        gone = issues.add(self.a, "bo", text="a slip")
+        issues.delete_comment(gone, "bo")
+
+    def _rows(self, state="all"):
+        return issues.search(state, sort="old", today=self.today)["rows"]
+
+    def test_a_row_an_issue_with_its_fields_in_words(self):
+        got = issues.export_rows(self._rows())
+        self.assertEqual(len(issues.EXPORT_COLUMNS), 15)
+        self.assertEqual(got[0], [self.a.pk, "=Frame grounding", "FD-HD APA", "FD-HD", "Design, Shipping", "Needs discussion", "Open", "bo", "anselmo",
+                                  date(2026, 11, 6), None, 40, 1, "Talk https://indico.example/1\nhttps://edms.example/2", "- bonded at four points"])
+        self.assertEqual(got[1], [self.b.pk, "Fibre plan", "FD DAQ", "FD-HD and FD-VD", "Production", "Completed", "Closed", "", "wes",
+                                  date(2026, 12, 1), date(2026, 12, 11), 10, 0, "", ""])
+        self.assertEqual([r[0] for r in issues.export_rows(self._rows("closed"))], [self.b.pk])
+
+    def test_the_csv_keeps_typed_words_from_being_formulas(self):
+        text = issues.export_csv(self._rows())
+        lines = text.splitlines()
+        self.assertEqual(lines[0], ",".join(issues.EXPORT_COLUMNS))
+        self.assertIn(f"{self.a.pk},'=Frame grounding,FD-HD APA,FD-HD,\"Design, Shipping\",Needs discussion,Open,bo,anselmo,2026-11-06,,40,1,", text)
+        self.assertIn("'- bonded at four points", text)
+        self.assertIn(f"{self.b.pk},Fibre plan,FD DAQ,FD-HD and FD-VD,Production,Completed,Closed,,wes,2026-12-01,2026-12-11,10,0,,", text)
+
+    def test_the_thread_s_lines_in_the_rows_order_a_deleted_comment_s_text_gone(self):
+        got = issues.thread_rows(self._rows())
+        self.assertEqual([(r[0], r[1], r[3], r[4], r[5]) for r in got],
+                         [(self.a.pk, date(2026, 11, 6), "anselmo", "Needs discussion", ""), (self.a.pk, TODAY, "bo", "", "seen twice"),
+                          (self.a.pk, TODAY, "bo", "", ""),
+                          (self.b.pk, date(2026, 12, 1), "wes", "Needs discussion", ""), (self.b.pk, date(2026, 12, 11), "wes", "Completed", "")])
+        self.assertEqual(got[0][2], TODAY)                                                   # entered today, dated back
+        self.assertNotIn("a slip", str(got))
+
+    def test_the_workbook_has_the_issues_and_their_threads(self):
+        import io
+
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(issues.export_xlsx(self._rows())))
+        self.assertEqual(wb.sheetnames, ["Issues", "Thread"])
+        ws = wb["Issues"]
+        self.assertEqual([c.value for c in ws[1]], issues.EXPORT_COLUMNS)
+        self.assertEqual((ws.max_row, ws["B2"].value, ws["B2"].data_type, ws["J2"].value.date(), ws["L2"].value, ws.freeze_panes),
+                         (3, "=Frame grounding", "s", date(2026, 11, 6), 40, "B2"))
+        th = wb["Thread"]
+        self.assertEqual([c.value for c in th[1]], issues.THREAD_COLUMNS)
+        self.assertEqual((th.max_row, th["F3"].value), (6, "seen twice"))
+
+
 class TimelineTest(TestCase):
     """#271: the bars. Today is the 16th of a month, so the axis starts 60 days back at a month's first day."""
 
@@ -403,7 +463,7 @@ class PagesTest(TestCase):
         a = self._open(title="Of HVS", responsible="bo")
         b = self._open(title="Of APA", consortium=APA, impacts=["Design"])
         html = self.client.get("/hw/issues/").content.decode()
-        for title in ("Consortium", "Impact", "Status", "Responsible", "Group", "Sort"):
+        for title in ("Consortium", "Impact", "Status", "Responsible", "Group", "Sort", "Export"):
             self.assertIn(f"<summary>{title}</summary>", html)
         self.assertIn(f'<a href="/hw/issues/?c={APA}"><span class="ck"></span>FD-HD APA</a>', html)
         self.assertIn('<a href="/hw/issues/?status=investigation"><span class="ck"></span>Under investigation</a>', html)
@@ -485,6 +545,41 @@ class PagesTest(TestCase):
         html = self.client.get(f"/hw/issues/?v=timeline&c={DAQ}&state=all").content.decode()   # nothing to draw
         self.assertIn("<b>No results</b>", html)
         self.assertNotIn('<table class="gi-tl"', html)
+
+    def test_the_export_is_the_list_as_filtered(self):
+        import io
+
+        import openpyxl
+        a = self._open(title="Of HVS", description="in the cold test")
+        b = self._open(title="Of APA", consortium=APA)
+        issues.set_status(b, "completed", "anselmo")
+        issues.add(a, "bo", text="a word")
+        html = self.client.get(f"/hw/issues/?state=all&c={HVS}&v=timeline&g=c&sort=old").content.decode()
+        # the menu's files take the tab, the filters and the order — not the view or the grouping
+        self.assertIn(f'<a href="/hw/issues/export.csv?state=all&amp;c={HVS}&amp;sort=old"><span class="ck"></span>.csv</a>', html)
+        self.assertIn(f'<a href="/hw/issues/export.xlsx?state=all&amp;c={HVS}&amp;sort=old"><span class="ck"></span>.xlsx</a>', html)
+        self.assertIn('<a href="/hw/issues/export.csv"><span class="ck"></span>.csv</a>', self.client.get("/hw/issues/").content.decode())
+        r = self.client.get("/hw/issues/export.csv")
+        self.assertEqual(r["Content-Type"], "text/csv; charset=utf-8")
+        self.assertEqual(r["Content-Disposition"], f'attachment; filename="Issues_open_{TODAY:%Y-%m-%d}.csv"')
+        text = r.content.decode("utf-8-sig")
+        self.assertIn("Of HVS", text)
+        self.assertNotIn("Of APA", text)                                                     # the Open tab's
+        text = self.client.get(f"/hw/issues/export.csv?state=all&c={APA}").content.decode("utf-8-sig")
+        self.assertEqual(len(text.splitlines()), 2)
+        self.assertIn(f"{b.pk},Of APA,FD-HD APA,FD-HD,Production,Completed,Closed,", text)
+        self.assertEqual(len(self.client.get("/hw/issues/export.csv?q=cold").content.decode("utf-8-sig").splitlines()), 2)
+        r = self.client.get("/hw/issues/export.xlsx?state=all")
+        self.assertEqual(r["Content-Disposition"], f'attachment; filename="Issues_all_{TODAY:%Y-%m-%d}.xlsx"')
+        wb = openpyxl.load_workbook(io.BytesIO(r.content))
+        self.assertEqual((wb["Issues"].max_row, wb["Thread"].max_row), (3, 5))               # two issues; two openings, a closing, a comment
+        self.assertEqual(self.client.get("/hw/issues/export.pdf").status_code, 404)
+        self.assertEqual(self.client.get("/hw/dev/issues/export.csv").status_code, 200)
+
+    def test_the_footer_does_not_name_the_repository(self):
+        html = self.client.get("/hw/issues/").content.decode()
+        self.assertNotIn("github.com/BNLIF", html)
+        self.assertNotIn("Report an issue", html)
 
     def test_the_search_finds_words_and_says_when_nothing_matches(self):
         self._open(title="Varistor cracking", description="in the cold test")

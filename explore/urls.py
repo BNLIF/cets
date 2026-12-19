@@ -16,6 +16,7 @@ urlpatterns = [
     path("schedule/", views.explore_production_schedule_view, name="production_schedule"),   # #206: the P6 schedule as last uploaded (the Detector area's third page)
     path("schedule/upload/", views.explore_production_p6_view, name="production_p6"),   # #206: upload the P6 schedule
     path("issues/", views.explore_issues_view, name="issues"),   # #269 / #270: the technical issues as GitHub lists them, Open and Closed with filters — the Explorer's own tables, one list on every instance
+    path("issues/export.<str:fmt>", views.explore_issues_export_view, name="issues_export"),   # #272: the list as filtered, a .csv or .xlsx file
     path("issues/new/", views.explore_issue_edit_view, name="issue_new"),
     path("issues/preview/", views.explore_issue_preview_view, name="issue_preview"),   # #270: the Preview tab of a description's or a comment's box
     path("issues/<int:number>/", views.explore_issue_view, name="issue"),
