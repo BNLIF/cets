@@ -17,6 +17,8 @@
       .eh-find input:focus { outline: none; border-color: var(--accent); }
       /* under 1360px the nav and the search box make room for the prod / dev switch */
       @media (max-width: 1360px) { .eh-nav { gap: 16px; } .eh-find input { width: 140px; } }
+      /* under 1200px they make room for the menu's tenth item, Issues (#269) */
+      @media (max-width: 1200px) { .eh-nav { gap: 12px; } .eh-find input { width: 110px; } }
       .eh-find-menu { position: absolute; top: calc(100% + 6px); right: 0; width: 360px;
         max-height: 60vh; overflow: auto; background: var(--page); border: 1px solid var(--rule-hard);
         border-radius: var(--r-lg); box-shadow: 0 10px 30px rgba(0,0,0,.14); z-index: 60; padding: 4px; }
@@ -197,6 +199,7 @@
             <a class="eh-nav-item{% if active_nav == 'detector' %} active{% endif %}" href="{% url 'explore:hierarchy' %}">Hierarchy</a>
             <a class="eh-nav-item{% if active_nav == 'production' %} active{% endif %}" href="{% url 'explore:production_overview' %}">Production</a>
             <a class="eh-nav-item{% if active_nav == 'installation' %} active{% endif %}" href="{% url 'explore:installation_overview' %}">Installation</a>
+            <a class="eh-nav-item{% if active_nav == 'issues' %} active{% endif %}" href="{% url 'explore:issues' %}">Issues</a>
             <a class="eh-nav-item{% if active_nav == 'shipments' %} active{% endif %}" href="{% url 'explore:shipments' %}">Shipments</a>
             <a class="eh-nav-item{% if active_nav == 'cables' %} active{% endif %}" href="{% url 'explore:cable_dashboard' %}">Cables</a>
             <a class="eh-nav-item{% if active_nav == 'plots' %} active{% endif %}" href="{% url 'explore:plots' %}">Plots</a>
@@ -253,6 +256,7 @@
                     <a{% if active_nav == 'detector' %} class="active"{% endif %} href="{% url 'explore:hierarchy' %}">Hierarchy</a>
                     <a{% if active_nav == 'production' %} class="active"{% endif %} href="{% url 'explore:production_overview' %}">Production</a>
                     <a{% if active_nav == 'installation' %} class="active"{% endif %} href="{% url 'explore:installation_overview' %}">Installation</a>
+                    <a{% if active_nav == 'issues' %} class="active"{% endif %} href="{% url 'explore:issues' %}">Issues</a>
                     <a{% if active_nav == 'shipments' %} class="active"{% endif %} href="{% url 'explore:shipments' %}">Shipments</a>
                     <a{% if active_nav == 'cables' %} class="active"{% endif %} href="{% url 'explore:cable_dashboard' %}">Cables</a>
                     <a{% if active_nav == 'plots' %} class="active"{% endif %} href="{% url 'explore:plots' %}">Plots</a>

@@ -1,0 +1,51 @@
+{% extends 'explore/base.html' %}
+{% block title %}Issues · HWDB Explorer{% endblock %}
+
+{% block content %}
+{# #269 (Anselmo + Chao 2026-12-19): the technical issues — the Explorer's own list, the same on prod and dev — drawn with the production table's fold (ps-table, _production_tree_script.html): a detector's row, its consortia's (the production page's tables, in its order), their issues'; a folder's row counts what is under it; the resolved issues come with ?all=1 ("Show resolved"); New issue is any login's. Context: rows, n_open, n_done = issues.listing(), resolved. #}
+{% include "explore/_checklist_style.html" %}
+<style>
+  .is-page { padding: 26px 30px 56px; }
+  .is-head { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; margin: 0 0 16px; }
+  .is-head h1 { font-size: 1.35rem; color: var(--ink); margin: 0; }
+  .is-count { font-size: 13px; color: var(--dim); }
+  .is-acts { margin-left: auto; display: inline-flex; gap: 8px; }
+  .is-acts .es-btn { text-decoration: none; padding: 5px 13px; }
+  .is-flash { border-radius: var(--r-lg); padding: 10px 15px; font-size: 13px; margin-bottom: 14px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); }
+  .is-none { color: var(--dim); font-size: 13.5px; }
+  .is-table { width: 100%; }
+  .is-table .is-num { color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; margin-right: 7px; }
+  .is-table td.is-n { color: var(--dim); }
+  .is-table tr.is-done th.cl-rowlab a, .is-table tr.is-done td { color: var(--dim); }
+  .is-table td.is-date { font-variant-numeric: tabular-nums; color: var(--dim); }
+</style>
+
+<div class="is-page">
+  <div class="is-head">
+    <h1>Issues</h1>
+    <span class="is-count">{{ n_open }} open{% if n_done %} · {{ n_done }} resolved{% endif %}</span>
+    <span class="is-acts">{% if n_done %}<a class="es-btn quiet" href="{% url 'explore:issues' %}{% if not resolved %}?all=1{% endif %}">{% if resolved %}Hide resolved{% else %}Show resolved{% endif %}</a>{% endif %}<a class="es-btn quiet" href="{% url 'explore:issue_new' %}">New issue</a></span>
+  </div>
+  {% for m in messages %}<div class="is-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
+  {% if rows %}
+  <div class="tbl-scroll"><table class="cl-table cl-gridlines ps-table is-table" data-table="issues">
+    <thead><tr><th class="ps-ch">{% include "explore/_production_fold_icons.html" %}Issue</th><th>Impacts</th><th>Status</th><th>Responsible</th><th>Last change</th></tr></thead>
+    <tbody>
+    {% for r in rows %}<tr data-level="{{ r.level }}" data-t="{{ r.key }}" class="{% if r.folder %}ps-folder{% elif r.resolved %}is-done{% endif %}">
+      <th scope="row" class="cl-rowlab"{% if r.level %} style="padding-left:{% widthratio r.level 1 18 %}px;"{% endif %}><div class="ps-lab">{% if r.folder %}<button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button><span>{{ r.label }}</span>{% else %}<span class="ps-tog ps-tog-none"></span><span class="is-num">#{{ r.issue.pk }}</span><a href="{% url 'explore:issue' r.issue.pk %}">{{ r.issue.title }}</a>{% endif %}</div></th>
+      {% if r.folder %}<td class="cl-const is-n" colspan="4">{{ r.open }} open{% if r.done %} · {{ r.done }} resolved{% endif %}</td>
+      {% else %}<td class="cl-const">{{ r.issue.impacts|join:", "|default:"—" }}</td>
+      <td class="cl-const">{{ r.status }}</td>
+      <td class="cl-const">{{ r.issue.responsible|default:"—" }}</td>
+      <td class="cl-const is-date">{{ r.issue.updated_at|date:"Y-m-d" }}</td>{% endif %}
+    </tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% include "explore/_production_tree_script.html" %}
+  {% elif n_done %}
+  <p class="is-none">No open issues.</p>
+  {% else %}
+  <p class="is-none">No issues yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

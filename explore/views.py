@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 import requests
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_not_required
 from django.core.cache import cache
 from django.core.paginator import Paginator
@@ -39,7 +40,7 @@ from hwdb.fnal import flow
 from hwdb.fnal import session as fnal_session
 from hwdb.fnal.bearer import FnalLinkRequired, FnalUnavailable, mint_for, verify_link
 
-from . import (activity, cabling, charts, checklistforms, checklists, curation, events, p6,
+from . import (activity, cabling, charts, checklistforms, checklists, curation, events, issues, p6,
                execsummary, installation, itemsedit, labels, navigation, ops, parts, plotting, positions, production,
                scanning, sheetupload, shipdocs, spechistory, watches)
 from .auth import fnal_login_required, provision_and_login
@@ -48,7 +49,7 @@ from .hierarchy import sync_hierarchy, sync_system
 from .instances import instance_of, namespace_of
 from .models import (ChildMintSetting, ConsortiumTypeOverride, 
     ActivityEvent, BoxChecklist, ChecklistBookmark, ChecklistDraft, DetectorPositionItem, DetectorPositions, HierarchyNode,
-    InstallationMap, InstallationPlan, InstitutionPref, P6Activity, ProductionList, ProductionPlan, SheetJob, ShippingTypeOverride,
+    InstallationMap, InstallationPlan, InstitutionPref, Issue, P6Activity, ProductionList, ProductionPlan, SheetJob, ShippingTypeOverride,
     HierarchySyncState, HwdbComponentEvent, HwdbTestEvent, OrderContents, PackScan, ShipmentItem, TestDateSetting,
 )
 from .queries import (
@@ -519,6 +520,139 @@ def explore_production_p6_view(request):
                  f"P6 schedule uploaded: {name}, {up.n_rows} activities", actor=actor)
     messages.success(request, f"P6 schedule read — {up.n_rows} activities from {name}.")
     return redirect(back)
+
+
+def _issue_coordinator(request, refresh=False) -> bool:
+    """#268 (Chao 2026-12-19): a coordinator of the issues — a login holding
+    any ``*-coordinator`` role in HWDB, the roles that keep the production
+    tables (#259). Prod's roles whichever instance the page is on (mine):
+    the issues are one list, and dev's roles are given out to try things
+    with. Off the session's copy of the roles, HWDB asked only when there
+    is none, or to ``refresh`` it; an account whose roles cannot be read is
+    no coordinator — nothing behind this gate would refuse it."""
+    api = None
+    if refresh or not isinstance(request.session.get("hwdb_roles_prod"), list):
+        try:
+            api = FnalDbApiClient(settings.HWDB_PROFILES["prod"]["api"], mint_for(request))
+        except (FnalLinkRequired, FnalUnavailable):
+            return False
+    return any(is_coordinator(r.get("name")) for r in _my_roles(request, "prod", api, refresh=refresh) or [])
+
+
+def _issue_may(request, issue, need="") -> dict:
+    """What this login may do to the issue (``issues.may``). Its opener
+    needs no read of HWDB; a write about to be refused for want of
+    ``need`` ("edit", "status") has the roles read again first — the
+    session's copy may predate a grant."""
+    actor = activity.actor_of(request)
+    may = issues.may(issue, actor, False)
+    if not may["edit"]:
+        may = issues.may(issue, actor, _issue_coordinator(request))
+    if need and not may[need]:
+        may = issues.may(issue, actor, _issue_coordinator(request, refresh=True))
+    return may
+
+
+def _issue_or_404(number) -> Issue:
+    issue = Issue.objects.filter(pk=number).first()
+    if issue is None:
+        raise Http404("No such issue.")
+    return issue
+
+
+@login_not_required
+@fnal_login_required
+def explore_issues_view(request):
+    """#269 (Anselmo 2026-12-19: "a collapsable indented table, as we have
+    for the production table"; "Issues that are resolved could disappear by
+    default from the list, but can be seen by pressing a button"): the
+    issues, folded by detector and consortium — the resolved ones with
+    ``?all=1``. The same list on every instance."""
+    resolved = request.GET.get("all") == "1"
+    return render(request, "explore/issues.html", {
+        "active_nav": "issues",
+        "sidebar": navigation.sidebar_tree(instance_of(request), {}),
+        "side_hidden": True,
+        "resolved": resolved,
+        **issues.listing(resolved),
+    })
+
+
+@login_not_required
+@fnal_login_required
+def explore_issue_view(request, number):
+    """#269: an issue's page — its fields, the description, the links, the
+    statuses it took; Edit and the status select for those who may."""
+    issue = _issue_or_404(number)
+    return render(request, "explore/issue.html", {
+        "active_nav": "issues",
+        "sidebar": navigation.sidebar_tree(instance_of(request), {}),
+        "side_hidden": True,
+        "issue": issue,
+        "status": issues.STATUS_LABEL.get(issue.status, issue.status),
+        "resolved": issue.status not in issues.OPEN,
+        "consortium": issues.consortium_of(issue),
+        "history": issues.history(issue),
+        "statuses": issues.STATUSES,
+        "may": _issue_may(request, issue),
+    })
+
+
+@login_not_required
+@fnal_login_required
+def explore_issue_edit_view(request, number=None):
+    """#269: the form of an issue — a new one, any login's to open, or one
+    to edit, its opener's and a coordinator's. A form with something wrong
+    comes back as typed."""
+    issue = _issue_or_404(number) if number else None
+    if issue and not _issue_may(request, issue, "edit" if request.method == "POST" else "")["edit"]:
+        return HttpResponseForbidden("Editing an issue is for the login that opened it and for coordinators.")
+    # the production page's tables, by detector — and the issue's own, should it be there no longer
+    listed = issues.consortia()
+    if issue and issue.consortium not in {c["id"] for c in listed}:
+        listed.append(issues.consortium_of(issue, listed))
+    fields, error = None, ""
+    if request.method == "POST":
+        fields, error = issues.clean(request.POST, {c["id"] for c in listed})
+        if not error:
+            if issue:
+                for k, v in fields.items():
+                    setattr(issue, k, v)
+                issue.save()
+            else:
+                issue = issues.open_issue(fields, activity.actor_of(request))
+            return redirect(_rev(request, "explore:issue", [issue.pk]))
+    return render(request, "explore/issue_edit.html", {
+        "active_nav": "issues",
+        "sidebar": navigation.sidebar_tree(instance_of(request), {}),
+        "side_hidden": True,
+        "issue": issue,
+        "f": fields or issue or {},
+        "error": error,
+        "consortia": [(label, [c for c in listed if c["detector"] == det]) for det, label in issues.DETECTORS],
+        "impacts": issues.IMPACTS,
+        # the responsible's list: the logins the Explorer has seen, by FNAL username
+        "logins": sorted(u.removeprefix("fnal:") for u in get_user_model().objects
+                         .filter(username__startswith="fnal:").values_list("username", flat=True)),
+    })
+
+
+@login_not_required
+@fnal_login_required
+@require_POST
+def explore_issue_status_view(request, number):
+    """#269: set an issue's status, as of today — its opener's, its
+    responsible's and a coordinator's; resolving and reopening are status
+    changes like any other. Each is kept (``IssueEvent``)."""
+    issue = _issue_or_404(number)
+    if not _issue_may(request, issue, "status")["status"]:
+        return HttpResponseForbidden("An issue’s status is set by the login that opened it, its responsible and coordinators.")
+    status = request.POST.get("status")
+    if status not in issues.STATUS_LABEL:
+        messages.error(request, "Pick the status from the list.")
+    elif issues.set_status(issue, status, activity.actor_of(request)):
+        messages.success(request, f"Status set to {issues.STATUS_LABEL[status]}.")
+    return redirect(_rev(request, "explore:issue", [issue.pk]))
 
 
 def _kept_by_dependency(request, inst, tid=None) -> set[str]:

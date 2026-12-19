@@ -1063,3 +1063,48 @@ class P6Activity(models.Model):
 
     def __str__(self):
         return f"{self.activity_id} ({self.kind})"
+
+
+class Issue(models.Model):
+    """#268 / #269 (Anselmo + Chao 2026-12-19): a technical issue being
+    tracked — the Explorer's own record, not a copy of anything in HWDB, so
+    the database file's backup is its only one. Project-wide (not per
+    instance): the issues are the real detector's. Its number is its id;
+    nothing is deleted. ``status`` is the latest ``IssueEvent``'s, kept
+    here for the list; ``responsible`` is a name, and where it is a login's
+    FNAL username that login may set the status (``issues.may``)."""
+
+    title = models.CharField(max_length=200)
+    consortium = models.CharField(max_length=20)   # its group: a consortium type's id on prod, one of the production page's tables (Chao 2026-12-19) — its name and detector are the mirror's
+    impacts = models.JSONField(default=list, blank=True)   # of issues.IMPACTS
+    status = models.CharField(max_length=20)   # a key of issues.STATUSES
+    responsible = models.CharField(max_length=150, blank=True, default="")
+    description = models.TextField(blank=True, default="")   # Markdown
+    links = models.JSONField(default=list, blank=True)   # [{label, url}], as ProductionList's
+    opened_by = models.CharField(max_length=150)
+    opened_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["pk"]
+
+    def __str__(self):
+        return f"#{self.pk} {self.title}"
+
+
+class IssueEvent(models.Model):
+    """#269: a status an issue took — which, the date it holds from, who
+    entered it and when. One at the issue's opening and one per change, so
+    the history is whole for the Timeline (#271)."""
+
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name="events")
+    status = models.CharField(max_length=20)
+    date = models.DateField()
+    by = models.CharField(max_length=150)
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date", "at", "pk"]
+
+    def __str__(self):
+        return f"#{self.issue_id} {self.status} {self.date}"
