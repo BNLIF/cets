@@ -561,7 +561,7 @@ def _issue_or_404(number) -> Issue:
     return issue
 
 
-_ISSUE_KEYS = ("state", "c", "impact", "status", "who", "sort", "q")
+_ISSUE_KEYS = ("state", "c", "impact", "status", "who", "sort", "q", "g", "v")
 
 
 @login_not_required
@@ -569,14 +569,20 @@ _ISSUE_KEYS = ("state", "c", "impact", "status", "who", "sort", "q")
 def explore_issues_view(request):
     """#269 / #270 (Chao 2026-12-19: the pages "closely resemble the Github
     UI … The list issue page should be like github too, don't group it like
-    the production table"): the issues as GitHub lists them — Open and
-    Closed, a row an issue, and over them a search of the words and a menu
-    per filter: consortium, impact, status, responsible, and the order.
-    All of it in the address. The same list on every instance."""
+    the production table"): the issues as GitHub lists them — Open, Closed
+    and All, a row an issue, and over them a search of the words and a
+    menu per filter: consortium, impact, status, responsible, and the
+    order. #271: the same issues as a Timeline (``?v=timeline``) — a bar an
+    issue on a time axis, cut by the statuses it held — and Group, by
+    consortium, for either view (Chao: "a group by button/list which can
+    also be applied to the list view"). All of it in the address. The same
+    list on every instance."""
     q = {k: (request.GET.get(k) or "").strip() for k in _ISSUE_KEYS}
-    state = "closed" if q["state"] == "closed" else "open"
-    q["state"] = "" if state == "open" else "closed"   # open is the address without it
-    if q["status"] and (q["status"] in issues.OPEN) != (state == "open"):
+    state = q["state"] if q["state"] in ("closed", "all") else "open"
+    q["state"] = "" if state == "open" else state   # open is the address without it
+    q["v"] = "timeline" if q["v"] == "timeline" else ""
+    q["g"] = q["g"] if q["g"] in dict(issues.GROUPS) else ""
+    if q["status"] and state != "all" and (q["status"] in issues.OPEN) != (state == "open"):
         q["status"] = ""
     base = _rev(request, "explore:issues")
 
@@ -585,28 +591,37 @@ def explore_issues_view(request):
         return base + ("?" + urlencode(params) if params else "")
 
     def menu(key, title, options, toggle=True):
-        # a filter's menu: its options as links, the picked one ticked — and picking it again takes it off
+        # a menu: its options as links, the picked one ticked — and picking it again takes it off
         return {"title": title, "on": any(v and v == q[key] for v, _ in options),
                 "options": [{"label": label, "on": v == q[key], "url": url(**{key: "" if toggle and v == q[key] else v})}
-                          for v, label in options]}
+                            for v, label in options]}
 
     listed = issues.consortia()
+    found = issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed)
     return render(request, "explore/issues.html", {
         "active_nav": "issues",
         "sidebar": navigation.sidebar_tree(instance_of(request), {}),
         "side_hidden": True,
         "state": state,
+        "view": q["v"] or "list",
         "q": q["q"],
         "kept": [(k, q[k]) for k in _ISSUE_KEYS if k != "q" and q[k]],   # the search form's hidden fields
         "open_url": url(state="", status=""),
         "closed_url": url(state="closed", status=""),
-        "clear_url": base + ("?state=closed" if state == "closed" else "") if any(q[k] for k in ("c", "impact", "status", "who", "q")) else "",
-        "menus": [menu("c", "Consortium", [(c["id"], c["name"]) for c in listed]),
-                  menu("impact", "Impact", [(i, i) for i in issues.IMPACTS]),
-                  menu("status", "Status", [(k, label) for k, label, is_open in issues.STATUSES if is_open == (state == "open")]),
-                  menu("who", "Responsible", [(r, r) for r in issues.responsibles()]),
-                  menu("sort", "Sort", issues.SORTS, toggle=False)],
-        **issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed),
+        "all_url": url(state="all"),
+        "list_url": url(v=""),
+        "timeline_url": url(v="timeline"),
+        "clear_url": url(c="", impact="", status="", who="", q="") if any(q[k] for k in ("c", "impact", "status", "who", "q")) else "",
+        "filters": [menu("c", "Consortium", [(c["id"], c["name"]) for c in listed]),
+                    menu("impact", "Impact", [(i, i) for i in issues.IMPACTS]),
+                    menu("status", "Status", [(k, label) for k, label, is_open in issues.STATUSES
+                                              if state == "all" or is_open == (state == "open")]),
+                    menu("who", "Responsible", [(r, r) for r in issues.responsibles()])],
+        "arrange": [menu("g", "Group", issues.GROUPS), menu("sort", "Sort", issues.SORTS, toggle=False)],
+        "statuses": issues.STATUSES,
+        "chart": issues.timeline(found["rows"]) if q["v"] else None,
+        "groups": issues.grouped(found["rows"], q["g"], among=listed),
+        "n_open": found["n_open"], "n_closed": found["n_closed"],
     })
 
 

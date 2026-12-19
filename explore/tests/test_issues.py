@@ -1,8 +1,8 @@
-"""#268 / #269 / #270 (Anselmo + Chao 2026-12-19): the issues — a tracker
-of technical issues in the Explorer's own tables, GitHub's in shape and in
+"""#268 – #271 (Anselmo + Chao 2026-12-19): the issues — a tracker of
+technical issues in the Explorer's own tables, GitHub's in shape and in
 look: the rules (the statuses, who may do what, what a form may hold, a
-status with a past date), the list's rows and filters, the thread's lines,
-and the pages. No HWDB: a coordinator is told off the session's copy of
+status with a past date), the list's rows, filters and groups, the
+Timeline's bars, the thread's lines, and the pages. No HWDB: a coordinator is told off the session's copy of
 the login's roles, and the consortia — the production page's tables — are
 prod's mirror's.
 
@@ -200,13 +200,122 @@ class SearchTest(TestCase):
         got = issues.search(consortium=APA, status="understood")
         self.assertEqual((got["n_open"], got["n_closed"]), (1, 1))
 
+    def test_all_is_the_open_and_the_closed_and_takes_a_status_of_either(self):
+        self.assertEqual(self._nums("all"), [self.d.pk, self.c.pk, self.b.pk, self.a.pk])
+        self.assertEqual(self._nums("all", status="completed"), [self.c.pk])
+        self.assertEqual(self._nums("all", status="investigation"), [self.b.pk])
+
+    def test_how_long_an_issue_has_been_or_was_open_and_the_longest_first(self):
+        by = {r["issue"].pk: r["days"] for r in issues.search("all")["rows"]}
+        self.assertEqual((by[self.a.pk], by[self.c.pk]), (0, 38))            # c: opened 40 days ago, closed 2 days ago
+        e = self.b.events.first()
+        e.date = TODAY - timedelta(days=9)
+        e.save()
+        self.assertEqual(self._nums("all", sort="long"), [self.c.pk, self.b.pk, self.d.pk, self.a.pk])
+        self.assertEqual((issues.took(0), issues.took(59), issues.took(60), issues.took(400)), ("0 d", "59 d", "2 mo", "13 mo"))
+
+    def test_grouped_by_consortium_in_the_production_page_s_order(self):
+        rows = issues.search("all")["rows"]
+        self.assertEqual(issues.grouped(rows), [{"name": "", "rows": rows}])
+        self.assertEqual(issues.grouped([]), [])
+        got = issues.grouped(rows, "c")
+        self.assertEqual([(g["name"], [r["issue"].pk for r in g["rows"]]) for g in got],
+                         [("FD-HD HVS", [self.b.pk]), ("FD-HD APA", [self.c.pk, self.a.pk]), (CE, [self.d.pk])])
+        self.assertEqual(issues.grouped(rows, "nonsense"), [{"name": "", "rows": rows}])
+
     def test_the_order(self):
         self.assertEqual(self._nums(sort="old"), [self.a.pk, self.b.pk])
         issues.add(self.a, "u", text="latest word")
         self.assertEqual(self._nums(sort="updated"), [self.a.pk, self.b.pk])
         issues.add(self.b, "u", text="later still")
         self.assertEqual(self._nums(sort="updated"), [self.b.pk, self.a.pk])
-        self.assertEqual(issues.responsibles(), ["bo", "Bo"])
+        self.assertEqual(issues.responsibles(), ["Bo", "bo"])   # by name, the same name's spellings in one order always
+
+
+class TimelineTest(TestCase):
+    """#271: the bars. Today is the 16th of a month, so the axis starts 60 days back at a month's first day."""
+
+    def setUp(self):
+        _consortia()
+        self.today = date(2026, 12, 16)
+        self.t0 = date(2026, 10, 1)
+        self.span = (self.today - self.t0).days * 1.04
+
+    def _x(self, d) -> str:
+        return f"{(d - self.t0).days / self.span * 100:.2f}"
+
+    def _rows(self, state="all"):
+        rows = issues.search(state, sort="old", today=self.today)["rows"]
+        return rows, issues.timeline(rows, self.today)
+
+    def test_a_stretch_per_open_status_the_last_to_today(self):
+        i = issues.open_issue(_fields(), "u", day=date(2026, 10, 17))
+        issues.set_status(i, "investigation", "u", day=date(2026, 11, 6))
+        issues.set_status(i, "solution", "u", day=date(2026, 12, 1))
+        rows, chart = self._rows()
+        segs = rows[0]["bar"]["segs"]
+        self.assertEqual([(s["key"], s["x"], s["start"], s["end"]) for s in segs],
+                         [("discussion", self._x(date(2026, 10, 17)), True, False), ("investigation", self._x(date(2026, 11, 6)), False, False),
+                          ("solution", self._x(date(2026, 12, 1)), False, True)])
+        self.assertEqual(segs[0]["title"], "Needs discussion · Oct 17, 2026 – Nov 6, 2026 · 20 d")
+        self.assertEqual(segs[2]["title"], "Solution found · Dec 1, 2026 – today · 15 d")
+        # the stretches meet, and the last ends at today
+        self.assertAlmostEqual(float(segs[0]["x"]) + float(segs[0]["w"]), float(segs[1]["x"]), places=1)
+        self.assertAlmostEqual(float(segs[2]["x"]) + float(segs[2]["w"]), float(chart["today"]), places=1)
+        self.assertEqual((rows[0]["bar"]["marks"], rows[0]["bar"]["gaps"], rows[0]["took"]), ([], [], "open 2 mo"))
+        self.assertEqual((chart["median"], chart["n_closed"]), ("", 0))
+
+    def test_a_closing_is_a_mark_and_a_reopened_issue_goes_on_after_a_gap(self):
+        i = issues.open_issue(_fields(), "u", day=date(2026, 10, 5))
+        issues.set_status(i, "completed", "u", day=date(2026, 10, 25))
+        issues.set_status(i, "understood", "u", day=date(2026, 11, 14))
+        issues.set_status(i, "not_issue", "u", day=date(2026, 12, 4))
+        rows, chart = self._rows()
+        bar = rows[0]["bar"]
+        self.assertEqual([(s["key"], s["start"], s["end"]) for s in bar["segs"]], [("discussion", True, True), ("understood", True, True)])
+        self.assertEqual([(m["x"], m["state"], m["title"]) for m in bar["marks"]],
+                         [(self._x(date(2026, 10, 25)), "done", "Completed · Oct 25, 2026"), (self._x(date(2026, 12, 4)), "not", "Not an issue · Dec 4, 2026")])
+        self.assertEqual([(g["x"], g["title"]) for g in bar["gaps"]],
+                         [(self._x(date(2026, 10, 25)), "Completed · Oct 25, 2026 – Nov 14, 2026 · 20 d")])
+        # closed: from its opening to its last closing
+        self.assertEqual((rows[0]["took"], chart["median"], chart["n_closed"]), ("2 mo", "2 mo", 1))
+
+    def test_an_issue_opened_today_has_a_bar_and_a_status_held_for_no_day_none(self):
+        i = issues.open_issue(_fields(), "u", day=self.today)
+        j = issues.open_issue(_fields(), "u", day=date(2026, 11, 1))
+        issues.set_status(j, "investigation", "u", day=date(2026, 11, 1))                  # the same day as its opening
+        rows, _ = self._rows()
+        by = {r["issue"].pk: r for r in rows}
+        self.assertEqual([(s["key"], s["w"]) for s in by[i.pk]["bar"]["segs"]], [("discussion", "0.00")])
+        self.assertEqual([s["key"] for s in by[j.pk]["bar"]["segs"]], ["investigation"])
+        self.assertEqual(by[i.pk]["took"], "open 0 d")
+
+    def test_the_axis_a_line_a_month_from_the_first_issue_s_month_and_today_s(self):
+        issues.open_issue(_fields(), "u", day=date(2026, 10, 17))
+        _, chart = self._rows()
+        self.assertEqual(chart["ticks"], [{"x": "0.00", "label": "Oct 2026"}, {"x": self._x(date(2026, 11, 1)), "label": "Nov"},
+                                          {"x": self._x(date(2026, 12, 1)), "label": "Dec"}])
+        self.assertEqual(chart["today"], self._x(self.today))
+        self.assertEqual(chart["grid"].count("no-repeat"), 4)                               # today's line and the three months'
+        self.assertIsNone(issues.timeline([], self.today))
+        # over a long time the months keep their lines and the labels thin out: a quarter, then a year
+        issues.open_issue(_fields(), "u", day=date(2025, 2, 10))
+        _, chart = self._rows()
+        self.assertEqual([t["label"] for t in chart["ticks"] if t["label"]],
+                         ["Feb 2025", "Apr", "Jul", "Oct", "Jan 2026", "Apr", "Jul", "Oct"])
+        self.assertEqual(len(chart["ticks"]), 23)
+
+    def test_the_median_of_the_closed_rows(self):
+        for n in (10, 30, 100):
+            i = issues.open_issue(_fields(), "u", day=self.today - timedelta(days=n + 5))
+            issues.set_status(i, "completed", "u", day=self.today - timedelta(days=5))
+        issues.open_issue(_fields(), "u", day=self.today - timedelta(days=50))
+        _, chart = self._rows()
+        self.assertEqual((chart["median"], chart["n_closed"]), ("30 d", 3))
+        i = issues.open_issue(_fields(), "u", day=self.today - timedelta(days=75))
+        issues.set_status(i, "completed", "u", day=self.today - timedelta(days=5))
+        _, chart = self._rows()
+        self.assertEqual((chart["median"], chart["n_closed"]), ("50 d", 4))                # of 30 and 70
 
 
 class ThreadTest(TestCase):
@@ -294,7 +403,7 @@ class PagesTest(TestCase):
         a = self._open(title="Of HVS", responsible="bo")
         b = self._open(title="Of APA", consortium=APA, impacts=["Design"])
         html = self.client.get("/hw/issues/").content.decode()
-        for title in ("Consortium", "Impact", "Status", "Responsible", "Sort"):
+        for title in ("Consortium", "Impact", "Status", "Responsible", "Group", "Sort"):
             self.assertIn(f"<summary>{title}</summary>", html)
         self.assertIn(f'<a href="/hw/issues/?c={APA}"><span class="ck"></span>FD-HD APA</a>', html)
         self.assertIn('<a href="/hw/issues/?status=investigation"><span class="ck"></span>Under investigation</a>', html)
@@ -309,11 +418,73 @@ class PagesTest(TestCase):
         self.assertIn('<a href="/hw/issues/?sort=old" aria-current="true"><span class="ck">&#10003;</span>FD-HD APA</a>', html)
         self.assertIn(f'<a href="/hw/issues/?c={APA}&amp;impact=Design&amp;sort=old"><span class="ck"></span>Design</a>', html)
         self.assertIn(f'<a href="/hw/issues/?state=closed&amp;c={APA}&amp;sort=old">', html)  # the Closed tab keeps the filters
-        self.assertIn('<a class="gi-clear" href="/hw/issues/">', html)
+        self.assertIn('<a class="gi-clear" href="/hw/issues/?sort=old">', html)             # clearing keeps the order, the tab, the view
         self.assertIn('Open <span class="n">1</span>', html)
         self.assertIn(f'<input type="hidden" name="c" value="{APA}">', html)                 # the search keeps them too
         # a status of the other tab is dropped
         self.assertIn("Of HVS", self.client.get("/hw/issues/?status=completed").content.decode())
+
+    def test_all_lists_the_open_and_the_closed(self):
+        a, b = self._open(title="Open one"), self._open(title="Done one")
+        issues.set_status(b, "completed", "anselmo")
+        html = self.client.get("/hw/issues/").content.decode()
+        self.assertIn('<a href="/hw/issues/?state=all">All</a>', html)
+        html = self.client.get("/hw/issues/?state=all").content.decode()
+        self.assertIn("Open one", html)
+        self.assertIn("Done one", html)
+        self.assertIn('<a href="/hw/issues/?state=all" aria-current="true">All</a>', html)
+        self.assertEqual(html.count(" · closed on "), 1)                                     # the closed one's row alone
+        self.assertIn(">Completed</a>", html)                                                # every status in the menu
+        self.assertIn(">Under investigation</a>", html)
+
+    def test_group_by_consortium_puts_a_heading_over_each_in_the_list(self):
+        self._open(title="Of APA", consortium=APA)
+        self._open(title="Of HVS one")
+        self._open(title="Of HVS two")
+        html = self.client.get("/hw/issues/").content.decode()
+        self.assertIn('<a href="/hw/issues/?g=c"><span class="ck"></span>Consortium</a>', html)
+        self.assertNotIn('<div class="gi-grp">', html)
+        html = self.client.get("/hw/issues/?g=c").content.decode()
+        self.assertIn('<div class="gi-grp">FD-HD HVS <span class="n">2</span></div>', html)
+        self.assertIn('<div class="gi-grp">FD-HD APA <span class="n">1</span></div>', html)
+        self.assertLess(html.index("FD-HD HVS <span"), html.index("Of HVS two"))            # the production page's order, newest first within
+        self.assertLess(html.index("Of HVS two"), html.index("Of HVS one"))
+        self.assertLess(html.index("Of HVS one"), html.index("FD-HD APA <span"))
+        self.assertIn('<details class="gi-menu on"><summary>Group</summary>', html)
+        self.assertIn('<a href="/hw/issues/" aria-current="true"><span class="ck">&#10003;</span>Consortium</a>', html)   # picked again: off
+        self.assertNotIn('class="gi-clear"', html)                                           # a grouping is no filter
+
+    def test_the_timeline_draws_the_list_s_issues_as_bars(self):
+        a = self._open(title="Of HVS", responsible="bo")
+        b = self._open(title="Of APA", consortium=APA)
+        issues.set_status(a, "investigation", "anselmo")
+        issues.set_status(b, "completed", "anselmo")
+        html = self.client.get("/hw/issues/").content.decode()
+        self.assertIn('<span class="gi-view"><a href="/hw/issues/" aria-current="true">List</a><a href="/hw/issues/?v=timeline">Timeline</a></span>', html)
+        self.assertNotIn('<table class="gi-tl"', html)
+        html = self.client.get("/hw/issues/?v=timeline").content.decode()
+        self.assertIn('<a href="/hw/issues/?v=timeline" aria-current="true">Timeline</a>', html)
+        self.assertNotIn('class="gi-row"', html)
+        self.assertIn('<table class="gi-tl" style="--gi-grid: repeating-linear-gradient(', html)
+        self.assertIn(f'<span class="num">#{a.pk}</span><a href="/hw/issues/{a.pk}/" title="Of HVS">Of HVS</a>'
+                      '<span class="gi-av" title="Responsible: bo">BO</span>', html)
+        self.assertIn('<i class="gi-seg st-investigation start end" style="left:', html)
+        self.assertIn('<td class="gi-took">open 0 d</td>', html)
+        self.assertNotIn("Of APA", html)                                                     # the Open tab's issues
+        self.assertNotIn("Median time to close", html)
+        self.assertIn('<span><i class="gi-seg st-discussion"></i>Needs discussion</span>', html)   # the key
+        # the tabs, the menus and the search keep the view
+        self.assertIn('<a href="/hw/issues/?state=closed&amp;v=timeline">', html)
+        self.assertIn(f'<a href="/hw/issues/?c={APA}&amp;v=timeline">', html)
+        self.assertIn('<input type="hidden" name="v" value="timeline">', html)
+        html = self.client.get("/hw/issues/?state=all&v=timeline&g=c").content.decode()
+        self.assertIn('<tr class="gi-grp"><th colspan="3">FD-HD APA <span class="n">1</span></th></tr>', html)
+        self.assertIn('<span class="gi-mark" style="left:', html)
+        self.assertIn(f'title="Completed · {TODAY:%b} {TODAY.day}, {TODAY.year}"', html)
+        self.assertIn("Median time to close: <b>0 d</b> · 1 closed issue shown", html)
+        html = self.client.get(f"/hw/issues/?v=timeline&c={DAQ}&state=all").content.decode()   # nothing to draw
+        self.assertIn("<b>No results</b>", html)
+        self.assertNotIn('<table class="gi-tl"', html)
 
     def test_the_search_finds_words_and_says_when_nothing_matches(self):
         self._open(title="Varistor cracking", description="in the cold test")

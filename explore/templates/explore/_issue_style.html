@@ -17,12 +17,11 @@
   /* chips, GitHub's labels: an issue's status, its consortium, what it impacts */
   .gi-chip { display: inline-block; font-size: 12px; font-weight: 500; line-height: 18px; padding: 0 8px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; color: var(--body); background: var(--surface-2); }
   .gi-chip.cons { background: none; border-color: var(--rule-hard); color: var(--dim); }
-  .gi-chip.st-discussion { color: oklch(0.42 0.14 25); background: oklch(0.94 0.04 25); }
-  .gi-chip.st-investigation { color: oklch(0.42 0.11 65); background: oklch(0.94 0.06 80); }
-  .gi-chip.st-understood { color: oklch(0.40 0.09 200); background: oklch(0.94 0.04 200); }
-  .gi-chip.st-solution { color: oklch(0.40 0.11 150); background: oklch(0.94 0.05 150); }
-  .gi-chip.st-completed { color: oklch(0.42 0.15 300); background: oklch(0.94 0.04 300); }
-  .gi-chip.st-not_issue { color: var(--dim); background: var(--surface); border-color: var(--rule); }
+  /* a status' colour: the four open ones a ramp of one hue, light to dark as the issue nears its solution — told apart by lightness, so by a colour-blind reader too (checked: monotone, steps of 0.06 L and more, the light end 2:1 on the page) — a closing the state's purple or grey; the Timeline's stretches wear it, a chip has it as a dot before its word */
+  .st-discussion { --st: #84b9f3; } .st-investigation { --st: #338ced; } .st-understood { --st: #1b64be; } .st-solution { --st: #0e3d7e; }
+  .st-completed { --st: var(--gi-done); } .st-not_issue { --st: var(--dim); }
+  .gi-chip[class*=" st-"] { display: inline-flex; gap: 5px; align-items: center; background: var(--surface); border-color: var(--rule); color: var(--body); }
+  .gi-chip[class*=" st-"]::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--st); }
   .gi-av { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-bg); color: var(--accent-ink); font-size: 9.5px; font-weight: 700; letter-spacing: .02em; }
   .gi-av.big { width: 36px; height: 36px; font-size: 13px; }
   /* Markdown as it reads: a description, a comment, a preview */

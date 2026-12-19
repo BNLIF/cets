@@ -32,6 +32,8 @@ holding a ``*-coordinator`` role in HWDB — the views say who is one.
 
 from __future__ import annotations
 
+from datetime import date
+
 from django.db.models import Count, Max, Min, Q
 from django.utils import timezone
 
@@ -54,7 +56,8 @@ NEW = "discussion"
 
 IMPACTS = ["Design", "Production", "Shipping", "Installation"]
 DETECTORS = [("HD", "FD-HD"), ("VD", "FD-VD"), ("", "FD-HD and FD-VD")]   # the consortium list's headings, as the production page's HD / VD
-SORTS = [("", "Newest"), ("old", "Oldest"), ("updated", "Recently updated")]
+SORTS = [("", "Newest"), ("old", "Oldest"), ("updated", "Recently updated"), ("long", "Longest")]
+GROUPS = [("c", "Consortium")]   # the list's and the Timeline's "Group" (Chao 2026-12-19: "a group by button/list which can also be applied to the list view")
 
 
 def state_of(status: str) -> str:
@@ -183,15 +186,25 @@ def _stat(status: str) -> dict:
     return {"key": status, "label": STATUS_LABEL.get(status, status), "state": state_of(status)}
 
 
+def took(days: int) -> str:
+    """A length of time as the Timeline says it: days under two months,
+    months after."""
+    return f"{days} d" if days < 60 else f"{round(days / 30.44)} mo"
+
+
 def search(state: str = "open", consortium: str = "", impact: str = "", status: str = "", who: str = "",
-           text: str = "", sort: str = "", among: list[dict] | None = None) -> dict:
-    """The list: the issues of ``state`` ("open", "closed") that pass the
-    filters — a consortium's id, an impact, a status, a responsible, words
-    of the title or the description — newest first, or ``sort`` "old" /
-    "updated". ``n_open`` / ``n_closed`` count what passes the filters in
-    each state, the status aside (it belongs to one of the two). A row:
-    the issue, its status and consortium, its comments' count, the day it
-    was opened (its first line's) and the day of its latest status."""
+           text: str = "", sort: str = "", among: list[dict] | None = None, today=None) -> dict:
+    """The list: the issues of ``state`` ("open", "closed", "all") that
+    pass the filters — a consortium's id, an impact, a status, a
+    responsible, words of the title or the description — newest first, or
+    ``sort`` "old" / "updated" / "long" (the longest open first: from its
+    opening to its closing, or to today). ``n_open`` / ``n_closed`` count
+    what passes the filters in each state, the status aside (it belongs to
+    one of the two). A row: the issue, its status and consortium (``cid``
+    its id), its comments' count, the day it was opened (its first line's)
+    and the day of its latest status, and ``days``, how long it has been
+    or was open."""
+    today = today or timezone.localdate()
     names = {c["id"]: c["name"] for c in (consortia() if among is None else among)}
     comments = Count("events", filter=~Q(events__text=""))
     found = Issue.objects.annotate(n_comments=comments, opened_on=Min("events__date"),
@@ -207,16 +220,107 @@ def search(state: str = "open", consortium: str = "", impact: str = "", status: 
             continue
         its = "open" if i.status in OPEN else "closed"
         n[its] += 1
-        if its == state and (not status or i.status == status):
-            rows.append({"issue": i, "status": _stat(i.status), "consortium": names.get(i.consortium, i.consortium)})
-    rows.sort(key={"old": lambda r: r["issue"].pk, "updated": lambda r: -r["issue"].updated_at.timestamp()}
-              .get(sort, lambda r: -r["issue"].pk))
+        if state in (its, "all") and (not status or i.status == status):
+            rows.append({"issue": i, "status": _stat(i.status), "cid": i.consortium, "consortium": names.get(i.consortium, i.consortium),
+                         "days": ((today if its == "open" else i.status_on) - i.opened_on).days})
+    rows.sort(key={"old": lambda r: r["issue"].pk, "updated": lambda r: -r["issue"].updated_at.timestamp(),
+                   "long": lambda r: (-r["days"], -r["issue"].pk)}.get(sort, lambda r: -r["issue"].pk))
     return {"rows": rows, "n_open": n["open"], "n_closed": n["closed"]}
+
+
+def grouped(rows: list[dict], by: str = "", among: list[dict] | None = None) -> list[dict]:
+    """The rows under headings — ``by`` "c": a consortium each, in the
+    production page's order (one no longer there last), the rows keeping
+    their order within. Not grouped, one group of no name."""
+    if by != "c":
+        return [{"name": "", "rows": rows}] if rows else []
+    order = [c["id"] for c in (consortia() if among is None else among)]
+    found: dict = {}
+    for r in rows:
+        found.setdefault(r["cid"], []).append(r)
+    return [{"name": found[c][0]["consortium"], "rows": found[c]}
+            for c in order + sorted(set(found) - set(order)) if c in found]
+
+
+def timeline(rows: list[dict], today=None) -> dict | None:
+    """#271 (Anselmo 2026-12-19: "a timeline indicating the evolution of
+    the status. I'm sure reviewers would love seeing how much time it takes
+    to resolve particular issues"): the rows drawn on a time axis — each
+    gains ``bar``, every place a percentage written out ("12.50"):
+
+    - ``segs``, the stretches it was open in — one per status held, from
+      the day it took it to the day of the next, the last to today —
+      ``{key, x, w, title}``, ``start`` on the first of a run and ``end``
+      on the one a closing or today ends;
+    - ``gaps``, the stretches it was closed in before being reopened;
+    - ``marks``, its closings — ``{x, state, title}``, the state's icon;
+
+    and ``took``, how long it has been or was open, as the column says
+    it. Returns the axis: ``ticks`` (a line a month, ``label`` on those
+    that have room for one), ``today`` and ``grid``, the lines behind every
+    row as one CSS background; ``median``, the middle time of the closed
+    rows, and ``n_closed`` — None for no rows."""
+    if not rows:
+        return None
+    today = today or timezone.localdate()
+    t0 = min(r["issue"].opened_on for r in rows).replace(day=1)
+    span = max((today - t0).days, 20) * 1.04   # a little room after today
+
+    def x(d) -> float:
+        return (d - t0).days / span * 100
+
+    def pc(v: float) -> str:
+        return f"{v:.2f}"
+
+    def day(d) -> str:
+        return f"{d:%b} {d.day}, {d.year}"
+
+    events: dict = {}
+    for e in IssueEvent.objects.filter(issue__in=[r["issue"].pk for r in rows]).exclude(status=""):
+        events.setdefault(e.issue_id, []).append(e)
+    closed = []
+    for r in rows:
+        its = events.get(r["issue"].pk, [])
+        bar = {"segs": [], "gaps": [], "marks": []}
+        start = True   # the next stretch begins a run: the issue's first, or the first after a closing
+        for e, nxt in zip(its, its[1:] + [None]):
+            end = nxt.date if nxt else today
+            label = STATUS_LABEL.get(e.status, e.status)
+            if e.status in OPEN:
+                if end > e.date or nxt is None:   # a status held for no day is passed over — but an issue opened today has its bar
+                    bar["segs"].append({"key": e.status, "x": pc(x(e.date)), "w": pc(x(end) - x(e.date)),
+                                        "start": start, "end": nxt is None or nxt.status not in OPEN,
+                                        "title": f"{label} · {day(e.date)} – {'today' if nxt is None else day(end)} · {took((end - e.date).days)}"})
+                    start = False
+            else:
+                start = True
+                bar["marks"].append({"x": pc(x(e.date)), "state": state_of(e.status), "title": f"{label} · {day(e.date)}"})
+                if nxt is not None and end > e.date:
+                    bar["gaps"].append({"x": pc(x(e.date)), "w": pc(x(end) - x(e.date)),
+                                        "title": f"{label} · {day(e.date)} – {day(end)} · {took((end - e.date).days)}"})
+        is_open = r["issue"].status in OPEN
+        if not is_open:
+            closed.append(r["days"])
+        r["bar"] = bar
+        r["took"] = ("open " if is_open else "") + took(r["days"])
+    # a line at every month's first day; a label where there is room: every month to a year, then every quarter, then every year
+    months, d = [], t0
+    while d <= today:
+        months.append(d)
+        d = date(d.year + d.month // 12, d.month % 12 + 1, 1)
+    step = 1 if len(months) <= 13 else 3 if len(months) <= 40 else 12
+    ticks = [{"x": pc(x(m)), "label": (f"{m:%b}" + (f" {m.year}" if m.month == 1 or i == 0 else ""))
+              if (m.month - 1) % step == 0 or i == 0 and step < 12 else ""} for i, m in enumerate(months)]
+    lines = [f"repeating-linear-gradient(to bottom, var(--dim) 0 4px, transparent 4px 7px) {pc(x(today))}% 0 / 1.5px 100% no-repeat"]
+    lines += [f"linear-gradient(var(--rule), var(--rule)) {t['x']}% 0 / 1px 100% no-repeat" for t in ticks]
+    closed.sort()
+    return {"ticks": ticks, "today": pc(x(today)), "grid": ", ".join(lines), "n_closed": len(closed),
+            "median": took(closed[len(closed) // 2] if len(closed) % 2 else (closed[len(closed) // 2 - 1] + closed[len(closed) // 2]) // 2) if closed else ""}
 
 
 def responsibles() -> list[str]:
     """The responsibles in use, for the list's filter — by name."""
-    return sorted({r for r in Issue.objects.values_list("responsible", flat=True) if r}, key=str.lower)
+    return sorted({r for r in Issue.objects.values_list("responsible", flat=True) if r}, key=lambda r: (r.lower(), r))
 
 
 def thread(issue: Issue) -> dict:
