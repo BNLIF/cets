@@ -150,13 +150,6 @@
         .ex-side-instance > * { flex: 1; text-align: center; padding: 6px 0; }
       }
 
-      /* shared footer (all explorer pages) */
-      .eh-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
-        gap: 6px 14px; padding: 18px 30px; font-size: 12px; color: var(--faint);
-        border-top: 1px solid var(--rule); }
-      .eh-foot a { color: var(--accent-ink); text-decoration: none; }
-      .eh-foot a:hover { text-decoration: underline; }
-      .eh-foot .sep { color: var(--rule-hard); }
     </style>
     <script src="https://unpkg.com/htmx.org@1.9.5"></script>
     {# The account menu is a popover: a browser without the attribute (Safari before 17, Firefox before 125) gets the polyfill, nobody else loads it. #}
@@ -277,12 +270,6 @@
             </div>
         </div>
     </main>
-
-    <footer class="eh-foot">
-        <span>HWDB Explorer · a fast mirror of the DUNE Hardware Database</span>
-        <span class="sep">·</span>
-        <a href="https://github.com/BNLIF/cets/issues/new" target="_blank" rel="noopener">Report an issue &#x2197;</a>
-    </footer>
 
     <script>
     // Sidebar tree folders: restore the shared expansion state, record
