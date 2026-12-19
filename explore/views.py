@@ -718,6 +718,7 @@ def explore_issue_edit_view(request, number=None):
         "f": fields or issue or {},
         "error": error,
         "consortia": [(label, [c for c in listed if c["detector"] == det]) for det, label in issues.DETECTORS],
+        "other": issues.OTHER,   # #273: for an issue that is no production table's
         "impacts": issues.IMPACTS,
         # the responsible's list: the logins the Explorer has seen, by FNAL username
         "logins": sorted(u.removeprefix("fnal:") for u in get_user_model().objects
@@ -780,6 +781,32 @@ def explore_issue_comment_edit_view(request, number, event_id):
     else:
         issues.edit_comment(event, request.POST.get("text"))
     return redirect(_rev(request, "explore:issue", [issue.pk]) + f"#e{event.pk}")
+
+
+@login_not_required
+@fnal_login_required
+@require_POST
+def explore_issue_date_view(request, number, event_id):
+    """#273 (Chao 2026-12-19: "the creator/responsible person can also edit
+    the dates later"): move a status line of an issue's thread — its
+    opening too — to another day, today or before. Theirs who set the
+    status: its opener, its responsible, a coordinator."""
+    issue = _issue_or_404(number)
+    event = issue.events.filter(pk=event_id).exclude(status="").first()
+    if event is None:
+        raise Http404("No such status.")
+    back = _rev(request, "explore:issue", [issue.pk])
+    if not _issue_may(request, issue, "status")["status"]:
+        return HttpResponseForbidden("A status’ date is changed by the login that opened the issue, its responsible and coordinators.")
+    try:
+        day = datetime.strptime((request.POST.get("date") or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        day = None
+    if day is None or day > timezone.localdate():
+        messages.error(request, "A status is dated today or before.")
+        return redirect(back)
+    issues.set_date(event, day)
+    return redirect(f"{back}#e{event.pk}")
 
 
 @login_not_required

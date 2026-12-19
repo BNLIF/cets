@@ -2,7 +2,7 @@
 {% block title %}{% if issue %}Edit #{{ issue.pk }}{% else %}New issue{% endif %} · Issues · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #269 / #270 (Anselmo + Chao 2026-12-19): the form of an issue, laid out as GitHub's — a new one (any login) or one being edited (its opener, a coordinator): the title and the description (Write / Preview) in the main column, the fields beside — the consortium, one of the production page's tables offered by detector (Chao 2026-12-19); the impacts; the responsible, a name, and a login's FNAL username there lets that login set the status; the links, a label and an address per line, as the production table's. f is the issue, or the form as typed when something was wrong with it (error). The status is not here: it is set from the issue's page, each change kept. #}
+{# #269 / #270 (Anselmo + Chao 2026-12-19): the form of an issue, laid out as GitHub's — a new one (any login) or one being edited (its opener, a coordinator): the title and the description (Write / Preview) in the main column, the fields beside — the consortium, one of the production page's tables offered by detector, or Others (Chao 2026-12-19); the impacts; the responsible, a name, and a login's FNAL username there lets that login set the status; the links, a label and an address per line, as the production table's. f is the issue, or the form as typed when something was wrong with it (error). The status is not here: it is set from the issue's page, each change kept. #}
 {% include "explore/_issue_style.html" %}
 <style>
   .gi-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 10px; }
@@ -37,7 +37,7 @@
         <div class="gi-foot"><a class="gi-btn" href="{% if issue %}{% url 'explore:issue' issue.pk %}{% else %}{% url 'explore:issues' %}{% endif %}">Cancel</a><button type="submit" class="gi-btn">{% if issue %}Save{% else %}Create{% endif %}</button></div>
       </div>
       <aside class="gi-aside">
-        <section><h3><label for="gi-cons">Consortium</label></h3><select id="gi-cons" name="consortium" required><option value=""></option>{% for label, found in consortia %}{% if found %}<optgroup label="{{ label }}">{% for c in found %}<option value="{{ c.id }}"{% if c.id == f.consortium %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}</select></section>
+        <section><h3><label for="gi-cons">Consortium</label></h3><select id="gi-cons" name="consortium" required><option value=""></option>{% for label, found in consortia %}{% if found %}<optgroup label="{{ label }}">{% for c in found %}<option value="{{ c.id }}"{% if c.id == f.consortium %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}<option value="{{ other.id }}"{% if other.id == f.consortium %} selected{% endif %}>{{ other.name }}</option></select></section>
         <section><h3>Impacts</h3><div class="gi-checks">{% for i in impacts %}<label><input type="checkbox" name="impacts" value="{{ i }}"{% if i in f.impacts %} checked{% endif %}> {{ i }}</label>{% endfor %}</div></section>
         <section><h3><label for="gi-resp">Responsible</label></h3><input type="text" id="gi-resp" name="responsible" maxlength="150" value="{{ f.responsible }}" list="gi-logins" placeholder="FNAL username, or a name" title="A login’s FNAL username lets that login set the status" autocomplete="off"><datalist id="gi-logins">{% for u in logins %}<option value="{{ u }}">{% endfor %}</datalist></section>
         <section id="gi-links"><h3>Links</h3>

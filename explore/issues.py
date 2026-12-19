@@ -69,16 +69,21 @@ def state_of(status: str) -> str:
     return "open" if status in OPEN else "not" if status == "not_issue" else "done"
 
 
+# #273 (Chao 2026-12-19: "For issues not in the consortium, you can create an 'others' category"): the choice after the
+# production page's tables, for an issue that is none of theirs — the talk's DSS one; of no detector
+OTHER = {"id": "other", "name": "Others", "detector": None}
+
+
 def consortia() -> list[dict]:
     """The production page's tables — prod's consortium types in that
     page's order, each ``{id, name, detector}`` off the mirror as the page
     reads them (a type the mirror lacks goes by its id, under no
-    detector)."""
+    detector) — and Others after them."""
     ids = curation.consortium_types("prod")
     nodes = {n.part_type_id: n for n in HierarchyNode.for_instance("prod")
              .filter(level=HierarchyNode.LEVEL_TYPE, part_type_id__in=ids)}
     return [{"id": t, "name": (nodes[t].name if t in nodes else "") or t,
-             "detector": production.detector_of(nodes[t].full_name) if t in nodes else ""} for t in ids]
+             "detector": production.detector_of(nodes[t].full_name) if t in nodes else ""} for t in ids] + [dict(OTHER)]
 
 
 def consortium_of(issue: Issue, among: list[dict] | None = None) -> dict:
@@ -163,6 +168,22 @@ def open_issue(fields: dict, actor: str, status: str = NEW, day=None) -> Issue:
     issue = Issue.objects.create(opened_by=actor, status=status, **fields)
     IssueEvent.objects.create(issue=issue, status=status, date=day or timezone.localdate(), by=actor)
     return issue
+
+
+def set_date(event: IssueEvent, day) -> bool:
+    """#273 (Chao 2026-12-19: "the creator/responsible person can also edit
+    the dates later"): move a status line — the opening's too — to another
+    day; False when the line has no status, or the day is its own. A
+    comment that came with the status goes with it. The issue's status
+    follows: its latest by date."""
+    if not event.status or day == event.date:
+        return False
+    event.date = day
+    event.save()
+    issue = event.issue
+    issue.status = issue.events.exclude(status="").last().status
+    issue.save()
+    return True
 
 
 def edit_comment(event: IssueEvent, text: str) -> bool:
@@ -321,6 +342,58 @@ def timeline(rows: list[dict], today=None) -> dict | None:
             "median": took(closed[len(closed) // 2] if len(closed) % 2 else (closed[len(closed) // 2 - 1] + closed[len(closed) // 2]) // 2) if closed else ""}
 
 
+IMPORT_COLUMNS = ["consortium", "title", "impacts", "status", "responsible", "description", "links"]
+
+
+def read_import(rows: list[dict], among: list[dict] | None = None) -> tuple[list[dict], list[str]]:
+    """#273: a file's rows (one per ``IMPORT_COLUMNS``, as ``csv.DictReader``
+    gives them) as issues to open — each ``{fields, status}`` — and what is
+    wrong with the file, a line per fault, the row's number first. The
+    consortium is a production table's name as that page has it, or
+    Others; the impacts are parted by "/" or ","; the status is its label,
+    Needs discussion when left empty; a link is "label | address", one a
+    line (or parted by ";"), the label optional."""
+    by_name = {c["name"].lower(): c["id"] for c in (consortia() if among is None else among)}
+    by_label = {label.lower(): k for k, label, _ in STATUSES} | {k: k for k, _, _ in STATUSES}
+    out, errors = [], []
+    for n, raw in enumerate(rows, start=2):   # the file's line: the header is the first
+        row = {k: (raw.get(k) or "").strip() for k in IMPORT_COLUMNS}
+        impacts = [w.strip() for w in row["impacts"].replace("/", ",").split(",") if w.strip()]
+        links = []
+        for part in row["links"].replace(";", "\n").splitlines():
+            if part.strip():
+                label, _, url = part.rpartition("|")
+                links.append({"label": label.strip(), "url": url.strip()})
+        fields = {"title": " ".join(row["title"].split())[:200], "consortium": by_name.get(row["consortium"].lower(), ""),
+                  "impacts": [i for i in IMPACTS if i in impacts], "responsible": row["responsible"][:150],
+                  "description": row["description"].replace("\r\n", "\n"), "links": production.normalize_links(links)}
+        status = by_label.get(row["status"].lower(), "") if row["status"] else NEW
+        for wrong, why in ((not fields["title"], "no title"),
+                           (not fields["consortium"], f"no consortium named {row['consortium']!r} — one of: {', '.join(sorted(by_name))}"),
+                           (len(fields["impacts"]) != len(impacts), f"an impact that is none of {', '.join(IMPACTS)}"),
+                           (not status, f"no status {row['status']!r}"),
+                           (len(fields["links"]) != len(links), "a link that does not start with http:// or https://")):
+            if wrong:
+                errors.append(f"line {n}: {why}")
+        out.append({"fields": fields, "status": status})
+    return out, errors
+
+
+def import_issues(found: list[dict], actor: str, day) -> tuple[int, int]:
+    """#273: open the issues ``read_import`` found, each by ``actor`` as of
+    ``day`` with its status — those opened, and those passed over because
+    their consortium has an issue of that title already (so a file read
+    twice adds nothing)."""
+    opened = skipped = 0
+    for f in found:
+        if Issue.objects.filter(consortium=f["fields"]["consortium"], title__iexact=f["fields"]["title"]).exists():
+            skipped += 1
+        else:
+            open_issue(f["fields"], actor, status=f["status"], day=day)
+            opened += 1
+    return opened, skipped
+
+
 EXPORT_COLUMNS = ["Number", "Title", "Consortium", "Detector", "Impacts", "Status", "State", "Responsible", "Opened by", "Opened", "Closed",
                   "Days open", "Comments", "Links", "Description"]
 THREAD_COLUMNS = ["Issue", "Date", "Entered", "By", "Status", "Comment"]
@@ -399,8 +472,8 @@ def responsibles() -> list[str]:
 
 def thread(issue: Issue) -> dict:
     """The issue's thread for its page: ``opened`` — its first line, the
-    one its opening wrote (who, the day, its status when not a new
-    issue's) — and ``lines``, the rest in order of date. A line has its
+    one its opening wrote (the line, who, the day, its status when not a
+    new issue's) — and ``lines``, the rest in order of date. A line has its
     comment (``text``, ``edited_at``) or what is left of one
     (``deleted_by``, ``deleted_at``), and its status with what it did —
     ``verb``: "closed" from an open status to a resolved one, "reopened"
@@ -421,6 +494,6 @@ def thread(issue: Issue) -> dict:
         if timezone.localtime(e.at).date() != e.date:
             line["late"] = timezone.localtime(e.at).date()
         lines.append(line)
-    return {"opened": {"by": first.by, "date": first.date, "status": _stat(first.status) if first.status != NEW else None,
+    return {"opened": {"event": first, "by": first.by, "date": first.date, "status": _stat(first.status) if first.status != NEW else None,
                        "late": timezone.localtime(first.at).date() if timezone.localtime(first.at).date() != first.date else None},
             "lines": lines, "n_comments": sum(1 for e in events if e.text)}

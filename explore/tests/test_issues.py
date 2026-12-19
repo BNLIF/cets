@@ -1,8 +1,9 @@
-"""#268 – #272 (Anselmo + Chao 2026-12-19): the issues — a tracker of
+"""#268 – #273 (Anselmo + Chao 2026-12-19): the issues — a tracker of
 technical issues in the Explorer's own tables, GitHub's in shape and in
 look: the rules (the statuses, who may do what, what a form may hold, a
 status with a past date), the list's rows, filters and groups, the
-Timeline's bars, the export, the thread's lines, and the pages. No HWDB: a coordinator is told off the session's copy of
+Timeline's bars, the export, the import from a file, the thread's lines,
+and the pages. No HWDB: a coordinator is told off the session's copy of
 the login's roles, and the consortia — the production page's tables — are
 prod's mirror's.
 
@@ -128,6 +129,22 @@ class RulesTest(TestCase):
         self.assertFalse(issues.edit_comment(c, "back"))
         self.assertEqual(i.events.count(), 2)
 
+    def test_a_status_line_s_date_is_changed_afterwards_and_the_issue_s_status_follows(self):
+        i = issues.open_issue(_fields(), "anselmo", day=TODAY - timedelta(days=30))
+        issues.set_status(i, "solution", "anselmo", day=TODAY - timedelta(days=10))
+        c = issues.add(i, "bo", text="a word")
+        first, second = i.events.all()[:2]
+        self.assertFalse(issues.set_date(first, TODAY - timedelta(days=30)))        # its own day
+        self.assertFalse(issues.set_date(c, TODAY - timedelta(days=3)))             # a comment alone is of the day it was written
+        self.assertTrue(issues.set_date(first, TODAY - timedelta(days=45)))
+        self.assertEqual(i.events.first().date, TODAY - timedelta(days=45))
+        self.assertEqual(issues.search(state="all")["rows"][0]["issue"].opened_on, TODAY - timedelta(days=45))
+        # the opening moved after the later status: the issue's status is the opening's again
+        self.assertTrue(issues.set_date(first, TODAY - timedelta(days=2)))
+        self.assertEqual(Issue.objects.get(pk=i.pk).status, "discussion")
+        self.assertTrue(issues.set_date(second, TODAY))
+        self.assertEqual(Issue.objects.get(pk=i.pk).status, "solution")
+
     def test_the_form(self):
         f, err = issues.clean(_post(title="  Shorts   in APA  ", impacts=["Shipping", "Design", "Cost"], responsible=" bo ",
                                     description="one\r\ntwo\r\n", link_label=["Talk", ""], link_url=["https://indico.example/1", ""]), {HVS})
@@ -146,7 +163,9 @@ class RulesTest(TestCase):
         _node("Z00100600001", instance="dev", system_id=6, component_type_name="FD-HD PDS", full_name="Z.Sandbox.FD-HD PDS")
         ConsortiumTypeOverride.objects.create(instance="dev", part_type_id="Z00100600001")   # dev's tables are not the issues'
         self.assertEqual(issues.consortia(), [{"id": HVS, "name": "FD-HD HVS", "detector": "HD"}, {"id": APA, "name": "FD-HD APA", "detector": "HD"},
-                                              {"id": DAQ, "name": "FD DAQ", "detector": ""}, {"id": PDS, "name": "FD-VD PDS", "detector": "VD"}])
+                                              {"id": DAQ, "name": "FD DAQ", "detector": ""}, {"id": PDS, "name": "FD-VD PDS", "detector": "VD"},
+                                              {"id": "other", "name": "Others", "detector": None}])     # and Others after them (#273)
+        self.assertEqual(issues.consortium_of(issues.open_issue(_fields(consortium="other"), "u"))["name"], "Others")
         i = issues.open_issue(_fields(consortium=PDS), "u")
         self.assertEqual(issues.consortium_of(i), {"id": PDS, "name": "FD-VD PDS", "detector": "VD"})
         i.consortium = CE
@@ -223,6 +242,14 @@ class SearchTest(TestCase):
                          [("FD-HD HVS", [self.b.pk]), ("FD-HD APA", [self.c.pk, self.a.pk]), (CE, [self.d.pk])])
         self.assertEqual(issues.grouped(rows, "nonsense"), [{"name": "", "rows": rows}])
 
+    def test_others_is_a_group_after_the_production_page_s_and_of_no_detector(self):
+        o = issues.open_issue(_fields(title="DSS material", consortium="other"), "u")
+        rows = issues.search("all")["rows"]
+        self.assertEqual([g["name"] for g in issues.grouped(rows, "c")], ["FD-HD HVS", "FD-HD APA", "Others", CE])
+        self.assertEqual(self._nums(consortium="other"), [o.pk])
+        row = [r for r in issues.export_rows(rows) if r[0] == o.pk][0]
+        self.assertEqual((row[2], row[3]), ("Others", ""))
+
     def test_the_order(self):
         self.assertEqual(self._nums(sort="old"), [self.a.pk, self.b.pk])
         issues.add(self.a, "u", text="latest word")
@@ -290,6 +317,80 @@ class ExportTest(TestCase):
         th = wb["Thread"]
         self.assertEqual([c.value for c in th[1]], issues.THREAD_COLUMNS)
         self.assertEqual((th.max_row, th["F3"].value), (6, "seen twice"))
+
+
+class ImportTest(TestCase):
+    """#273: issues opened from a file, as of a day."""
+
+    ROWS = [{"consortium": "FD-HD APA", "title": "APA  grounding", "impacts": "Design", "status": "Almost understood", "responsible": "",
+             "description": "Large floating metal pieces.", "links": "Tie bar | https://edms.example/1\nhttps://edms.example/2"},
+            {"consortium": "fd daq", "title": "Fibre planning", "impacts": "Design / Production", "status": "", "links": ""},
+            {"consortium": "Others", "title": "Several, including material", "impacts": "Design", "status": "completed", "description": ""}]
+
+    def setUp(self):
+        _consortia()
+
+    def test_a_file_s_rows_as_issues(self):
+        found, errors = issues.read_import(self.ROWS)
+        self.assertEqual(errors, [])
+        self.assertEqual(found[0], {"status": "understood", "fields": {
+            "title": "APA grounding", "consortium": APA, "impacts": ["Design"], "responsible": "", "description": "Large floating metal pieces.",
+            "links": [{"label": "Tie bar", "url": "https://edms.example/1"}, {"label": "", "url": "https://edms.example/2"}]}})
+        self.assertEqual((found[1]["status"], found[1]["fields"]["consortium"], found[1]["fields"]["impacts"]), ("discussion", DAQ, ["Design", "Production"]))
+        self.assertEqual((found[2]["status"], found[2]["fields"]["consortium"]), ("completed", "other"))
+
+    def test_every_fault_is_listed_with_its_line(self):
+        _, errors = issues.read_import([{"consortium": "DSS", "title": "x", "status": "Almost completed", "impacts": "Cost"},
+                                        {"consortium": "FD DAQ", "title": " ", "links": "ftp://x"}])
+        self.assertEqual(len(errors), 5)
+        self.assertTrue(errors[0].startswith("line 2: no consortium named 'DSS' — one of: fd daq, fd-hd apa, fd-hd hvs, fd-vd pds, others"))
+        self.assertEqual(errors[1:], ["line 2: an impact that is none of Design, Production, Shipping, Installation", "line 2: no status 'Almost completed'",
+                                      "line 3: no title", "line 3: a link that does not start with http:// or https://"])
+
+    def test_opened_as_of_the_day_and_a_second_reading_adds_nothing(self):
+        found, _ = issues.read_import(self.ROWS)
+        day = date(2026, 11, 16)
+        self.assertEqual(issues.import_issues(found, "anselmo", day), (3, 0))
+        a = Issue.objects.get(title="APA grounding")
+        self.assertEqual((a.status, a.opened_by, a.consortium, [(e.status, e.date, e.by) for e in a.events.all()]),
+                         ("understood", "anselmo", APA, [("understood", day, "anselmo")]))
+        self.assertEqual(issues.thread(a)["opened"]["status"]["label"], "Almost understood")
+        self.assertEqual(Issue.objects.get(title="Several, including material").status, "completed")
+        self.assertEqual(issues.import_issues(found, "anselmo", day), (0, 3))
+        self.assertEqual(Issue.objects.count(), 3)
+        # the same title in another consortium is another issue
+        self.assertEqual(issues.import_issues([{"fields": {**found[0]["fields"], "consortium": HVS}, "status": "discussion"}], "anselmo", day), (1, 0))
+
+    def test_the_command_reads_a_csv_and_opens_nothing_from_a_file_with_a_fault(self):
+        import csv
+        import io
+        import tempfile
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        def run(rows, *args):
+            with tempfile.NamedTemporaryFile("w", suffix=".csv", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=issues.IMPORT_COLUMNS)
+                w.writeheader()
+                w.writerows(rows)
+                f.flush()
+                out = io.StringIO()
+                call_command("import_issues", f.name, *args, stdout=out)
+                return out.getvalue()
+
+        self.assertIn("3 issues read, none opened (--dry-run).", run(self.ROWS, "--by", "anselmo", "--date", "2026-11-16", "--dry-run"))
+        self.assertEqual(Issue.objects.count(), 0)
+        with self.assertRaisesMessage(CommandError, "Nothing opened:\nline 3: no consortium named 'DSS'"):
+            run(self.ROWS[:1] + [{"consortium": "DSS", "title": "x"}], "--by", "anselmo", "--date", "2026-11-16")
+        self.assertEqual(Issue.objects.count(), 0)
+        self.assertIn("3 issues opened as of 2026-11-16, 0 already there.", run(self.ROWS, "--by", "fnal:anselmo", "--date", "2026-11-16"))
+        self.assertEqual(set(Issue.objects.values_list("opened_by", flat=True)), {"anselmo"})
+        self.assertIn("0 issues opened as of 2026-11-16, 3 already there.", run(self.ROWS, "--by", "anselmo", "--date", "2026-11-16"))
+        with self.assertRaisesMessage(CommandError, "--date is today or before."):
+            run(self.ROWS, "--by", "anselmo", "--date", (TODAY + timedelta(days=1)).isoformat())
+        with self.assertRaisesMessage(CommandError, "--date is a day, YYYY-MM-DD."):
+            run(self.ROWS, "--by", "anselmo", "--date", "16/11/2026")
 
 
 class TimelineTest(TestCase):
@@ -615,7 +716,8 @@ class PagesTest(TestCase):
         self.assertIn('<select id="gi-cons" name="consortium" required><option value=""></option>'
                       f'<optgroup label="FD-HD"><option value="{HVS}">FD-HD HVS</option><option value="{APA}">FD-HD APA</option></optgroup>'
                       f'<optgroup label="FD-VD"><option value="{PDS}">FD-VD PDS</option></optgroup>'
-                      f'<optgroup label="FD-HD and FD-VD"><option value="{DAQ}">FD DAQ</option></optgroup></select>', html)
+                      f'<optgroup label="FD-HD and FD-VD"><option value="{DAQ}">FD DAQ</option></optgroup>'
+                      '<option value="other">Others</option></select>', html)
         self.assertIn('<datalist id="gi-logins"><option value="bo"></datalist>', html)
         self.assertIn('data-tab="preview"', html)                                            # the description's Write / Preview box
         self.assertIn('<textarea name="description"', html)
@@ -734,6 +836,49 @@ class PagesTest(TestCase):
             r = self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "solution", "was": "discussion", "date": bad}, follow=True)
             self.assertIn("A status is dated today or before.", r.content.decode())
         self.assertEqual(i.events.count(), 3)
+
+    def test_those_who_set_the_status_change_a_status_date_afterwards(self):
+        i = issues.open_issue(_fields(responsible="chaoz"), "anselmo", status="understood", day=TODAY - timedelta(days=20))
+        issues.set_status(i, "solution", "anselmo", day=TODAY - timedelta(days=5))
+        first, second = i.events.all()
+        html = self._page(i)
+        self.assertEqual(html.count("<summary class=\"gi-link\">Edit date</summary>"), 2)      # the opening's and the status line's
+        self.assertIn(f'action="/hw/issues/{i.pk}/date/{first.pk}/"', html)
+        self.assertIn(f'<input type="date" name="date" value="{first.date.isoformat()}" max="{TODAY.isoformat()}"', html)
+        past = TODAY - timedelta(days=33)
+        r = self.client.post(f"/hw/issues/{i.pk}/date/{first.pk}/", {"date": past.isoformat()})
+        self.assertRedirects(r, f"/hw/issues/{i.pk}/#e{first.pk}", fetch_redirect_response=False)
+        first.refresh_from_db()
+        self.assertEqual(first.date, past)
+        self.assertIn(f"<b>anselmo</b> opened on {past:%b} {past.day}, {past.year} ·", self._page(i))
+        for bad in ((TODAY + timedelta(days=1)).isoformat(), ""):
+            r = self.client.post(f"/hw/issues/{i.pk}/date/{second.pk}/", {"date": bad}, follow=True)
+            self.assertIn("A status is dated today or before.", r.content.decode())
+        second.refresh_from_db()
+        self.assertEqual(second.date, TODAY - timedelta(days=5))
+        # a comment's line has no date to change; nor has another issue's line
+        c = issues.add(i, "bo", text="a word")
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/date/{c.pk}/", {"date": past.isoformat()}).status_code, 404)
+        other = self._open()
+        self.assertEqual(self.client.post(f"/hw/issues/{other.pk}/date/{first.pk}/", {"date": past.isoformat()}).status_code, 404)
+        # the responsible may; a login that is neither may not, and sees no control
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/date/{second.pk}/", {"date": (TODAY - timedelta(days=7)).isoformat()}).status_code, 302)
+        i.responsible = ""
+        i.save()
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/date/{second.pk}/", {"date": past.isoformat()}).status_code, 403)
+        self.assertNotIn("Edit date</summary>", self._page(i))
+        second.refresh_from_db()
+        self.assertEqual(second.date, TODAY - timedelta(days=7))
+
+    def test_others_is_offered_in_the_filter_and_shown_as_the_issue_s_consortium(self):
+        i = self._open(title="DSS material", consortium="other")
+        html = self.client.get("/hw/issues/").content.decode()
+        self.assertIn('<a href="/hw/issues/?c=other"><span class="ck"></span>Others</a>', html)
+        self.assertIn('<span class="gi-chip cons">Others</span>', html)
+        self.assertIn('<section><h3>Consortium</h3><span class="gi-chip cons">Others</span></section>', self._page(i))
+        self.assertIn('<option value="other" selected>Others</option>', self.client.get(f"/hw/issues/{i.pk}/edit/").content.decode())
+        self.assertEqual(self.client.post("/hw/issues/new/", {"title": "Another", "consortium": "other"}).status_code, 302)
 
     def test_a_login_edits_and_deletes_its_own_comment_and_not_another_s(self):
         i = self._open()

@@ -1,0 +1,2 @@
+{# #273 (Chao 2026-12-19: "the creator/responsible person can also edit the dates later"): a status line's date, changed in place — e is the line; shown to those who may set the status #}
+<details class="gi-redate"><summary class="gi-link">Edit date</summary><form method="post" action="{% url 'explore:issue_date' issue.pk e.pk %}">{% csrf_token %}<input type="date" name="date" value="{{ e.date|date:'Y-m-d' }}" max="{{ today }}" required aria-label="The day the status holds from"><button type="submit" class="gi-link">Save</button></form></details>

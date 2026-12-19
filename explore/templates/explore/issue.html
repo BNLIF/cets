@@ -3,7 +3,7 @@
 {% block title %}{{ issue.title }} · Issue #{{ issue.pk }} · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #269 / #270 (Anselmo + Chao 2026-12-19): an issue's page, laid out as GitHub's — the title with its number, Edit and New issue; under it the state's pill, who opened it and when, its comments' count; then two columns: the thread — the description as its first box, then the comments (boxes; Edit and Delete for the author and a coordinator, "edited" on one changed, a line left where one was deleted) and the status changes (lines on the rail: closed, reopened, set — with the day it was entered where it was dated back) in order of date, and under them the box to write in, with the status select and its "as of" date for those who may — and beside it the fields: status, responsible, consortium, impacts, links. Context: thread = issues.thread() with each line's mine from the view, may = issues.may(). #}
+{# #269 / #270 (Anselmo + Chao 2026-12-19): an issue's page, laid out as GitHub's — the title with its number, Edit and New issue; under it the state's pill, who opened it and when, its comments' count; then two columns: the thread — the description as its first box, then the comments (boxes; Edit and Delete for the author and a coordinator, "edited" on one changed, a line left where one was deleted) and the status changes (lines on the rail: closed, reopened, set — with the day it was entered where it was dated back, and for those who may set the status "Edit date" on each, the opening's too: #273) in order of date, and under them the box to write in, with the status select and its "as of" date for those who may — and beside it the fields: status, responsible, consortium, impacts, links. Context: thread = issues.thread() with each line's mine from the view, may = issues.may(). #}
 {% include "explore/_issue_style.html" %}
 <style>
   .gi-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 10px; }
@@ -32,6 +32,14 @@
   .gi-dot { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); color: var(--dim); box-shadow: 0 0 0 3px var(--page); }
   .gi-dot .gi-ico { color: currentColor; }
   .gi-dot.open { background: var(--gi-open); color: #fff; } .gi-dot.done { background: var(--gi-done); color: #fff; } .gi-dot.not { background: var(--dim); color: #fff; }
+  /* a status line's date, changed afterwards: "Edit date" opens a date and Save in its place */
+  .gi-redate { display: inline-block; }
+  .gi-chead .gi-redate { margin-left: auto; }
+  .gi-redate summary { list-style: none; cursor: pointer; }
+  .gi-redate summary::-webkit-details-marker { display: none; }
+  .gi-redate[open] summary { display: none; }
+  .gi-redate form { display: inline-flex; gap: 8px; align-items: center; }
+  .gi-redate input { font: inherit; font-size: 12.5px; color: var(--ink); padding: 2px 6px; border: 1px solid var(--rule-hard); border-radius: 6px; background: var(--page); }
   .gi-new { display: flex; gap: 12px; padding-top: 18px; border-top: 2px solid var(--rule); }
   .gi-new form { flex: 1 1 auto; min-width: 0; }
   .gi-new h2 { font-size: 14px; font-weight: 600; color: var(--ink); margin: 0 0 8px; }
@@ -48,7 +56,7 @@
     <div>
       <div class="gi-thread">
         <div class="gi-line gi-item"><span class="gi-av big">{{ thread.opened.by|slice:":2"|upper }}</span><div class="gi-comment">
-          <div class="gi-chead"><b>{{ thread.opened.by }}</b> opened on {{ thread.opened.date|date:"M j, Y" }}{% if thread.opened.status %} as <span class="gi-chip st-{{ thread.opened.status.key }}">{{ thread.opened.status.label }}</span>{% endif %}{% if thread.opened.late %} · entered {{ thread.opened.late|date:"M j, Y" }}{% endif %}<span class="tag">Author</span></div>
+          <div class="gi-chead"><b>{{ thread.opened.by }}</b> opened on {{ thread.opened.date|date:"M j, Y" }}{% if thread.opened.status %} as <span class="gi-chip st-{{ thread.opened.status.key }}">{{ thread.opened.status.label }}</span>{% endif %}{% if thread.opened.late %} · entered {{ thread.opened.late|date:"M j, Y" }}{% endif %}<span class="tag">Author</span>{% if may.status %}{% include "explore/_issue_redate.html" with e=thread.opened.event %}{% endif %}</div>
           <div class="gi-cbody gi-md">{% if issue.description %}{{ issue.description|clmd_block }}{% else %}<p class="none">No description provided.</p>{% endif %}</div>
         </div></div>
         {% for l in thread.lines %}<div class="gi-line" id="e{{ l.event.pk }}">
@@ -58,7 +66,7 @@
             {% if l.mine %}<form class="gi-cedit" method="post" action="{% url 'explore:issue_comment_edit' issue.pk l.event.pk %}" hidden>{% csrf_token %}{% include "explore/_issue_editor.html" with name="text" value=l.text placeholder="Comment" required=1 %}<div class="gi-foot"><button type="button" class="gi-btn" data-do="cancel">Cancel</button><button type="submit" class="gi-btn">Update comment</button></div></form>{% endif %}
           </div></div>
           {% elif l.event.deleted_at %}<div class="gi-ev"><span class="gi-dot"><svg class="gi-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5H7.6L4.5 13v-2.5h-2zM6 5.2l4 3.2M10 5.2L6 8.4"/></svg></span><span>A comment by <b>{{ l.event.by }}</b> was deleted by <b>{{ l.event.deleted_by }}</b> on {{ l.event.deleted_at|date:"M j, Y" }}</span></div>{% endif %}
-          {% if l.status %}<div class="gi-ev"><span class="gi-dot{% if l.verb != "set" %} {{ l.status.state }}{% endif %}">{% include "explore/_issue_state.html" with state=l.status.state %}</span><span><b>{{ l.event.by }}</b> {% if l.verb == "closed" %}closed this as{% elif l.verb == "reopened" %}reopened this as{% else %}set the status to{% endif %} <span class="gi-chip st-{{ l.status.key }}">{{ l.status.label }}</span> {% if l.late %}as of {{ l.event.date|date:"M j, Y" }} · entered {{ l.late|date:"M j, Y" }}{% else %}on {{ l.event.date|date:"M j, Y" }}{% endif %}</span></div>{% endif %}
+          {% if l.status %}<div class="gi-ev"><span class="gi-dot{% if l.verb != "set" %} {{ l.status.state }}{% endif %}">{% include "explore/_issue_state.html" with state=l.status.state %}</span><span><b>{{ l.event.by }}</b> {% if l.verb == "closed" %}closed this as{% elif l.verb == "reopened" %}reopened this as{% else %}set the status to{% endif %} <span class="gi-chip st-{{ l.status.key }}">{{ l.status.label }}</span> {% if l.late %}as of {{ l.event.date|date:"M j, Y" }} · entered {{ l.late|date:"M j, Y" }}{% else %}on {{ l.event.date|date:"M j, Y" }}{% endif %}</span>{% if may.status %}{% include "explore/_issue_redate.html" with e=l.event %}{% endif %}</div>{% endif %}
         </div>{% endfor %}
       </div>
       <div class="gi-new"><span class="gi-av big">{{ actor|slice:":2"|upper }}</span>

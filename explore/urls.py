@@ -23,6 +23,7 @@ urlpatterns = [
     path("issues/<int:number>/edit/", views.explore_issue_edit_view, name="issue_edit"),
     path("issues/<int:number>/comment/", views.explore_issue_comment_view, name="issue_comment"),   # #270: a comment, a status as of a date, or both
     path("issues/<int:number>/comment/<int:event_id>/", views.explore_issue_comment_edit_view, name="issue_comment_edit"),
+    path("issues/<int:number>/date/<int:event_id>/", views.explore_issue_date_view, name="issue_date"),   # #273: a status line's date, changed afterwards
     path("installation/", views.explore_installation_overview_view, name="installation_overview"),   # #217: every installation plan, as last read
     path("installation/<str:part_type_id>/", views.explore_installation_plan_view, name="installation_plan"),   # #217: one plan's steps table, live
     path("installation/<str:part_type_id>/edit/", views.explore_installation_edit_view, name="installation_edit"),
