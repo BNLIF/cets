@@ -44,6 +44,7 @@ from . import (activity, cabling, charts, checklistforms, checklists, curation, 
                execsummary, installation, itemsedit, labels, navigation, ops, parts, plotting, positions, production,
                scanning, sheetupload, shipdocs, spechistory, watches)
 from .auth import fnal_login_required, provision_and_login
+from .templatetags.checklist import clmd_block
 from .events import physics_date_field, refresh_component_row, sync_test_events
 from .hierarchy import sync_hierarchy, sync_system
 from .instances import instance_of, namespace_of
@@ -560,41 +561,81 @@ def _issue_or_404(number) -> Issue:
     return issue
 
 
+_ISSUE_KEYS = ("state", "c", "impact", "status", "who", "sort", "q")
+
+
 @login_not_required
 @fnal_login_required
 def explore_issues_view(request):
-    """#269 (Anselmo 2026-12-19: "a collapsable indented table, as we have
-    for the production table"; "Issues that are resolved could disappear by
-    default from the list, but can be seen by pressing a button"): the
-    issues, folded by detector and consortium — the resolved ones with
-    ``?all=1``. The same list on every instance."""
-    resolved = request.GET.get("all") == "1"
+    """#269 / #270 (Chao 2026-12-19: the pages "closely resemble the Github
+    UI … The list issue page should be like github too, don't group it like
+    the production table"): the issues as GitHub lists them — Open and
+    Closed, a row an issue, and over them a search of the words and a menu
+    per filter: consortium, impact, status, responsible, and the order.
+    All of it in the address. The same list on every instance."""
+    q = {k: (request.GET.get(k) or "").strip() for k in _ISSUE_KEYS}
+    state = "closed" if q["state"] == "closed" else "open"
+    q["state"] = "" if state == "open" else "closed"   # open is the address without it
+    if q["status"] and (q["status"] in issues.OPEN) != (state == "open"):
+        q["status"] = ""
+    base = _rev(request, "explore:issues")
+
+    def url(**over):
+        params = {k: v for k in _ISSUE_KEYS if (v := over.get(k, q[k]))}
+        return base + ("?" + urlencode(params) if params else "")
+
+    def menu(key, title, options, toggle=True):
+        # a filter's menu: its options as links, the picked one ticked — and picking it again takes it off
+        return {"title": title, "on": any(v and v == q[key] for v, _ in options),
+                "options": [{"label": label, "on": v == q[key], "url": url(**{key: "" if toggle and v == q[key] else v})}
+                          for v, label in options]}
+
+    listed = issues.consortia()
     return render(request, "explore/issues.html", {
         "active_nav": "issues",
         "sidebar": navigation.sidebar_tree(instance_of(request), {}),
         "side_hidden": True,
-        "resolved": resolved,
-        **issues.listing(resolved),
+        "state": state,
+        "q": q["q"],
+        "kept": [(k, q[k]) for k in _ISSUE_KEYS if k != "q" and q[k]],   # the search form's hidden fields
+        "open_url": url(state="", status=""),
+        "closed_url": url(state="closed", status=""),
+        "clear_url": base + ("?state=closed" if state == "closed" else "") if any(q[k] for k in ("c", "impact", "status", "who", "q")) else "",
+        "menus": [menu("c", "Consortium", [(c["id"], c["name"]) for c in listed]),
+                  menu("impact", "Impact", [(i, i) for i in issues.IMPACTS]),
+                  menu("status", "Status", [(k, label) for k, label, is_open in issues.STATUSES if is_open == (state == "open")]),
+                  menu("who", "Responsible", [(r, r) for r in issues.responsibles()]),
+                  menu("sort", "Sort", issues.SORTS, toggle=False)],
+        **issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed),
     })
 
 
 @login_not_required
 @fnal_login_required
 def explore_issue_view(request, number):
-    """#269: an issue's page — its fields, the description, the links, the
-    statuses it took; Edit and the status select for those who may."""
+    """#269 / #270: an issue's page, GitHub's — its title and state, the
+    thread (the description, then the comments and the status changes in
+    order of date) with the comment box under it, and its fields beside.
+    Edit, the status select and a comment's own Edit and Delete for those
+    who may."""
     issue = _issue_or_404(number)
+    actor = activity.actor_of(request)
+    coordinator = _issue_coordinator(request)
+    thread = issues.thread(issue)
+    for line in thread["lines"]:
+        line["mine"] = bool(line["text"]) and issues.may_change(line["event"], actor, coordinator)
     return render(request, "explore/issue.html", {
         "active_nav": "issues",
         "sidebar": navigation.sidebar_tree(instance_of(request), {}),
         "side_hidden": True,
         "issue": issue,
-        "status": issues.STATUS_LABEL.get(issue.status, issue.status),
-        "resolved": issue.status not in issues.OPEN,
+        "status": {"key": issue.status, "label": issues.STATUS_LABEL.get(issue.status, issue.status), "state": issues.state_of(issue.status)},
         "consortium": issues.consortium_of(issue),
-        "history": issues.history(issue),
+        "thread": thread,
         "statuses": issues.STATUSES,
-        "may": _issue_may(request, issue),
+        "today": timezone.localdate().isoformat(),
+        "actor": actor,
+        "may": issues.may(issue, actor, coordinator),
     })
 
 
@@ -640,19 +681,68 @@ def explore_issue_edit_view(request, number=None):
 @login_not_required
 @fnal_login_required
 @require_POST
-def explore_issue_status_view(request, number):
-    """#269: set an issue's status, as of today — its opener's, its
-    responsible's and a coordinator's; resolving and reopening are status
-    changes like any other. Each is kept (``IssueEvent``)."""
+def explore_issue_comment_view(request, number):
+    """#270: a line onto an issue's thread from the box under it — a
+    comment, any login's; a status, its opener's, its responsible's and a
+    coordinator's, as of today or of the past date beside it; or the two
+    in one save (GitHub's "Close with comment"). The select comes as the
+    page drew it (``was``): a status is asked for only where it differs,
+    or a date is given — so a comment written while another login set the
+    status does not set it back."""
     issue = _issue_or_404(number)
-    if not _issue_may(request, issue, "status")["status"]:
-        return HttpResponseForbidden("An issue’s status is set by the login that opened it, its responsible and coordinators.")
-    status = request.POST.get("status")
-    if status not in issues.STATUS_LABEL:
-        messages.error(request, "Pick the status from the list.")
-    elif issues.set_status(issue, status, activity.actor_of(request)):
-        messages.success(request, f"Status set to {issues.STATUS_LABEL[status]}.")
-    return redirect(_rev(request, "explore:issue", [issue.pk]))
+    back = _rev(request, "explore:issue", [issue.pk])
+    status, typed, day = request.POST.get("status") or "", (request.POST.get("date") or "").strip(), None
+    if status == (request.POST.get("was") or "") and not typed:
+        status = ""
+    if status:
+        if not _issue_may(request, issue, "status")["status"]:
+            return HttpResponseForbidden("An issue’s status is set by the login that opened it, its responsible and coordinators.")
+        if status not in issues.STATUS_LABEL:
+            messages.error(request, "Pick the status from the list.")
+            return redirect(back)
+        if typed:
+            try:
+                day = datetime.strptime(typed, "%Y-%m-%d").date()
+            except ValueError:
+                day = None
+            if day is None or day > timezone.localdate():
+                messages.error(request, "A status is dated today or before.")
+                return redirect(back)
+    event = issues.add(issue, activity.actor_of(request), text=request.POST.get("text") or "", status=status, day=day)
+    if event is None:
+        messages.error(request, "Nothing to add: write a comment, or pick another status.")
+        return redirect(back)
+    return redirect(f"{back}#e{event.pk}")
+
+
+@login_not_required
+@fnal_login_required
+@require_POST
+def explore_issue_comment_edit_view(request, number, event_id):
+    """#270: a comment's new text, or its deletion (``delete``) — its
+    author's and a coordinator's. A deleted comment keeps its line."""
+    issue = _issue_or_404(number)
+    event = issue.events.filter(pk=event_id).first()
+    if event is None:
+        raise Http404("No such comment.")
+    actor = activity.actor_of(request)
+    if not (issues.may_change(event, actor, False) or _issue_coordinator(request) or _issue_coordinator(request, refresh=True)):
+        return HttpResponseForbidden("A comment is edited and deleted by the login that wrote it and by coordinators.")
+    if request.POST.get("delete"):
+        issues.delete_comment(event, actor)
+    else:
+        issues.edit_comment(event, request.POST.get("text"))
+    return redirect(_rev(request, "explore:issue", [issue.pk]) + f"#e{event.pk}")
+
+
+@login_not_required
+@fnal_login_required
+@require_POST
+def explore_issue_preview_view(request):
+    """#270: a description or a comment as it will read — the Preview tab
+    of the box it is written in. The page's own Markdown (raw HTML stays
+    text)."""
+    return HttpResponse(clmd_block(request.POST.get("text") or ""))
 
 
 def _kept_by_dependency(request, inst, tid=None) -> set[str]:

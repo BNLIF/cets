@@ -2,50 +2,67 @@
 {% block title %}Issues · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #269 (Anselmo + Chao 2026-12-19): the technical issues — the Explorer's own list, the same on prod and dev — drawn with the production table's fold (ps-table, _production_tree_script.html): a detector's row, its consortia's (the production page's tables, in its order), their issues'; a folder's row counts what is under it; the resolved issues come with ?all=1 ("Show resolved"); New issue is any login's. Context: rows, n_open, n_done = issues.listing(), resolved. #}
-{% include "explore/_checklist_style.html" %}
+{# #269 / #270 (Anselmo + Chao 2026-12-19): the technical issues — the Explorer's own list, the same on prod and dev — as GitHub lists issues (Chao: "The list issue page should be like github too, don't group it like the production table"): a search of the words and New issue; a bordered list whose head has Open and Closed with their counts and a menu per filter — consortium, impact, status, responsible — and the order; a row an issue — its state's icon, its title, its status, consortium and impacts as chips, under them its number, who opened it and when, at the right its responsible and its comments. Everything picked is in the address. Context: rows, n_open, n_closed = issues.search(); menus, the tabs' and the clearing addresses from the view. #}
+{% include "explore/_issue_style.html" %}
 <style>
-  .is-page { padding: 26px 30px 56px; }
-  .is-head { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; margin: 0 0 16px; }
-  .is-head h1 { font-size: 1.35rem; color: var(--ink); margin: 0; }
-  .is-count { font-size: 13px; color: var(--dim); }
-  .is-acts { margin-left: auto; display: inline-flex; gap: 8px; }
-  .is-acts .es-btn { text-decoration: none; padding: 5px 13px; }
-  .is-flash { border-radius: var(--r-lg); padding: 10px 15px; font-size: 13px; margin-bottom: 14px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); }
-  .is-none { color: var(--dim); font-size: 13.5px; }
-  .is-table { width: 100%; }
-  .is-table .is-num { color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; margin-right: 7px; }
-  .is-table td.is-n { color: var(--dim); }
-  .is-table tr.is-done th.cl-rowlab a, .is-table tr.is-done td { color: var(--dim); }
-  .is-table td.is-date { font-variant-numeric: tabular-nums; color: var(--dim); }
+  .gi-top { display: flex; gap: 8px; margin: 0 0 14px; }
+  .gi-top input[type=search] { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 14px; color: var(--ink); background: var(--page); border: 1px solid var(--rule-hard); border-radius: 6px; padding: 5px 12px; }
+  .gi-top input[type=search]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .gi-clear { display: inline-block; margin: 0 0 12px; font-size: 13.5px; font-weight: 600; color: var(--dim); text-decoration: none; }
+  .gi-clear:hover { color: var(--accent-ink); }
+  .gi-box { border: 1px solid var(--gi-line); border-radius: 6px; background: var(--page); }
+  .gi-boxhead { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: 11px 16px; background: var(--surface); border-bottom: 1px solid var(--gi-line); border-radius: 6px 6px 0 0; }
+  .gi-tabs { display: flex; gap: 16px; }
+  .gi-tabs a { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; color: var(--dim); text-decoration: none; }
+  .gi-tabs a:hover { color: var(--ink); }
+  .gi-tabs a[aria-current] { color: var(--ink); font-weight: 600; }
+  .gi-tabs .gi-ico { color: currentColor; }
+  .gi-tabs .n { font-weight: 400; color: var(--dim); }
+  .gi-menus { margin-left: auto; display: flex; gap: 4px 20px; flex-wrap: wrap; }
+  .gi-menu { position: relative; }
+  .gi-menu summary { list-style: none; cursor: pointer; font-size: 14px; color: var(--dim); user-select: none; }
+  .gi-menu summary::-webkit-details-marker { display: none; }
+  .gi-menu summary::after { content: ""; display: inline-block; margin-left: 5px; vertical-align: 2px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+  .gi-menu summary:hover, .gi-menu[open] summary { color: var(--ink); }
+  .gi-menu.on summary { color: var(--ink); font-weight: 600; }
+  .gi-menu > div { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; min-width: 220px; max-height: 60vh; overflow: auto; padding: 4px 0; background: var(--page); border: 1px solid var(--gi-line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .14); }
+  .gi-menu > div b { display: block; padding: 7px 14px; font-size: 12.5px; color: var(--ink); border-bottom: 1px solid var(--rule); }
+  .gi-menu > div a { display: flex; gap: 8px; align-items: baseline; padding: 7px 14px; font-size: 13.5px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+  .gi-menu > div a:hover { background: var(--surface); }
+  .gi-menu > div a .ck { flex: none; width: 12px; font-weight: 700; }
+  .gi-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 16px; border-top: 1px solid var(--rule); }
+  .gi-boxhead + .gi-row { border-top: 0; }
+  .gi-row:hover { background: color-mix(in oklch, var(--surface) 55%, var(--page)); }
+  .gi-row:last-child { border-radius: 0 0 6px 6px; }
+  .gi-row > .gi-ico { margin-top: 4px; }
+  .gi-main { flex: 1 1 auto; min-width: 0; }
+  .gi-title { font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--ink); text-decoration: none; margin-right: 4px; overflow-wrap: anywhere; }
+  .gi-title:hover { color: var(--accent-ink); }
+  .gi-main .gi-chip { vertical-align: 2px; }
+  .gi-meta { margin-top: 3px; font-size: 12.5px; color: var(--dim); }
+  .gi-side { flex: none; display: flex; gap: 14px; align-items: center; justify-content: flex-end; min-width: 96px; margin-top: 3px; font-size: 12.5px; color: var(--dim); }
+  .gi-side .gi-cm { display: inline-flex; gap: 4px; align-items: center; min-width: 30px; }
+  .gi-side .gi-cm .gi-ico { width: 15px; height: 15px; }
+  .gi-empty { padding: 44px 16px; text-align: center; color: var(--dim); font-size: 14px; }
+  .gi-empty b { display: block; font-size: 1.15rem; color: var(--ink); margin-bottom: 4px; }
+  @media (max-width: 640px) { .gi-menus { margin-left: 0; } .gi-menu > div { right: auto; left: 0; } .gi-side { min-width: 0; } }
 </style>
 
-<div class="is-page">
-  <div class="is-head">
-    <h1>Issues</h1>
-    <span class="is-count">{{ n_open }} open{% if n_done %} · {{ n_done }} resolved{% endif %}</span>
-    <span class="is-acts">{% if n_done %}<a class="es-btn quiet" href="{% url 'explore:issues' %}{% if not resolved %}?all=1{% endif %}">{% if resolved %}Hide resolved{% else %}Show resolved{% endif %}</a>{% endif %}<a class="es-btn quiet" href="{% url 'explore:issue_new' %}">New issue</a></span>
+<div class="gi-page">
+  {% for m in messages %}<div class="gi-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
+  <form class="gi-top" method="get" action="{% url 'explore:issues' %}">{% for k, v in kept %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<input type="search" name="q" value="{{ q }}" placeholder="Search issues" aria-label="Search issues" autocomplete="off"><a class="gi-btn" href="{% url 'explore:issue_new' %}">New issue</a></form>
+  {% if clear_url %}<a class="gi-clear" href="{{ clear_url }}">&#10005; Clear the search and filters</a>{% endif %}
+  <div class="gi-box">
+    <div class="gi-boxhead">
+      <div class="gi-tabs"><a href="{{ open_url }}"{% if state == "open" %} aria-current="true"{% endif %}>{% include "explore/_issue_state.html" with state="open" %}Open <span class="n">{{ n_open }}</span></a><a href="{{ closed_url }}"{% if state == "closed" %} aria-current="true"{% endif %}>{% include "explore/_issue_state.html" with state="done" %}Closed <span class="n">{{ n_closed }}</span></a></div>
+      <div class="gi-menus">{% for m in menus %}{% if m.options %}<details class="gi-menu{% if m.on %} on{% endif %}"><summary>{{ m.title }}</summary><div><b>{% if m.title == "Sort" %}Sort by{% else %}Filter by {{ m.title|lower }}{% endif %}</b>{% for o in m.options %}<a href="{{ o.url }}"{% if o.on %} aria-current="true"{% endif %}><span class="ck">{% if o.on %}&#10003;{% endif %}</span>{{ o.label }}</a>{% endfor %}</div></details>{% endif %}{% endfor %}</div>
+    </div>
+    {% for r in rows %}<div class="gi-row">{% include "explore/_issue_state.html" with state=r.status.state %}
+      <div class="gi-main"><a class="gi-title" href="{% url 'explore:issue' r.issue.pk %}">{{ r.issue.title }}</a> <span class="gi-chip st-{{ r.status.key }}">{{ r.status.label }}</span> <span class="gi-chip cons">{{ r.consortium }}</span>{% for i in r.issue.impacts %} <span class="gi-chip">{{ i }}</span>{% endfor %}
+        <div class="gi-meta">#{{ r.issue.pk }} · {{ r.issue.opened_by }} opened on {{ r.issue.opened_on|date:"M j, Y" }}{% if state == "closed" %} · closed on {{ r.issue.status_on|date:"M j, Y" }}{% endif %}</div></div>
+      <div class="gi-side">{% if r.issue.responsible %}<span class="gi-av" title="Responsible: {{ r.issue.responsible }}">{{ r.issue.responsible|slice:":2"|upper }}</span>{% endif %}<span class="gi-cm"{% if r.issue.n_comments %} title="{{ r.issue.n_comments }} comment{{ r.issue.n_comments|pluralize }}"{% endif %}>{% if r.issue.n_comments %}<svg class="gi-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5H7.6L4.5 13v-2.5h-2z"/></svg>{{ r.issue.n_comments }}{% endif %}</span></div>
+    </div>{% empty %}<div class="gi-empty">{% if clear_url %}<b>No results</b>Try another search or other filters.{% elif state == "closed" %}<b>No closed issues</b>{% elif n_closed %}<b>No open issues</b>{% else %}<b>No issues yet</b>{% endif %}</div>{% endfor %}
   </div>
-  {% for m in messages %}<div class="is-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
-  {% if rows %}
-  <div class="tbl-scroll"><table class="cl-table cl-gridlines ps-table is-table" data-table="issues">
-    <thead><tr><th class="ps-ch">{% include "explore/_production_fold_icons.html" %}Issue</th><th>Impacts</th><th>Status</th><th>Responsible</th><th>Last change</th></tr></thead>
-    <tbody>
-    {% for r in rows %}<tr data-level="{{ r.level }}" data-t="{{ r.key }}" class="{% if r.folder %}ps-folder{% elif r.resolved %}is-done{% endif %}">
-      <th scope="row" class="cl-rowlab"{% if r.level %} style="padding-left:{% widthratio r.level 1 18 %}px;"{% endif %}><div class="ps-lab">{% if r.folder %}<button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button><span>{{ r.label }}</span>{% else %}<span class="ps-tog ps-tog-none"></span><span class="is-num">#{{ r.issue.pk }}</span><a href="{% url 'explore:issue' r.issue.pk %}">{{ r.issue.title }}</a>{% endif %}</div></th>
-      {% if r.folder %}<td class="cl-const is-n" colspan="4">{{ r.open }} open{% if r.done %} · {{ r.done }} resolved{% endif %}</td>
-      {% else %}<td class="cl-const">{{ r.issue.impacts|join:", "|default:"—" }}</td>
-      <td class="cl-const">{{ r.status }}</td>
-      <td class="cl-const">{{ r.issue.responsible|default:"—" }}</td>
-      <td class="cl-const is-date">{{ r.issue.updated_at|date:"Y-m-d" }}</td>{% endif %}
-    </tr>{% endfor %}
-    </tbody>
-  </table></div>
-  {% include "explore/_production_tree_script.html" %}
-  {% elif n_done %}
-  <p class="is-none">No open issues.</p>
-  {% else %}
-  <p class="is-none">No issues yet.</p>
-  {% endif %}
 </div>
+{% include "explore/_issue_script.html" %}
 {% endblock %}

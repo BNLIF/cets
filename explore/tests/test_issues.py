@@ -1,11 +1,15 @@
-"""#268 / #269 (Anselmo + Chao 2026-12-19): the issues — a tracker of
-technical issues in the Explorer's own tables: the rules (the statuses, who
-may do what, what a form may hold), the list's rows, and the pages. No
-HWDB: a coordinator is told off the session's copy of the login's roles,
-and the consortia — the production page's tables — are prod's mirror's.
+"""#268 / #269 / #270 (Anselmo + Chao 2026-12-19): the issues — a tracker
+of technical issues in the Explorer's own tables, GitHub's in shape and in
+look: the rules (the statuses, who may do what, what a form may hold, a
+status with a past date), the list's rows and filters, the thread's lines,
+and the pages. No HWDB: a coordinator is told off the session's copy of
+the login's roles, and the consortia — the production page's tables — are
+prod's mirror's.
 
     python manage.py test explore.tests.test_issues
 """
+
+from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
 from django.http import QueryDict
@@ -16,7 +20,7 @@ from explore import issues
 from explore.models import ConsortiumTypeOverride, Issue, IssueEvent
 from explore.tests.test_events import _node
 
-# the production page's tables on prod, in its order (the ids' order): two of FD-HD, one of FD-VD, one of both
+# the production page's tables on prod, in its order (the ids' order): two of FD-HD, one of both, one of FD-VD
 HVS, APA, DAQ, PDS = "Z00100200001", "Z00100200002", "Z00100200003", "Z00100200004"
 CE = "Z00100200009"   # on no production page
 
@@ -41,6 +45,9 @@ def _post(**over) -> QueryDict:
     return q
 
 
+TODAY = timezone.localdate()
+
+
 class RulesTest(TestCase):
     def test_who_may(self):
         i = issues.open_issue(_fields(responsible="Bo"), "anselmo")
@@ -56,8 +63,10 @@ class RulesTest(TestCase):
     def test_an_opened_issue_has_its_first_status_kept(self):
         i = issues.open_issue(_fields(), "anselmo")
         self.assertEqual((i.status, i.opened_by), ("discussion", "anselmo"))
-        self.assertEqual([(e.status, e.date, e.by) for e in i.events.all()],
-                         [("discussion", timezone.localdate(), "anselmo")])
+        self.assertEqual([(e.status, e.text, e.date, e.by) for e in i.events.all()], [("discussion", "", TODAY, "anselmo")])
+        # one opened with a status and a day of its own, as the talk's are (#273)
+        j = issues.open_issue(_fields(), "anselmo", status="understood", day=date(2026, 11, 16))
+        self.assertEqual((j.status, j.events.get().date), ("understood", date(2026, 11, 16)))
 
     def test_every_status_change_is_a_row_and_the_same_status_none(self):
         i = issues.open_issue(_fields(), "anselmo")
@@ -67,8 +76,57 @@ class RulesTest(TestCase):
         self.assertEqual([(e.status, e.by) for e in IssueEvent.objects.filter(issue=i)],
                          [("discussion", "anselmo"), ("understood", "bo"), ("completed", "anselmo")])
         self.assertEqual(Issue.objects.get(pk=i.pk).status, "completed")
-        self.assertEqual([h["status"] for h in issues.history(i)], ["Needs discussion", "Almost understood", "Completed"])
-        self.assertEqual([h["resolved"] for h in issues.history(i)], [False, False, True])
+
+    def test_a_comment_a_status_or_both_in_one_line(self):
+        i = issues.open_issue(_fields(), "anselmo")
+        c = issues.add(i, "bo", text="  seen at the mock-up\r\ntoo ")
+        self.assertEqual((c.text, c.status, c.date, c.by), ("seen at the mock-up\ntoo", "", TODAY, "bo"))
+        self.assertEqual(i.status, "discussion")
+        both = issues.add(i, "anselmo", text="fixed", status="completed")
+        self.assertEqual((both.text, both.status), ("fixed", "completed"))
+        self.assertEqual(i.status, "completed")
+        self.assertIsNone(issues.add(i, "bo", text="  ", status="completed"))   # nothing to say, and it has the status
+        # the status it has, with words: the words alone
+        self.assertEqual(issues.add(i, "bo", text="agreed", status="completed").status, "")
+        self.assertEqual(i.events.count(), 4)
+
+    def test_a_status_dated_back_fills_the_history_in(self):
+        i = issues.open_issue(_fields(), "anselmo", day=TODAY - timedelta(days=30))
+        issues.set_status(i, "solution", "anselmo", day=TODAY - timedelta(days=5))
+        # before the latest: kept at its date, the issue's status as it was
+        self.assertTrue(issues.set_status(i, "investigation", "bo", day=TODAY - timedelta(days=20)))
+        i.refresh_from_db()
+        self.assertEqual(i.status, "solution")
+        self.assertEqual([e.status for e in i.events.all()], ["discussion", "investigation", "solution"])
+        # the status it had on that day already: none
+        self.assertFalse(issues.set_status(i, "investigation", "bo", day=TODAY - timedelta(days=10)))
+        # after the latest: the issue's status
+        self.assertTrue(issues.set_status(i, "completed", "bo", day=TODAY - timedelta(days=1)))
+        self.assertEqual(Issue.objects.get(pk=i.pk).status, "completed")
+        # a comment that goes with a dated status is of that day; one alone is of today whatever the day given
+        e = issues.add(i, "bo", text="reopened then", status="discussion", day=TODAY - timedelta(days=3))
+        self.assertEqual(e.date, TODAY - timedelta(days=3))
+        self.assertEqual(Issue.objects.get(pk=i.pk).status, "completed")
+        self.assertEqual(issues.add(i, "bo", text="a note", day=TODAY - timedelta(days=9)).date, TODAY)
+
+    def test_a_comment_is_edited_and_deleted_its_line_kept(self):
+        i = issues.open_issue(_fields(), "anselmo")
+        c = issues.add(i, "bo", text="first")
+        self.assertTrue(issues.may_change(c, "bo", False))
+        self.assertTrue(issues.may_change(c, "fnal:Bo", False))
+        self.assertFalse(issues.may_change(c, "anselmo", False))   # the issue's opener has no right over another's comment
+        self.assertTrue(issues.may_change(c, "anselmo", True))
+        self.assertFalse(issues.edit_comment(c, "first"))
+        self.assertFalse(issues.edit_comment(c, "  "))
+        self.assertIsNone(c.edited_at)
+        self.assertTrue(issues.edit_comment(c, "second"))
+        self.assertEqual((c.text, c.edited_at is not None), ("second", True))
+        self.assertTrue(issues.delete_comment(c, "anselmo"))
+        c.refresh_from_db()
+        self.assertEqual((c.text, c.deleted_by, c.deleted_at is not None), ("", "anselmo", True))
+        self.assertFalse(issues.delete_comment(c, "anselmo"))
+        self.assertFalse(issues.edit_comment(c, "back"))
+        self.assertEqual(i.events.count(), 2)
 
     def test_the_form(self):
         f, err = issues.clean(_post(title="  Shorts   in APA  ", impacts=["Shipping", "Design", "Cost"], responsible=" bo ",
@@ -95,47 +153,81 @@ class RulesTest(TestCase):
         self.assertEqual(issues.consortium_of(i), {"id": CE, "name": CE, "detector": ""})
 
 
-class ListingTest(TestCase):
+class SearchTest(TestCase):
     def setUp(self):
         _consortia()
-        self.a = issues.open_issue(_fields(title="A", consortium=APA), "u")
-        self.b = issues.open_issue(_fields(title="B", consortium=HVS), "u")
-        self.c = issues.open_issue(_fields(title="C", consortium=APA), "u")
-        self.d = issues.open_issue(_fields(title="D", consortium=PDS), "u")
-        self.e = issues.open_issue(_fields(title="E", consortium=DAQ), "u")
-        issues.set_status(self.c, "completed", "u")
-        issues.set_status(self.e, "not_issue", "u")
+        self.a = issues.open_issue(_fields(title="Frame grounding", consortium=APA, impacts=["Design"], responsible="bo"), "u")
+        self.b = issues.open_issue(_fields(title="Varistor cracking", consortium=HVS, description="seen in the cold test"), "u")
+        self.c = issues.open_issue(_fields(title="Frame transport", consortium=APA, impacts=["Shipping", "Design"]), "u",
+                                   day=TODAY - timedelta(days=40))
+        self.d = issues.open_issue(_fields(title="Fibre plan", consortium=CE, responsible="Bo"), "u")
+        issues.set_status(self.b, "investigation", "u")
+        issues.set_status(self.c, "completed", "u", day=TODAY - timedelta(days=2))
+        issues.set_status(self.d, "not_issue", "u")
+        issues.add(self.a, "bo", text="one")
+        gone = issues.add(self.a, "bo", text="two")
+        issues.add(self.a, "u", text="with it", status="understood")
+        issues.delete_comment(gone, "bo")
 
-    def _keys(self, resolved):
-        return [r["key"] for r in issues.listing(resolved)["rows"]]
+    def _nums(self, *a, **kw):
+        return [r["issue"].pk for r in issues.search(*a, **kw)["rows"]]
 
-    def test_detectors_in_order_consortia_in_the_production_page_s(self):
-        self.assertEqual(self._keys(True),
-                         ["d:HD", f"g:{HVS}", f"i:{self.b.pk}", f"g:{APA}", f"i:{self.a.pk}", f"i:{self.c.pk}",
-                          "d:VD", f"g:{PDS}", f"i:{self.d.pk}", "d:", f"g:{DAQ}", f"i:{self.e.pk}"])
-        self.assertEqual([r["label"] for r in issues.listing(True)["rows"] if r.get("folder")],
-                         ["FD-HD", "FD-HD HVS", "FD-HD APA", "FD-VD", "FD-VD PDS", "FD-HD and FD-VD", "FD DAQ"])
+    def test_open_and_closed_newest_first_with_the_two_counts(self):
+        got = issues.search()
+        self.assertEqual([r["issue"].pk for r in got["rows"]], [self.b.pk, self.a.pk])
+        self.assertEqual((got["n_open"], got["n_closed"]), (2, 2))
+        self.assertEqual(self._nums("closed"), [self.d.pk, self.c.pk])
 
-    def test_resolved_issues_left_out_and_a_consortium_of_them_alone_with_them(self):
-        self.assertEqual(self._keys(False),
-                         ["d:HD", f"g:{HVS}", f"i:{self.b.pk}", f"g:{APA}", f"i:{self.a.pk}", "d:VD", f"g:{PDS}", f"i:{self.d.pk}"])
+    def test_a_row_has_its_status_consortium_comments_and_days(self):
+        row = {r["issue"].pk: r for r in issues.search()["rows"]}[self.a.pk]
+        self.assertEqual(row["status"], {"key": "understood", "label": "Almost understood", "state": "open"})
+        self.assertEqual((row["consortium"], row["issue"].n_comments, row["issue"].opened_on), ("FD-HD APA", 2, TODAY))
+        closed = {r["issue"].pk: r for r in issues.search("closed")["rows"]}
+        self.assertEqual((closed[self.c.pk]["issue"].opened_on, closed[self.c.pk]["issue"].status_on, closed[self.c.pk]["status"]["state"]),
+                         (TODAY - timedelta(days=40), TODAY - timedelta(days=2), "done"))
+        self.assertEqual((closed[self.d.pk]["status"]["state"], closed[self.d.pk]["consortium"]), ("not", CE))   # off the production page: its id
 
-    def test_a_folder_counts_what_is_under_it_shown_or_not(self):
-        got = issues.listing(False)
-        self.assertEqual((got["n_open"], got["n_done"]), (3, 2))
-        by = {r["key"]: r for r in got["rows"]}
-        self.assertEqual((by["d:HD"]["open"], by["d:HD"]["done"]), (2, 1))
-        self.assertEqual((by[f"g:{APA}"]["open"], by[f"g:{APA}"]["done"]), (1, 1))
-        self.assertEqual([r["level"] for r in got["rows"]][:3], [0, 1, 2])
+    def test_the_filters(self):
+        self.assertEqual(self._nums(consortium=APA), [self.a.pk])
+        self.assertEqual(self._nums("closed", consortium=APA), [self.c.pk])
+        self.assertEqual(self._nums("closed", impact="Design"), [self.c.pk])
+        self.assertEqual(self._nums(status="investigation"), [self.b.pk])
+        self.assertEqual(self._nums(who="BO"), [self.a.pk])
+        self.assertEqual(self._nums(text="frame"), [self.a.pk])
+        self.assertEqual(self._nums(text="COLD test"), [self.b.pk])   # the description's words too, every one of them
+        self.assertEqual(self._nums(text="cold frame"), [])
+        # the counts pass the filters, the status aside
+        got = issues.search(consortium=APA, status="understood")
+        self.assertEqual((got["n_open"], got["n_closed"]), (1, 1))
 
-    def test_no_detector_row_when_all_under_it_is_resolved_and_not_shown(self):
-        issues.set_status(self.d, "completed", "u")
-        self.assertNotIn("d:VD", self._keys(False))
-        self.assertIn("d:VD", self._keys(True))
+    def test_the_order(self):
+        self.assertEqual(self._nums(sort="old"), [self.a.pk, self.b.pk])
+        issues.add(self.a, "u", text="latest word")
+        self.assertEqual(self._nums(sort="updated"), [self.a.pk, self.b.pk])
+        issues.add(self.b, "u", text="later still")
+        self.assertEqual(self._nums(sort="updated"), [self.b.pk, self.a.pk])
+        self.assertEqual(issues.responsibles(), ["bo", "Bo"])
 
-    def test_an_issue_of_a_consortium_no_longer_on_the_production_page_is_still_listed(self):
-        f = issues.open_issue(_fields(title="F", consortium=CE), "u")
-        self.assertEqual(self._keys(False)[-3:], ["d:", f"g:{CE}", f"i:{f.pk}"])
+
+class ThreadTest(TestCase):
+    def test_the_lines_in_order_of_date_with_what_each_status_did(self):
+        i = issues.open_issue(_fields(), "anselmo", day=TODAY - timedelta(days=30))
+        issues.add(i, "bo", text="a word")
+        issues.set_status(i, "completed", "anselmo")
+        issues.set_status(i, "solution", "bo", day=TODAY - timedelta(days=10))      # entered last, dated before the two of today
+        t = issues.thread(i)
+        self.assertEqual((t["opened"]["by"], t["opened"]["date"], t["opened"]["status"], t["opened"]["late"], t["n_comments"]),
+                         ("anselmo", TODAY - timedelta(days=30), None, TODAY, 1))
+        self.assertEqual([(ln["text"], ln["status"] and ln["status"]["key"], ln.get("verb"), ln["late"]) for ln in t["lines"]],
+                         [("", "solution", "set", TODAY), ("a word", None, None, None), ("", "completed", "closed", None)])
+        issues.add(i, "bo", text="not yet", status="investigation")
+        last = issues.thread(i)["lines"][-1]
+        self.assertEqual((last["text"], last["status"]["label"], last["verb"]), ("not yet", "Under investigation", "reopened"))
+
+    def test_an_issue_opened_with_a_status_of_its_own_says_so(self):
+        i = issues.open_issue(_fields(), "anselmo", status="understood")
+        self.assertEqual(issues.thread(i)["opened"]["status"]["label"], "Almost understood")
+        self.assertEqual(issues.thread(i)["lines"], [])
 
 
 class PagesTest(TestCase):
@@ -153,12 +245,84 @@ class PagesTest(TestCase):
         s["hwdb_roles_prod"] = [{"id": 7, "name": "tester"}, {"id": 9, "name": "fd-hd-hvs-coordinator"}]
         s.save()
 
+    def _page(self, i) -> str:
+        return self.client.get(f"/hw/issues/{i.pk}/").content.decode()
+
+    # the list
+
     def test_issues_is_in_the_top_menu_after_installation(self):
         html = self.client.get("/hw/issues/").content.decode()
         self.assertIn('<a class="eh-nav-item active" href="/hw/issues/">Issues</a>', html)
         self.assertLess(html.index(">Installation</a>"), html.index(">Issues</a>"))
         self.assertLess(html.index(">Issues</a>"), html.index(">Shipments</a>"))
-        self.assertIn("No issues yet.", html)
+        self.assertIn("<b>No issues yet</b>", html)
+
+    def test_the_list_is_github_s_a_row_an_issue_not_a_folded_table(self):
+        a = self._open(responsible="bo", impacts=["Production", "Design"])
+        issues.add(a, "bo", text="one")
+        html = self.client.get("/hw/issues/").content.decode()
+        self.assertNotIn("ps-table", html)
+        self.assertNotIn("psTree", html)
+        self.assertIn('<a href="/hw/issues/" aria-current="true">', html)                    # Open, picked
+        self.assertIn('Open <span class="n">1</span>', html)
+        self.assertIn('Closed <span class="n">0</span>', html)
+        self.assertIn(f'<a class="gi-title" href="/hw/issues/{a.pk}/">Varistor cracking in cold</a> '
+                      '<span class="gi-chip st-discussion">Needs discussion</span> <span class="gi-chip cons">FD-HD HVS</span>'
+                      ' <span class="gi-chip">Production</span> <span class="gi-chip">Design</span>', html)
+        self.assertIn(f"#{a.pk} · anselmo opened on {TODAY:%b} {TODAY.day}, {TODAY.year}</div>", html)
+        self.assertIn('<span class="gi-av" title="Responsible: bo">BO</span>', html)
+        self.assertIn('title="1 comment"', html)
+        self.assertIn('<svg class="gi-ico open"', html)
+        self.assertIn('href="/hw/issues/new/">New issue</a>', html)
+
+    def test_closed_issues_are_under_closed(self):
+        a, b = self._open(title="Open one"), self._open(title="Done one")
+        issues.set_status(b, "completed", "anselmo")
+        html = self.client.get("/hw/issues/").content.decode()
+        self.assertIn("Open one", html)
+        self.assertNotIn("Done one", html)
+        self.assertIn('<a href="/hw/issues/?state=closed">', html)
+        html = self.client.get("/hw/issues/?state=closed").content.decode()
+        self.assertIn("Done one", html)
+        self.assertNotIn("Open one", html)
+        self.assertIn('<a href="/hw/issues/?state=closed" aria-current="true">', html)
+        self.assertIn('<span class="gi-chip st-completed">Completed</span>', html)
+        self.assertIn(f" · closed on {TODAY:%b} {TODAY.day}, {TODAY.year}</div>", html)
+        self.assertIn('<svg class="gi-ico done"', html)
+
+    def test_the_menus_filter_through_the_address(self):
+        a = self._open(title="Of HVS", responsible="bo")
+        b = self._open(title="Of APA", consortium=APA, impacts=["Design"])
+        html = self.client.get("/hw/issues/").content.decode()
+        for title in ("Consortium", "Impact", "Status", "Responsible", "Sort"):
+            self.assertIn(f"<summary>{title}</summary>", html)
+        self.assertIn(f'<a href="/hw/issues/?c={APA}"><span class="ck"></span>FD-HD APA</a>', html)
+        self.assertIn('<a href="/hw/issues/?status=investigation"><span class="ck"></span>Under investigation</a>', html)
+        self.assertNotIn(">Completed</a>", html)                                             # a closed status is the Closed tab's
+        self.assertIn('<a href="/hw/issues/?who=bo"><span class="ck"></span>bo</a>', html)
+        self.assertNotIn("Clear the search", html)
+        html = self.client.get(f"/hw/issues/?c={APA}&sort=old").content.decode()
+        self.assertIn("Of APA", html)
+        self.assertNotIn("Of HVS", html)
+        self.assertIn('<details class="gi-menu on"><summary>Consortium</summary>', html)
+        # the picked one ticked, and picking it again takes it off — the other choices kept
+        self.assertIn('<a href="/hw/issues/?sort=old" aria-current="true"><span class="ck">&#10003;</span>FD-HD APA</a>', html)
+        self.assertIn(f'<a href="/hw/issues/?c={APA}&amp;impact=Design&amp;sort=old"><span class="ck"></span>Design</a>', html)
+        self.assertIn(f'<a href="/hw/issues/?state=closed&amp;c={APA}&amp;sort=old">', html)  # the Closed tab keeps the filters
+        self.assertIn('<a class="gi-clear" href="/hw/issues/">', html)
+        self.assertIn('Open <span class="n">1</span>', html)
+        self.assertIn(f'<input type="hidden" name="c" value="{APA}">', html)                 # the search keeps them too
+        # a status of the other tab is dropped
+        self.assertIn("Of HVS", self.client.get("/hw/issues/?status=completed").content.decode())
+
+    def test_the_search_finds_words_and_says_when_nothing_matches(self):
+        self._open(title="Varistor cracking", description="in the cold test")
+        self.assertIn("Varistor cracking", self.client.get("/hw/issues/?q=cold").content.decode())
+        html = self.client.get("/hw/issues/?q=warm").content.decode()
+        self.assertIn("<b>No results</b>", html)
+        self.assertIn('name="q" value="warm"', html)
+
+    # the form
 
     def test_any_login_opens_an_issue(self):
         r = self.client.post("/hw/issues/new/", {"title": "Varistor cracking in cold", "consortium": HVS,
@@ -168,11 +332,6 @@ class PagesTest(TestCase):
         self.assertEqual((i.title, i.consortium, i.impacts, i.status, i.opened_by),
                          ("Varistor cracking in cold", HVS, ["Production"], "discussion", "anselmo"))
         self.assertEqual(i.events.count(), 1)
-        html = self.client.get(f"/hw/issues/{i.pk}/").content.decode()
-        self.assertIn(f'<span class="is-num">#{i.pk}</span>Varistor cracking in cold', html)
-        self.assertIn("<strong>80%</strong> cracked", html)
-        self.assertIn('<span class="is-pill">Needs discussion</span>', html)
-        self.assertIn('<a href="/hw/issues/">Issues</a><span class="sep">/</span>FD-HD HVS</div>', html)
 
     def test_a_form_with_something_wrong_comes_back_as_typed(self):
         r = self.client.post("/hw/issues/new/", {"title": "T", "consortium": "Z00100299999", "description": "kept text",
@@ -187,11 +346,13 @@ class PagesTest(TestCase):
     def test_the_form_offers_the_production_page_s_consortia_by_detector_and_the_logins(self):
         get_user_model().objects.create_user("fnal:bo", "b@b.io", "pw")
         html = self.client.get("/hw/issues/new/").content.decode()
-        self.assertIn('<select id="is-cons" name="consortium" required><option value=""></option>'
+        self.assertIn('<select id="gi-cons" name="consortium" required><option value=""></option>'
                       f'<optgroup label="FD-HD"><option value="{HVS}">FD-HD HVS</option><option value="{APA}">FD-HD APA</option></optgroup>'
                       f'<optgroup label="FD-VD"><option value="{PDS}">FD-VD PDS</option></optgroup>'
                       f'<optgroup label="FD-HD and FD-VD"><option value="{DAQ}">FD DAQ</option></optgroup></select>', html)
-        self.assertIn('<datalist id="is-logins"><option value="bo"></datalist>', html)
+        self.assertIn('<datalist id="gi-logins"><option value="bo"></datalist>', html)
+        self.assertIn('data-tab="preview"', html)                                            # the description's Write / Preview box
+        self.assertIn('<textarea name="description"', html)
 
     def test_an_issue_keeps_a_consortium_no_longer_on_the_production_page_until_it_is_changed(self):
         i = self._open(consortium=CE)
@@ -201,66 +362,156 @@ class PagesTest(TestCase):
         self.assertEqual(self.client.post("/hw/issues/new/", {"title": "New", "consortium": CE}).status_code, 200)   # not offered to a new one
         self.assertEqual(Issue.objects.count(), 1)
 
-    def test_the_list_folds_by_detector_and_consortium(self):
-        a = self._open(responsible="bo")
-        html = self.client.get("/hw/issues/").content.decode()
-        self.assertIn('<table class="cl-table cl-gridlines ps-table is-table" data-table="issues">', html)
-        self.assertIn('<tr data-level="0" data-t="d:HD" class="ps-folder">', html)
-        self.assertIn(f'<tr data-level="1" data-t="g:{HVS}" class="ps-folder">', html)
-        self.assertIn("<span>FD-HD HVS</span>", html)
-        self.assertIn(f'<tr data-level="2" data-t="i:{a.pk}" class="">', html)
-        self.assertIn(f'<span class="is-num">#{a.pk}</span><a href="/hw/issues/{a.pk}/">Varistor cracking in cold</a>', html)
-        self.assertIn('<td class="cl-const">Needs discussion</td>', html)
-        self.assertIn('<td class="cl-const">bo</td>', html)
-        self.assertIn('data-fold="close"', html)          # the production table's fold icons
-        self.assertIn("window.psTree", html)              # and its script
-        self.assertIn("1 open</span>", html)
-        self.assertNotIn("Show resolved", html)           # nothing resolved yet
+    def test_the_preview_is_the_page_s_own_markdown(self):
+        r = self.client.post("/hw/issues/preview/", {"text": "**bold** <script>x</script>"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("<strong>bold</strong> &lt;script&gt;", r.content.decode())
+        self.assertEqual(self.client.get("/hw/issues/preview/").status_code, 405)
 
-    def test_resolved_issues_only_with_show_resolved(self):
-        a, b = self._open(title="Open one"), self._open(title="Done one")
-        issues.set_status(b, "completed", "anselmo")
-        html = self.client.get("/hw/issues/").content.decode()
-        self.assertIn("Open one", html)
-        self.assertNotIn("Done one", html)
-        self.assertIn("1 open · 1 resolved</span>", html)
-        self.assertIn('href="/hw/issues/?all=1">Show resolved</a>', html)
-        html = self.client.get("/hw/issues/?all=1").content.decode()
-        self.assertIn("Done one", html)
-        self.assertIn(f'<tr data-level="2" data-t="i:{b.pk}" class="is-done">', html)
-        self.assertIn('href="/hw/issues/">Hide resolved</a>', html)
+    # an issue's page
 
-    def test_the_opener_edits_and_sets_the_status(self):
+    def test_the_page_has_the_title_the_state_the_description_and_the_fields_beside(self):
+        i = self._open(description="**80%** cracked", responsible="bo", links=[{"label": "Talk", "url": "https://indico.example/1"}])
+        html = self._page(i)
+        self.assertIn(f'<h1>Varistor cracking in cold <span class="num">#{i.pk}</span></h1>', html)
+        self.assertIn('<span class="gi-state open">', html)
+        self.assertIn(f"<b>anselmo</b> opened on {TODAY:%b} {TODAY.day}, {TODAY.year} · 0 comments</span>", html)
+        self.assertIn("<strong>80%</strong> cracked", html)
+        self.assertIn('<section><h3>Status</h3><span class="gi-chip st-discussion">Needs discussion</span></section>', html)
+        self.assertIn('<span class="gi-av">BO</span>bo</span>', html)
+        self.assertIn('<section><h3>Consortium</h3><span class="gi-chip cons">FD-HD HVS</span></section>', html)
+        self.assertIn('<span class="gi-chip">Production</span>', html)
+        self.assertIn('<a href="https://indico.example/1" target="_blank" rel="noopener">Talk</a>', html)
+        self.assertNotIn("set the status to", html)                                          # the opening is the first box, not a line
+        self.assertIn("No description provided.", self._page(self._open()))
+
+    def test_the_opener_edits_and_sets_the_status_from_the_comment_box(self):
         i = self._open()
-        html = self.client.get(f"/hw/issues/{i.pk}/").content.decode()
+        html = self._page(i)
         self.assertIn(f'href="/hw/issues/{i.pk}/edit/">Edit</a>', html)
-        self.assertIn(f'action="/hw/issues/{i.pk}/status/"', html)
-        r = self.client.post(f"/hw/issues/{i.pk}/edit/", {"title": "Varistors", "consortium": DAQ,
-                                                         "responsible": "bo", "link_label": ["Talk"],
-                                                         "link_url": ["https://indico.example/1"]})
+        self.assertIn(f'<form method="post" action="/hw/issues/{i.pk}/comment/" id="gi-newform">', html)
+        self.assertIn('<input type="hidden" name="was" value="discussion">', html)
+        self.assertIn(f'<input type="date" name="date" max="{TODAY.isoformat()}">', html)
+        r = self.client.post(f"/hw/issues/{i.pk}/edit/", {"title": "Varistors", "consortium": DAQ, "responsible": "bo",
+                                                         "link_label": ["Talk"], "link_url": ["https://indico.example/1"]})
         self.assertRedirects(r, f"/hw/issues/{i.pk}/")
         i.refresh_from_db()
         self.assertEqual((i.title, i.consortium, i.responsible, i.links, i.status, i.opened_by),
                          ("Varistors", DAQ, "bo", [{"label": "Talk", "url": "https://indico.example/1"}], "discussion", "anselmo"))
         self.assertEqual(i.events.count(), 1)             # an edit is no status change
-        r = self.client.post(f"/hw/issues/{i.pk}/status/", {"status": "solution"}, follow=True)
-        html = r.content.decode()
-        self.assertIn("Status set to Solution found.", html)
-        self.assertIn('<a href="https://indico.example/1" target="_blank" rel="noopener">Talk</a>', html)
-        self.assertEqual([(e.status, e.by) for e in i.events.all()], [("discussion", "anselmo"), ("solution", "anselmo")])
-        r = self.client.post(f"/hw/issues/{i.pk}/status/", {"status": "gone"}, follow=True)
+        r = self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "solution", "was": "discussion", "text": ""})
+        e = i.events.last()
+        self.assertRedirects(r, f"/hw/issues/{i.pk}/#e{e.pk}", fetch_redirect_response=False)
+        self.assertEqual((e.status, e.text, e.by), ("solution", "", "anselmo"))
+        html = self._page(i)
+        self.assertIn('<b>anselmo</b> set the status to <span class="gi-chip st-solution">Solution found</span> '
+                      f"on {TODAY:%b} {TODAY.day}, {TODAY.year}</span>", html)
+        r = self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "gone", "was": "solution"}, follow=True)
         self.assertIn("Pick the status from the list.", r.content.decode())
         self.assertEqual(i.events.count(), 2)
+
+    def test_any_login_comments_and_the_thread_has_it(self):
+        i = self._open()
+        self.client.force_login(self.other)
+        html = self._page(i)
+        self.assertIn("Add a comment", html)
+        self.assertNotIn('name="status"', html)                                              # no status select for a login that may not
+        r = self.client.post(f"/hw/issues/{i.pk}/comment/", {"text": "seen at **CERN** too"})
+        e = i.events.last()
+        self.assertRedirects(r, f"/hw/issues/{i.pk}/#e{e.pk}", fetch_redirect_response=False)
+        self.assertEqual((e.text, e.status, e.by), ("seen at **CERN** too", "", "chaoz"))
+        html = self._page(i)
+        self.assertIn(f'<div class="gi-line" id="e{e.pk}">', html)
+        self.assertIn(f"<b>chaoz</b> commented on {TODAY:%b} {TODAY.day}, {TODAY.year}", html)
+        self.assertIn("seen at <strong>CERN</strong> too", html)
+        self.assertIn("· 1 comment</span>", html)
+        # an empty one adds nothing
+        r = self.client.post(f"/hw/issues/{i.pk}/comment/", {"text": "  "}, follow=True)
+        self.assertIn("Nothing to add", r.content.decode())
+        self.assertEqual(i.events.count(), 2)
+
+    def test_a_comment_with_a_status_closes_and_reopens_as_github_s(self):
+        i = self._open()
+        self.client.post(f"/hw/issues/{i.pk}/comment/", {"text": "fixed by the vendor", "status": "completed", "was": "discussion"})
+        html = self._page(i)
+        self.assertIn('<span class="gi-state done">', html)
+        self.assertIn("fixed by the vendor", html)
+        self.assertIn('<span class="gi-dot done">', html)
+        self.assertIn('<b>anselmo</b> closed this as <span class="gi-chip st-completed">Completed</span>', html)
+        self.assertEqual(i.events.count(), 2)                                                # the two in one line
+        self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "investigation", "was": "completed"})
+        html = self._page(i)
+        self.assertIn('<b>anselmo</b> reopened this as <span class="gi-chip st-investigation">Under investigation</span>', html)
+        self.assertIn('<span class="gi-dot open">', html)
+
+    def test_a_comment_does_not_set_back_a_status_another_login_set_meanwhile(self):
+        i = self._open()
+        issues.set_status(i, "solution", "bo")            # after this login's page was drawn with "discussion"
+        self.client.post(f"/hw/issues/{i.pk}/comment/", {"text": "a word", "status": "discussion", "was": "discussion"})
+        i.refresh_from_db()
+        self.assertEqual((i.status, i.events.last().status), ("solution", ""))
+
+    def test_a_status_with_a_past_date_sits_at_its_date_and_a_later_one_is_refused(self):
+        i = self._open()
+        past = TODAY - timedelta(days=12)
+        self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "understood", "was": "discussion", "date": past.isoformat()})
+        e = i.events.first()
+        self.assertEqual((e.status, e.date), ("understood", past))
+        i.refresh_from_db()
+        self.assertEqual(i.status, "discussion")                                             # the opening, of today, is the later one
+        html = self._page(i)
+        self.assertIn(f"as of {past:%b} {past.day}, {past.year} · entered {TODAY:%b} {TODAY.day}, {TODAY.year}</span>", html)
+        # the same status as now, with a date: asked for, and kept where the issue did not have it then
+        self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "discussion", "was": "discussion", "date": (past - timedelta(days=3)).isoformat()})
+        self.assertEqual(i.events.count(), 3)
+        for bad in ((TODAY + timedelta(days=1)).isoformat(), "next week"):
+            r = self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "solution", "was": "discussion", "date": bad}, follow=True)
+            self.assertIn("A status is dated today or before.", r.content.decode())
+        self.assertEqual(i.events.count(), 3)
+
+    def test_a_login_edits_and_deletes_its_own_comment_and_not_another_s(self):
+        i = self._open()
+        mine, theirs = issues.add(i, "anselmo", text="mine"), issues.add(i, "chaoz", text="theirs")
+        html = self._page(i)
+        self.assertIn(f'action="/hw/issues/{i.pk}/comment/{mine.pk}/"', html)
+        self.assertNotIn(f'action="/hw/issues/{i.pk}/comment/{theirs.pk}/"', html)            # the opener of the issue is not the comment's author
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/{theirs.pk}/", {"text": "x"}).status_code, 403)
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/{theirs.pk}/", {"delete": "1"}).status_code, 403)
+        r = self.client.post(f"/hw/issues/{i.pk}/comment/{mine.pk}/", {"text": "mine, **better**"})
+        self.assertRedirects(r, f"/hw/issues/{i.pk}/#e{mine.pk}", fetch_redirect_response=False)
+        html = self._page(i)
+        self.assertIn("mine, <strong>better</strong>", html)
+        self.assertIn(">edited</span>", html)
+        self.client.post(f"/hw/issues/{i.pk}/comment/{mine.pk}/", {"delete": "1"})
+        html = self._page(i)
+        self.assertNotIn("better", html)
+        self.assertIn("A comment by <b>anselmo</b> was deleted by <b>anselmo</b> on", html)
+        self.assertIn("· 1 comment</span>", html)
+        theirs.refresh_from_db()
+        self.assertEqual(theirs.text, "theirs")
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/99999/", {"text": "x"}).status_code, 404)
+
+    def test_a_coordinator_edits_and_deletes_anyone_s_comment(self):
+        i = self._open()
+        c = issues.add(i, "anselmo", text="his")
+        self.client.force_login(self.other)
+        self._as_coordinator()
+        self.assertIn(f'action="/hw/issues/{i.pk}/comment/{c.pk}/"', self._page(i))
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/{c.pk}/", {"text": "tidied"}).status_code, 302)
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/{c.pk}/", {"delete": "1"}).status_code, 302)
+        c.refresh_from_db()
+        self.assertEqual((c.text, c.deleted_by), ("", "chaoz"))
 
     def test_another_login_sees_no_control_and_is_refused(self):
         i = self._open()
         self.client.force_login(self.other)
-        html = self.client.get(f"/hw/issues/{i.pk}/").content.decode()
+        html = self._page(i)
         self.assertNotIn(">Edit</a>", html)
-        self.assertNotIn("Set status", html)
+        self.assertNotIn('name="status"', html)
         self.assertEqual(self.client.get(f"/hw/issues/{i.pk}/edit/").status_code, 403)
         self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/edit/", {"title": "x", "consortium": APA}).status_code, 403)
-        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/status/", {"status": "completed"}).status_code, 403)
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "completed", "was": "discussion"}).status_code, 403)
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "completed", "text": "closing"}).status_code, 403)
         i.refresh_from_db()
         self.assertEqual((i.title, i.status, i.events.count()), ("Varistor cracking in cold", "discussion", 1))
         # and it opens issues of its own
@@ -271,14 +522,15 @@ class PagesTest(TestCase):
         i = self._open()
         self.client.force_login(self.other)
         self._as_coordinator()
-        html = self.client.get(f"/hw/issues/{i.pk}/").content.decode()
+        html = self._page(i)
         self.assertIn(">Edit</a>", html)
-        self.assertIn("Set status", html)
+        self.assertIn('name="status"', html)
         self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/edit/", {"title": "By a coordinator", "consortium": HVS}).status_code, 302)
-        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/status/", {"status": "not_issue"}).status_code, 302)
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "not_issue", "was": "discussion"}).status_code, 302)
         i.refresh_from_db()
         self.assertEqual((i.title, i.status, i.opened_by), ("By a coordinator", "not_issue", "anselmo"))
         self.assertEqual(i.events.last().by, "chaoz")
+        self.assertIn('<span class="gi-state not">', self._page(i))
 
     def test_roles_that_are_no_coordinator_s_give_nothing(self):
         i = self._open()
@@ -286,15 +538,15 @@ class PagesTest(TestCase):
         s = self.client.session
         s["hwdb_roles_prod"] = [{"id": 7, "name": "tester"}]
         s.save()
-        self.assertNotIn(">Edit</a>", self.client.get(f"/hw/issues/{i.pk}/").content.decode())
+        self.assertNotIn(">Edit</a>", self._page(i))
 
     def test_the_responsible_sets_the_status_and_does_not_edit(self):
         i = self._open(responsible="chaoz")
         self.client.force_login(self.other)
-        html = self.client.get(f"/hw/issues/{i.pk}/").content.decode()
+        html = self._page(i)
         self.assertNotIn(">Edit</a>", html)
-        self.assertIn("Set status", html)
-        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/status/", {"status": "understood"}).status_code, 302)
+        self.assertIn('name="status"', html)
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/comment/", {"status": "understood", "was": "discussion"}).status_code, 302)
         self.assertEqual(self.client.get(f"/hw/issues/{i.pk}/edit/").status_code, 403)
         i.refresh_from_db()
         self.assertEqual((i.status, i.events.last().by), ("understood", "chaoz"))
@@ -302,14 +554,17 @@ class PagesTest(TestCase):
     def test_the_same_list_on_dev_with_its_links_kept_there(self):
         i = self._open()
         html = self.client.get("/hw/dev/issues/").content.decode()
-        self.assertIn(f'<a href="/hw/dev/issues/{i.pk}/">Varistor cracking in cold</a>', html)
-        r = self.client.post(f"/hw/dev/issues/{i.pk}/status/", {"status": "completed"})
-        self.assertRedirects(r, f"/hw/dev/issues/{i.pk}/")
+        self.assertIn(f'<a class="gi-title" href="/hw/dev/issues/{i.pk}/">Varistor cracking in cold</a>', html)
+        self.assertIn('<a href="/hw/dev/issues/?state=closed">', html)
+        r = self.client.post(f"/hw/dev/issues/{i.pk}/comment/", {"text": "from dev"})
+        self.assertRedirects(r, f"/hw/dev/issues/{i.pk}/#e{i.events.last().pk}", fetch_redirect_response=False)
 
-    def test_a_description_s_html_stays_text_and_no_issue_is_a_404(self):
+    def test_html_in_a_description_or_a_comment_stays_text_and_no_issue_is_a_404(self):
         i = self._open(description="<script>alert(1)</script>\n\n| a | b |\n|---|---|\n| 1 | 2 |")
-        html = self.client.get(f"/hw/issues/{i.pk}/").content.decode()
+        issues.add(i, "bo", text="<img src=x onerror=alert(2)>")
+        html = self._page(i)
         self.assertNotIn("<script>alert(1)</script>", html)
+        self.assertNotIn("<img src=x", html)
         self.assertIn("&lt;script&gt;", html)
         self.assertIn("<td>1</td>", html)
         self.assertEqual(self.client.get("/hw/issues/999/").status_code, 404)

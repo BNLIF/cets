@@ -2,64 +2,63 @@
 {% block title %}{% if issue %}Edit #{{ issue.pk }}{% else %}New issue{% endif %} · Issues · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #269 (Anselmo + Chao 2026-12-19): the form of an issue — a new one (any login) or one being edited (its opener, a coordinator). The consortium is one of the production page's tables, offered by detector (Chao 2026-12-19); the responsible is a name, and a login's FNAL username there lets that login set the status; the links are a label and an address per line, as the production table's. f is the issue, or the form as typed when something was wrong with it (error). The status is not here: it is set on the issue's page, each change kept. #}
-{% include "explore/_checklist_style.html" %}
+{# #269 / #270 (Anselmo + Chao 2026-12-19): the form of an issue, laid out as GitHub's — a new one (any login) or one being edited (its opener, a coordinator): the title and the description (Write / Preview) in the main column, the fields beside — the consortium, one of the production page's tables offered by detector (Chao 2026-12-19); the impacts; the responsible, a name, and a login's FNAL username there lets that login set the status; the links, a label and an address per line, as the production table's. f is the issue, or the form as typed when something was wrong with it (error). The status is not here: it is set from the issue's page, each change kept. #}
+{% include "explore/_issue_style.html" %}
 <style>
-  .is-page { padding: 22px 30px 56px; max-width: 980px; }
-  .is-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 14px; }
-  .is-crumbs a { color: var(--accent-ink); text-decoration: none; }
-  .is-crumbs a:hover { text-decoration: underline; }
-  .is-crumbs .sep { color: var(--faint); margin: 0 7px; }
-  .is-page h1 { font-size: 1.35rem; color: var(--ink); margin: 0 0 14px; }
-  .is-flash { border-radius: var(--r-lg); padding: 10px 15px; font-size: 13px; margin-bottom: 14px; border: 1px solid var(--rule); background: var(--surface); }
-  .is-flash.error { color: var(--bad, #a33); background: color-mix(in oklch, var(--bad, #a33) 8%, var(--page)); border-color: color-mix(in oklch, var(--bad, #a33) 35%, var(--rule)); }
-  .is-card { border: 1px solid var(--rule); background: var(--page); border-radius: var(--r-lg); padding: 16px 20px; margin: 0 0 18px; }
-  .is-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 16px; align-items: center; font-size: 14px; }
-  .is-form > label, .is-form > .is-lab { color: var(--faint); font-size: 13px; }
-  .is-form > .top { align-self: start; padding-top: 6px; }
-  .is-form input[type=text], .is-form input[type=url], .is-form select, .is-form textarea { max-width: 100%; box-sizing: border-box; font: inherit; color: var(--ink); padding: 4px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); }
-  .is-form input.wide, .is-form textarea { width: 100%; }
-  .is-form textarea { min-height: 220px; resize: vertical; }
-  .is-checks { display: flex; gap: 4px 16px; flex-wrap: wrap; color: var(--ink); }
-  .is-checks label { display: inline-flex; gap: 5px; align-items: center; }
-  .is-link { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
-  .is-link input[type=text] { flex: 1 1 140px; min-width: 0; }
-  .is-link input[type=url] { flex: 3 1 220px; min-width: 0; }
-  .is-ib { font: inherit; font-size: 12px; font-weight: 600; color: var(--ink); background: var(--page); border: 1px solid var(--dim); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
-  .is-ib:hover { border-color: var(--accent); color: var(--accent-ink); }
-  .is-actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
-  .is-actions .es-btn { text-decoration: none; }
+  .gi-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 10px; }
+  .gi-crumbs a { color: var(--accent-ink); text-decoration: none; } .gi-crumbs a:hover { text-decoration: underline; }
+  .gi-crumbs .sep { color: var(--faint); margin: 0 7px; }
+  .gi-page h1 { font-size: 1.5rem; font-weight: 600; color: var(--ink); margin: 0 0 18px; }
+  .gi-lab { display: block; font-size: 14px; font-weight: 600; color: var(--ink); margin: 0 0 6px; }
+  .gi-title-in { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; color: var(--ink); background: var(--page); border: 1px solid var(--rule-hard); border-radius: 6px; padding: 7px 12px; margin: 0 0 18px; }
+  .gi-title-in:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .gi-ed textarea { min-height: 260px; }
+  .gi-aside select, .gi-aside input[type=text], .gi-aside input[type=url] { width: 100%; box-sizing: border-box; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--page); border: 1px solid var(--rule-hard); border-radius: 6px; padding: 5px 8px; }
+  .gi-checks { display: grid; gap: 5px; }
+  .gi-checks label { display: inline-flex; gap: 7px; align-items: center; }
+  .gi-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 6px; margin-bottom: 10px; }
+  .gi-link-row input[type=url] { grid-column: 1; }
+  .gi-link-row button { grid-column: 2; grid-row: 1; }
+  .gi-ib { font: inherit; font-size: 12px; font-weight: 600; color: var(--ink); background: var(--page); border: 1px solid var(--dim); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+  .gi-ib:hover { border-color: var(--accent); color: var(--accent-ink); }
 </style>
 
-<div class="is-page">
-  <div class="is-crumbs"><a href="{% url 'explore:issues' %}">Issues</a>{% if issue %}<span class="sep">/</span><a href="{% url 'explore:issue' issue.pk %}">#{{ issue.pk }}</a>{% endif %}</div>
-  <h1>{% if issue %}Edit issue #{{ issue.pk }}{% else %}New issue{% endif %}</h1>
-  {% if error %}<div class="is-flash error">{{ error }}</div>{% endif %}
-  <form method="post" class="is-card">{% csrf_token %}
-    <div class="is-form">
-      <label for="is-title">Title</label><input type="text" id="is-title" name="title" class="wide" maxlength="200" value="{{ f.title }}" required autocomplete="off">
-      <label for="is-cons">Consortium</label><div><select id="is-cons" name="consortium" required><option value=""></option>{% for label, found in consortia %}{% if found %}<optgroup label="{{ label }}">{% for c in found %}<option value="{{ c.id }}"{% if c.id == f.consortium %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}</select></div>
-      <span class="is-lab">Impacts</span><div class="is-checks">{% for i in impacts %}<label><input type="checkbox" name="impacts" value="{{ i }}"{% if i in f.impacts %} checked{% endif %}> {{ i }}</label>{% endfor %}</div>
-      <label for="is-resp">Responsible</label><div><input type="text" id="is-resp" name="responsible" maxlength="150" value="{{ f.responsible }}" list="is-logins" placeholder="FNAL username, or a name" title="A login’s FNAL username lets that login set the status" autocomplete="off"><datalist id="is-logins">{% for u in logins %}<option value="{{ u }}">{% endfor %}</datalist></div>
-      <label for="is-desc" class="top">Description</label><textarea id="is-desc" name="description" placeholder="Markdown">{{ f.description }}</textarea>
-      <span class="is-lab top">Links</span><div id="is-links">
-        {% for k in f.links %}<div class="is-link"><input type="text" name="link_label" value="{{ k.label }}" maxlength="80" placeholder="label" aria-label="Link label" autocomplete="off"><input type="url" name="link_url" value="{{ k.url }}" pattern="https?://\S+" placeholder="https://…" aria-label="Link URL" autocomplete="off" spellcheck="false"><button type="button" class="is-ib" data-do="unlink" title="Remove">&#10005;</button></div>{% endfor %}
-        <template id="is-link-new"><div class="is-link"><input type="text" name="link_label" maxlength="80" placeholder="label" aria-label="Link label" autocomplete="off"><input type="url" name="link_url" pattern="https?://\S+" placeholder="https://…" aria-label="Link URL" autocomplete="off" spellcheck="false"><button type="button" class="is-ib" data-do="unlink" title="Remove">&#10005;</button></div></template>
-        <button type="button" class="is-ib" id="is-link-add">+ link</button>
+<div class="gi-page">
+  <div class="gi-crumbs"><a href="{% url 'explore:issues' %}">Issues</a>{% if issue %}<span class="sep">/</span><a href="{% url 'explore:issue' issue.pk %}">#{{ issue.pk }}</a>{% endif %}</div>
+  <h1>{% if issue %}Edit issue #{{ issue.pk }}{% else %}Create new issue{% endif %}</h1>
+  {% if error %}<div class="gi-flash error">{{ error }}</div>{% endif %}
+  <form method="post">{% csrf_token %}
+    <div class="gi-cols">
+      <div>
+        <label class="gi-lab" for="gi-title">Add a title</label>
+        <input type="text" id="gi-title" name="title" class="gi-title-in" maxlength="200" value="{{ f.title }}" placeholder="Title" required autocomplete="off">
+        <span class="gi-lab">Add a description</span>
+        {% include "explore/_issue_editor.html" with name="description" value=f.description placeholder="Type your description here… Markdown is supported" %}
+        <div class="gi-foot"><a class="gi-btn" href="{% if issue %}{% url 'explore:issue' issue.pk %}{% else %}{% url 'explore:issues' %}{% endif %}">Cancel</a><button type="submit" class="gi-btn">{% if issue %}Save{% else %}Create{% endif %}</button></div>
       </div>
+      <aside class="gi-aside">
+        <section><h3><label for="gi-cons">Consortium</label></h3><select id="gi-cons" name="consortium" required><option value=""></option>{% for label, found in consortia %}{% if found %}<optgroup label="{{ label }}">{% for c in found %}<option value="{{ c.id }}"{% if c.id == f.consortium %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}</select></section>
+        <section><h3>Impacts</h3><div class="gi-checks">{% for i in impacts %}<label><input type="checkbox" name="impacts" value="{{ i }}"{% if i in f.impacts %} checked{% endif %}> {{ i }}</label>{% endfor %}</div></section>
+        <section><h3><label for="gi-resp">Responsible</label></h3><input type="text" id="gi-resp" name="responsible" maxlength="150" value="{{ f.responsible }}" list="gi-logins" placeholder="FNAL username, or a name" title="A login’s FNAL username lets that login set the status" autocomplete="off"><datalist id="gi-logins">{% for u in logins %}<option value="{{ u }}">{% endfor %}</datalist></section>
+        <section id="gi-links"><h3>Links</h3>
+          {% for k in f.links %}<div class="gi-link-row"><input type="text" name="link_label" value="{{ k.label }}" maxlength="80" placeholder="label" aria-label="Link label" autocomplete="off"><input type="url" name="link_url" value="{{ k.url }}" pattern="https?://\S+" placeholder="https://…" aria-label="Link URL" autocomplete="off" spellcheck="false"><button type="button" class="gi-ib" data-do="unlink" title="Remove">&#10005;</button></div>{% endfor %}
+          <template id="gi-link-new"><div class="gi-link-row"><input type="text" name="link_label" maxlength="80" placeholder="label" aria-label="Link label" autocomplete="off"><input type="url" name="link_url" pattern="https?://\S+" placeholder="https://…" aria-label="Link URL" autocomplete="off" spellcheck="false"><button type="button" class="gi-ib" data-do="unlink" title="Remove">&#10005;</button></div></template>
+          <button type="button" class="gi-ib" id="gi-link-add">+ link</button>
+        </section>
+      </aside>
     </div>
-    <div class="is-actions"><button type="submit" class="es-btn quiet">{% if issue %}Save{% else %}Open issue{% endif %}</button><a class="es-btn quiet" href="{% if issue %}{% url 'explore:issue' issue.pk %}{% else %}{% url 'explore:issues' %}{% endif %}">Cancel</a></div>
   </form>
 </div>
+{% include "explore/_issue_script.html" %}
 <script>
 (function () {
   // the issue's links: "+ link" adds a line, ✕ takes one away
-  var links = document.getElementById("is-links"), add = document.getElementById("is-link-add");
+  var links = document.getElementById("gi-links"), add = document.getElementById("gi-link-add");
   add.addEventListener("click", function () {
-    links.insertBefore(document.getElementById("is-link-new").content.cloneNode(true), add);
+    links.insertBefore(document.getElementById("gi-link-new").content.cloneNode(true), add);
     add.previousElementSibling.querySelector("input").focus();
   });
-  links.addEventListener("click", function (e) { var b = e.target.closest("button[data-do=unlink]"); if (b) b.closest(".is-link").remove(); });
+  links.addEventListener("click", function (e) { var b = e.target.closest("button[data-do=unlink]"); if (b) b.closest(".gi-link-row").remove(); });
 })();
 </script>
 {% endblock %}

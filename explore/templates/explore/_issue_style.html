@@ -1,0 +1,63 @@
+{# #270 (Chao 2026-12-19: the issues' pages "closely resemble the Github UI since it's proven to be good"): the styles the three issue pages share — GitHub's layout in the Explorer's own colours and type: the bordered list with its head of tabs and menus, the state icons and pills (green open, purple closed, grey not an issue), the label chips, the thread's comment boxes and event lines on a rail, the side column of fields, the Write / Preview box. Buttons keep the Explorer's rule: none of these writes to HWDB, so all are the quiet kind. #}
+<style>
+  .gi-page { padding: 22px 30px 56px; max-width: 1220px; --gi-open: oklch(0.52 0.13 150); --gi-done: oklch(0.50 0.17 300); --gi-line: var(--rule-hard); }
+  .gi-flash { border-radius: 6px; padding: 10px 15px; font-size: 13px; margin-bottom: 14px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); }
+  .gi-flash.error { color: var(--bad); background: color-mix(in oklch, var(--bad) 8%, var(--page)); border-color: color-mix(in oklch, var(--bad) 35%, var(--rule)); }
+  .gi-btn { display: inline-block; font: inherit; font-size: 13.5px; font-weight: 600; line-height: 20px; color: var(--ink); background: var(--page); border: 1px solid var(--dim); border-radius: 6px; padding: 5px 14px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+  .gi-btn:hover { border-color: var(--accent); color: var(--accent-ink); }
+  .gi-link { font: inherit; font-size: 12.5px; color: var(--dim); background: none; border: 0; padding: 0; cursor: pointer; }
+  .gi-link:hover { color: var(--accent-ink); text-decoration: underline; }
+  /* the state: an icon in a list row and on an event, a pill under an issue's title */
+  .gi-ico { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .gi-ico .f { fill: currentColor; stroke: none; }
+  .gi-ico.open { color: var(--gi-open); } .gi-ico.done { color: var(--gi-done); } .gi-ico.not { color: var(--dim); }
+  .gi-state { display: inline-flex; gap: 6px; align-items: center; padding: 5px 12px; border-radius: 999px; color: #fff; font-size: 14px; font-weight: 600; }
+  .gi-state.open { background: var(--gi-open); } .gi-state.done { background: var(--gi-done); } .gi-state.not { background: var(--dim); }
+  .gi-state .gi-ico { color: #fff; }
+  /* chips, GitHub's labels: an issue's status, its consortium, what it impacts */
+  .gi-chip { display: inline-block; font-size: 12px; font-weight: 500; line-height: 18px; padding: 0 8px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; color: var(--body); background: var(--surface-2); }
+  .gi-chip.cons { background: none; border-color: var(--rule-hard); color: var(--dim); }
+  .gi-chip.st-discussion { color: oklch(0.42 0.14 25); background: oklch(0.94 0.04 25); }
+  .gi-chip.st-investigation { color: oklch(0.42 0.11 65); background: oklch(0.94 0.06 80); }
+  .gi-chip.st-understood { color: oklch(0.40 0.09 200); background: oklch(0.94 0.04 200); }
+  .gi-chip.st-solution { color: oklch(0.40 0.11 150); background: oklch(0.94 0.05 150); }
+  .gi-chip.st-completed { color: oklch(0.42 0.15 300); background: oklch(0.94 0.04 300); }
+  .gi-chip.st-not_issue { color: var(--dim); background: var(--surface); border-color: var(--rule); }
+  .gi-av { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-bg); color: var(--accent-ink); font-size: 9.5px; font-weight: 700; letter-spacing: .02em; }
+  .gi-av.big { width: 36px; height: 36px; font-size: 13px; }
+  /* Markdown as it reads: a description, a comment, a preview */
+  .gi-md { font-size: 14px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
+  .gi-md > :first-child { margin-top: 0; } .gi-md > :last-child { margin-bottom: 0; }
+  .gi-md p, .gi-md ul, .gi-md ol, .gi-md table, .gi-md blockquote, .gi-md pre { margin: 0 0 12px; }
+  .gi-md h1, .gi-md h2, .gi-md h3 { font-size: 1.05rem; margin: 18px 0 8px; color: var(--ink); }
+  .gi-md a { color: var(--accent-ink); }
+  .gi-md img { max-width: 100%; }
+  .gi-md code { font-family: var(--font-mono); font-size: 12.5px; background: var(--surface); border-radius: 4px; padding: 1px 5px; }
+  .gi-md pre { background: var(--surface); border-radius: 6px; padding: 10px 12px; overflow: auto; } .gi-md pre code { background: none; padding: 0; }
+  .gi-md blockquote { border-left: 3px solid var(--rule-hard); padding-left: 12px; color: var(--dim); }
+  .gi-md table { border-collapse: collapse; } .gi-md th, .gi-md td { border: 1px solid var(--rule-hard); padding: 4px 10px; }
+  .gi-md .none { color: var(--dim); font-style: italic; }
+  .clmd-red { color: #c0392b; } .clmd-orange { color: #c96a00; } .clmd-green { color: #2e7d32; } .clmd-blue { color: #1f5fbf; } .clmd-gray, .clmd-grey { color: var(--dim); }
+  /* the Write / Preview box of a description or a comment */
+  .gi-ed { border: 1px solid var(--rule-hard); border-radius: 6px; background: var(--page); }
+  .gi-edtabs { display: flex; gap: 2px; padding: 6px 8px 0; background: var(--surface); border-bottom: 1px solid var(--rule-hard); border-radius: 6px 6px 0 0; }
+  .gi-edtabs button { font: inherit; font-size: 13.5px; color: var(--dim); background: none; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; padding: 6px 14px; margin-bottom: -1px; cursor: pointer; }
+  .gi-edtabs button[aria-selected=true] { color: var(--ink); background: var(--page); border-color: var(--rule-hard); }
+  .gi-ed textarea { display: block; width: 100%; box-sizing: border-box; min-height: 130px; resize: vertical; font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink); background: var(--page); border: 0; border-radius: 0 0 6px 6px; padding: 12px; }
+  .gi-ed textarea:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .gi-ed .gi-preview { min-height: 106px; padding: 12px; }
+  .gi-foot { display: flex; gap: 8px 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 10px; }
+  .gi-foot label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--dim); }
+  .gi-foot select, .gi-foot input[type=date] { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 7px; border: 1px solid var(--rule-hard); border-radius: 6px; background: var(--page); }
+  /* the two columns of an issue's page and of its form: the thread or the text, and the fields beside */
+  .gi-cols { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 28px; align-items: start; }
+  .gi-aside section { padding: 0 0 14px; margin: 0 0 14px; border-bottom: 1px solid var(--rule); font-size: 13.5px; color: var(--ink); }
+  .gi-aside section:last-child { border-bottom: 0; }
+  .gi-aside h3 { font-size: 12.5px; font-weight: 600; color: var(--dim); margin: 0 0 8px; }
+  .gi-aside .none { color: var(--dim); }
+  .gi-aside .gi-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .gi-aside .who { display: flex; gap: 7px; align-items: center; font-weight: 600; }
+  .gi-aside ul { margin: 0; padding: 0; list-style: none; } .gi-aside li + li { margin-top: 4px; }
+  .gi-aside a { color: var(--accent-ink); text-decoration: none; overflow-wrap: anywhere; } .gi-aside a:hover { text-decoration: underline; }
+  @media (max-width: 860px) { .gi-cols { grid-template-columns: minmax(0, 1fr); } .gi-page { padding: 16px 14px 48px; } }
+</style>

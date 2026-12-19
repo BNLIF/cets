@@ -1,0 +1,30 @@
+{# #270: the issue pages' script — the Write / Preview tabs (Preview asks the server for the text as the page draws it) and the list's menus (one open at a time, closed by a click elsewhere or Escape) #}
+<script>
+(function () {
+  var previewUrl = "{% url 'explore:issue_preview' %}";
+  document.addEventListener("click", function (e) {
+    var tab = e.target.closest(".gi-edtabs button");
+    if (tab) {
+      var ed = tab.closest(".gi-ed"), ta = ed.querySelector("textarea"), pv = ed.querySelector(".gi-preview"), on = tab.dataset.tab === "preview";
+      ed.querySelectorAll(".gi-edtabs button").forEach(function (b) { b.setAttribute("aria-selected", b === tab ? "true" : "false"); });
+      ta.hidden = on; pv.hidden = !on;
+      if (on) {
+        if (!ta.value.trim()) { pv.innerHTML = '<p class="none">Nothing to preview</p>'; return; }
+        var body = new FormData();
+        body.append("text", ta.value);
+        body.append("csrfmiddlewaretoken", document.querySelector("input[name=csrfmiddlewaretoken]").value);
+        pv.innerHTML = '<p class="none">…</p>';
+        fetch(previewUrl, {method: "POST", body: body, credentials: "same-origin"})
+          .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+          .then(function (html) { pv.innerHTML = html; })   // the server's own rendering: raw HTML in the text stays text
+          .catch(function () { pv.innerHTML = '<p class="none">The preview could not be read.</p>'; });
+      } else ta.focus();
+      return;
+    }
+    document.querySelectorAll("details.gi-menu[open]").forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") document.querySelectorAll("details.gi-menu[open]").forEach(function (d) { d.open = false; });
+  });
+})();
+</script>

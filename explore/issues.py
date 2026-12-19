@@ -1,38 +1,45 @@
-"""Issues (#268, #269 — Anselmo + Chao 2026-12-19): a tracker of technical
-issues, GitHub's in shape, in the Explorer's own tables.
+"""Issues (#268, #269, #270 — Anselmo + Chao 2026-12-19): a tracker of
+technical issues, GitHub's in shape and in look, in the Explorer's own
+tables.
 
 Anselmo asked for the table of outstanding technical issues of his I&I
-workshop talk to be monitored in the Explorer: a folded table, a
-responsible, the resolved ones out of sight. Chao: it lives here and not in
-HWDB (many small writes, and a history wanted as rows), anyone with a login
-opens an issue, and who may do what follows GitHub's issues.
+workshop talk to be monitored in the Explorer. Chao: it lives here and not
+in HWDB (many small writes, and a history wanted as rows), anyone with a
+login opens an issue, who may do what follows GitHub's issues, and the
+pages "closely resemble the Github UI since it's proven to be good" — a
+flat list with Open and Closed and filters over it, an issue as a thread
+of comments and status changes beside its fields.
 
 An issue's group is a consortium — one of the production page's tables
 (Chao 2026-12-19: "group should follow the virtual consortium listed in the
 production page"), prod's, the issues being one list on every instance. Its
 name and its detector are read off the mirror as that page reads them.
 
-``Issue`` holds an issue and ``IssueEvent`` every status it took. This
-module is the rules — the statuses, who may, what a form may hold — and
-the list's rows; the views are thin.
+``Issue`` holds an issue and ``IssueEvent`` its thread: every status it
+took and every comment. A status may be entered with a past date; the
+issue's status is its latest by that date. This module is the rules — the
+statuses, who may, what a form may hold — the list's rows and the thread's
+lines; the views are thin.
 
-Who may (#268): any login opens an issue. Its title, description, group,
-impacts, links and responsible are its opener's and a coordinator's to
-change (GitHub: the author, and Triage and above). Its status is theirs
-too, and the responsible's (Chao 2026-12-19, beyond GitHub, where an
-assignee has no right of their own). A coordinator is a login holding a
-``*-coordinator`` role in HWDB — the views say who is one.
+Who may (#268): any login opens an issue and comments. An issue's title,
+description, consortium, impacts, links and responsible are its opener's
+and a coordinator's to change (GitHub: the author, and Triage and above).
+Its status is theirs too, and the responsible's (Chao 2026-12-19, beyond
+GitHub, where an assignee has no right of their own). A comment is its
+author's to edit and delete, and a coordinator's. A coordinator is a login
+holding a ``*-coordinator`` role in HWDB — the views say who is one.
 """
 
 from __future__ import annotations
 
+from django.db.models import Count, Max, Min, Q
 from django.utils import timezone
 
 from . import curation, production
 from .models import HierarchyNode, Issue, IssueEvent
 
-# key, label, open — in the order the list's select offers them; the talk's
-# words, and "Not an issue" for one filed by mistake (nothing is deleted)
+# key, label, open — in the order the select offers them; the talk's words,
+# and "Not an issue" for one filed by mistake (nothing is deleted)
 STATUSES = [
     ("discussion", "Needs discussion", True),
     ("investigation", "Under investigation", True),
@@ -46,8 +53,14 @@ OPEN = {k for k, _, is_open in STATUSES if is_open}
 NEW = "discussion"
 
 IMPACTS = ["Design", "Production", "Shipping", "Installation"]
-DETECTORS = [("HD", "FD-HD"), ("VD", "FD-VD"), ("", "FD-HD and FD-VD")]   # the list's first folders, as the production page's HD / VD
-DETECTOR_LABEL = dict(DETECTORS)
+DETECTORS = [("HD", "FD-HD"), ("VD", "FD-VD"), ("", "FD-HD and FD-VD")]   # the consortium list's headings, as the production page's HD / VD
+SORTS = [("", "Newest"), ("old", "Oldest"), ("updated", "Recently updated")]
+
+
+def state_of(status: str) -> str:
+    """The icon an issue of this status has, as GitHub's three: ``open``,
+    ``done`` (closed as completed), ``not`` (closed as not planned)."""
+    return "open" if status in OPEN else "not" if status == "not_issue" else "done"
 
 
 def consortia() -> list[dict]:
@@ -83,6 +96,12 @@ def may(issue: Issue, actor: str, coordinator: bool) -> dict:
             "status": edit or bool(_bare(actor)) and _bare(actor) == _bare(issue.responsible)}
 
 
+def may_change(event: IssueEvent, actor: str, coordinator: bool) -> bool:
+    """Whether ``actor`` may edit or delete the comment: its author, a
+    coordinator."""
+    return coordinator or _bare(actor) == _bare(event.by)
+
+
 def clean(post, allowed) -> tuple[dict, str]:
     """An issue's fields off the form, and what is wrong with them ("" when
     nothing is). The consortium is one of ``allowed`` (ids); impacts keep
@@ -106,59 +125,124 @@ def clean(post, allowed) -> tuple[dict, str]:
     return f, ""
 
 
-def set_status(issue: Issue, status: str, actor: str) -> bool:
-    """Give the issue a status as of today; False when it has it already."""
-    if status == issue.status:
-        return False
-    issue.status = status
-    issue.save()
-    IssueEvent.objects.create(issue=issue, status=status, date=timezone.localdate(), by=actor)
-    return True
+def add(issue: Issue, actor: str, text: str = "", status: str = "", day=None) -> IssueEvent | None:
+    """A line onto the issue's thread: a comment, a status as of ``day``
+    (today unless given), or the two in one. A status the issue has
+    already as of that day is none; None when nothing is left to add. The
+    issue's own status follows: its latest by date, so one dated before
+    the latest fills the history in and changes nothing shown."""
+    text = (text or "").replace("\r\n", "\n").strip()
+    today = timezone.localdate()
+    day = day or today
+    if status:
+        before = issue.events.exclude(status="").filter(date__lte=day).last()
+        if before is not None and before.status == status:
+            status = ""
+    if not status:
+        day = today   # a comment alone is of the day it was written
+    if not status and not text:
+        return None
+    event = IssueEvent.objects.create(issue=issue, status=status, text=text, date=day, by=actor)
+    issue.status = issue.events.exclude(status="").last().status
+    issue.save()   # a comment too: the issue's last change
+    return event
 
 
-def open_issue(fields: dict, actor: str) -> Issue:
-    issue = Issue(opened_by=actor, **fields)
-    set_status(issue, NEW, actor)
+def set_status(issue: Issue, status: str, actor: str, day=None) -> bool:
+    """Give the issue a status as of ``day``; False when it has it already."""
+    return add(issue, actor, status=status, day=day) is not None
+
+
+def open_issue(fields: dict, actor: str, status: str = NEW, day=None) -> Issue:
+    issue = Issue.objects.create(opened_by=actor, status=status, **fields)
+    IssueEvent.objects.create(issue=issue, status=status, date=day or timezone.localdate(), by=actor)
     return issue
 
 
-def listing(resolved: bool = False) -> dict:
-    """The list's rows, for the production table's fold: a detector's row
-    (level 0), its consortia's (1), their issues' (2) — ``resolved`` says
-    whether the resolved issues are among them. Detectors in ``DETECTORS``'
-    order, consortia in the production page's (one no longer there last,
-    under no detector), issues by number. A folder counts what is under
-    it, shown or not: ``open`` and ``done``. ``n_open`` / ``n_done`` are
-    the whole list's."""
-    by: dict = {}
-    for i in Issue.objects.all():
-        by.setdefault(i.consortium, []).append(i)
-    listed = consortia()
-    listed += [{"id": t, "name": t, "detector": ""} for t in sorted(set(by) - {c["id"] for c in listed})]
-    rows, n_open, n_done = [], 0, 0
-    for det, label in DETECTORS:
-        det_row, det_rows = {"level": 0, "folder": True, "key": f"d:{det}", "label": label, "open": 0, "done": 0}, []
-        for c in listed:
-            found = by.get(c["id"])
-            if c["detector"] != det or not found:
-                continue
-            is_open = [i.status in OPEN for i in found]
-            g = {"level": 1, "folder": True, "key": f"g:{c['id']}", "label": c["name"],
-                 "open": sum(is_open), "done": len(found) - sum(is_open)}
-            det_row["open"] += g["open"]
-            det_row["done"] += g["done"]
-            shown = [{"level": 2, "key": f"i:{i.pk}", "issue": i, "status": STATUS_LABEL.get(i.status, i.status),
-                      "resolved": not o} for i, o in zip(found, is_open) if o or resolved]
-            if shown:
-                det_rows += [g] + shown
-        n_open += det_row["open"]
-        n_done += det_row["done"]
-        if det_rows:
-            rows += [det_row] + det_rows
-    return {"rows": rows, "n_open": n_open, "n_done": n_done}
+def edit_comment(event: IssueEvent, text: str) -> bool:
+    """A comment's new text; False when it is empty, unchanged, or the
+    comment is gone."""
+    text = (text or "").replace("\r\n", "\n").strip()
+    if not text or text == event.text or event.deleted_at or not event.text:
+        return False
+    event.text, event.edited_at = text, timezone.now()
+    event.save()
+    return True
 
 
-def history(issue: Issue) -> list[dict]:
-    """The issue's statuses in order of date, each with its label."""
-    return [{"status": STATUS_LABEL.get(e.status, e.status), "date": e.date, "by": e.by, "resolved": e.status not in OPEN}
-            for e in issue.events.all()]
+def delete_comment(event: IssueEvent, actor: str) -> bool:
+    """Take a comment's text away, its line staying; False when it has none."""
+    if not event.text:
+        return False
+    event.text, event.deleted_at, event.deleted_by = "", timezone.now(), actor
+    event.save()
+    return True
+
+
+def _stat(status: str) -> dict:
+    return {"key": status, "label": STATUS_LABEL.get(status, status), "state": state_of(status)}
+
+
+def search(state: str = "open", consortium: str = "", impact: str = "", status: str = "", who: str = "",
+           text: str = "", sort: str = "", among: list[dict] | None = None) -> dict:
+    """The list: the issues of ``state`` ("open", "closed") that pass the
+    filters — a consortium's id, an impact, a status, a responsible, words
+    of the title or the description — newest first, or ``sort`` "old" /
+    "updated". ``n_open`` / ``n_closed`` count what passes the filters in
+    each state, the status aside (it belongs to one of the two). A row:
+    the issue, its status and consortium, its comments' count, the day it
+    was opened (its first line's) and the day of its latest status."""
+    names = {c["id"]: c["name"] for c in (consortia() if among is None else among)}
+    comments = Count("events", filter=~Q(events__text=""))
+    found = Issue.objects.annotate(n_comments=comments, opened_on=Min("events__date"),
+                                   status_on=Max("events__date", filter=~Q(events__status="")))
+    words = text.lower().split()
+    rows, n = [], {"open": 0, "closed": 0}
+    for i in found:
+        if consortium and i.consortium != consortium or impact and impact not in i.impacts \
+                or who and _bare(i.responsible) != _bare(who):
+            continue
+        hay = f"{i.title}\n{i.description}".lower()
+        if any(w not in hay for w in words):
+            continue
+        its = "open" if i.status in OPEN else "closed"
+        n[its] += 1
+        if its == state and (not status or i.status == status):
+            rows.append({"issue": i, "status": _stat(i.status), "consortium": names.get(i.consortium, i.consortium)})
+    rows.sort(key={"old": lambda r: r["issue"].pk, "updated": lambda r: -r["issue"].updated_at.timestamp()}
+              .get(sort, lambda r: -r["issue"].pk))
+    return {"rows": rows, "n_open": n["open"], "n_closed": n["closed"]}
+
+
+def responsibles() -> list[str]:
+    """The responsibles in use, for the list's filter — by name."""
+    return sorted({r for r in Issue.objects.values_list("responsible", flat=True) if r}, key=str.lower)
+
+
+def thread(issue: Issue) -> dict:
+    """The issue's thread for its page: ``opened`` — its first line, the
+    one its opening wrote (who, the day, its status when not a new
+    issue's) — and ``lines``, the rest in order of date. A line has its
+    comment (``text``, ``edited_at``) or what is left of one
+    (``deleted_by``, ``deleted_at``), and its status with what it did —
+    ``verb``: "closed" from an open status to a resolved one, "reopened"
+    back, else "set". ``late`` is the day it was entered when that is
+    not its date."""
+    events = list(issue.events.all())
+    first = min(events, key=lambda e: e.pk)
+    lines, was = [], first.status
+    for e in sorted(events, key=lambda e: (e.pk != first.pk, e.date, e.at, e.pk)):
+        if e.pk == first.pk:
+            continue
+        line = {"event": e, "text": e.text, "status": None, "late": None}
+        if e.status:
+            line["status"] = _stat(e.status)
+            line["verb"] = ("closed" if e.status not in OPEN and was in OPEN
+                            else "reopened" if e.status in OPEN and was not in OPEN else "set")
+            was = e.status
+        if timezone.localtime(e.at).date() != e.date:
+            line["late"] = timezone.localtime(e.at).date()
+        lines.append(line)
+    return {"opened": {"by": first.by, "date": first.date, "status": _stat(first.status) if first.status != NEW else None,
+                       "late": timezone.localtime(first.at).date() if timezone.localtime(first.at).date() != first.date else None},
+            "lines": lines, "n_comments": sum(1 for e in events if e.text)}

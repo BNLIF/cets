@@ -1,0 +1,2 @@
+{# the icon of an issue's state, as GitHub's three (state: open, done, not): a ring with a dot, with a tick, with a stroke through it #}
+<svg class="gi-ico {{ state }}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/>{% if state == "open" %}<circle class="f" cx="8" cy="8" r="2"/>{% elif state == "done" %}<path d="M5.2 8.3l1.9 1.9 3.7-4.2"/>{% else %}<path d="M4.4 11.6l7.2-7.2"/>{% endif %}</svg>

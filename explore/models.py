@@ -1093,18 +1093,28 @@ class Issue(models.Model):
 
 
 class IssueEvent(models.Model):
-    """#269: a status an issue took — which, the date it holds from, who
-    entered it and when. One at the issue's opening and one per change, so
-    the history is whole for the Timeline (#271)."""
+    """#269 / #270: a line of an issue's thread — a status it took, a
+    comment, or the two in one save (GitHub's "Close with comment").
+    ``status`` is empty for a comment alone, ``text`` (Markdown) for a
+    status alone. ``date`` is the day it holds from — a status may be
+    entered with a past one — and ``at`` when it was entered; the thread
+    and the issue's current status go by ``date``. One at the issue's
+    opening and one per change, so the history is whole for the Timeline
+    (#271). A comment deleted keeps its row: the text goes, who and when
+    stay."""
 
     issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name="events")
-    status = models.CharField(max_length=20)
+    status = models.CharField(max_length=20, blank=True, default="")
+    text = models.TextField(blank=True, default="")
     date = models.DateField()
     by = models.CharField(max_length=150)
     at = models.DateTimeField(auto_now_add=True)
+    edited_at = models.DateTimeField(null=True, blank=True)   # the comment's text changed
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    deleted_by = models.CharField(max_length=150, blank=True, default="")
 
     class Meta:
         ordering = ["date", "at", "pk"]
 
     def __str__(self):
-        return f"#{self.issue_id} {self.status} {self.date}"
+        return f"#{self.issue_id} {self.status or 'comment'} {self.date}"

@@ -1,65 +1,105 @@
 {% extends 'explore/base.html' %}
 {% load checklist %}
-{% block title %}#{{ issue.pk }} {{ issue.title }} · Issues · HWDB Explorer{% endblock %}
+{% block title %}{{ issue.title }} · Issue #{{ issue.pk }} · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #269 (Anselmo + Chao 2026-12-19): an issue's page — its fields, the description (Markdown, as a checklist's instructions), the links, the statuses it took by date. Edit is its opener's and a coordinator's, the status select theirs and the responsible's (may = issues.may); an account that may not sees neither. #}
-{% include "explore/_checklist_style.html" %}
+{# #269 / #270 (Anselmo + Chao 2026-12-19): an issue's page, laid out as GitHub's — the title with its number, Edit and New issue; under it the state's pill, who opened it and when, its comments' count; then two columns: the thread — the description as its first box, then the comments (boxes; Edit and Delete for the author and a coordinator, "edited" on one changed, a line left where one was deleted) and the status changes (lines on the rail: closed, reopened, set — with the day it was entered where it was dated back) in order of date, and under them the box to write in, with the status select and its "as of" date for those who may — and beside it the fields: status, responsible, consortium, impacts, links. Context: thread = issues.thread() with each line's mine from the view, may = issues.may(). #}
+{% include "explore/_issue_style.html" %}
 <style>
-  .is-page { padding: 22px 30px 56px; max-width: 980px; }
-  .is-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 14px; }
-  .is-crumbs a { color: var(--accent-ink); text-decoration: none; }
-  .is-crumbs a:hover { text-decoration: underline; }
-  .is-crumbs .sep { color: var(--faint); margin: 0 7px; }
-  .is-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 0 0 4px; }
-  .is-title h1 { font-size: 1.35rem; color: var(--ink); margin: 0; }
-  .is-title h1 .is-num { color: var(--faint); font-weight: 400; margin-right: 6px; }
-  .is-title .es-btn { margin-left: auto; text-decoration: none; padding: 5px 13px; }
-  .is-sub { color: var(--dim); font-size: 13px; margin: 0 0 16px; }
-  .is-flash { border-radius: var(--r-lg); padding: 10px 15px; font-size: 13px; margin-bottom: 14px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); }
-  .is-flash.error { color: var(--bad, #a33); }
-  .is-card { border: 1px solid var(--rule); background: var(--page); border-radius: var(--r-lg); padding: 16px 20px; margin: 0 0 18px; }
-  .is-card h2 { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 10px; }
-  .is-grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; align-items: center; font-size: 14px; margin: 0; }
-  .is-grid dt { color: var(--faint); font-size: 13px; }
-  .is-grid dd { margin: 0; color: var(--ink); }
-  .is-pill { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 2px 10px; border-radius: 999px; color: var(--accent-ink); background: var(--accent-soft); }
-  .is-pill.done { color: var(--dim); background: var(--surface); }
-  .is-status { display: inline-flex; gap: 8px; align-items: center; margin-left: 12px; }
-  .is-status select { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); }
-  .is-status .es-btn { padding: 4px 12px; }
-  .is-body { font-size: 14px; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; }
-  .is-body > :first-child { margin-top: 0; } .is-body > :last-child { margin-bottom: 0; }
-  .is-body img { max-width: 100%; }
-  .is-links { margin: 0; padding: 0; list-style: none; font-size: 14px; }
-  .is-links a { color: var(--accent-ink); text-decoration: none; overflow-wrap: anywhere; }
-  .is-links a:hover { text-decoration: underline; }
-  .is-hist { border-collapse: collapse; font-size: 13px; }
-  .is-hist td { padding: 4px 18px 4px 0; color: var(--ink); }
-  .is-hist td.d { font-variant-numeric: tabular-nums; color: var(--dim); }
-  .is-hist td.by { color: var(--dim); }
+  .gi-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 10px; }
+  .gi-crumbs a { color: var(--accent-ink); text-decoration: none; } .gi-crumbs a:hover { text-decoration: underline; }
+  .gi-h { display: flex; gap: 12px; align-items: flex-start; }
+  .gi-h h1 { flex: 1 1 auto; min-width: 0; font-size: 1.7rem; font-weight: 600; line-height: 1.25; color: var(--ink); margin: 0; overflow-wrap: anywhere; }
+  .gi-h h1 .num { color: var(--faint); font-weight: 400; }
+  .gi-hact { flex: none; display: flex; gap: 8px; }
+  .gi-sub { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 0 16px; margin: 0 0 22px; border-bottom: 1px solid var(--rule); font-size: 14px; color: var(--dim); }
+  .gi-sub b { color: var(--ink); font-weight: 600; }
+  /* the thread: boxes and lines on one rail */
+  .gi-thread { position: relative; }
+  .gi-thread::before { content: ""; position: absolute; left: 61px; top: 0; bottom: 0; width: 2px; background: var(--rule); }
+  .gi-line { position: relative; scroll-margin-top: 16px; }
+  .gi-item { display: flex; gap: 12px; margin: 0 0 18px; }
+  .gi-comment { flex: 1 1 auto; min-width: 0; border: 1px solid var(--gi-line); border-radius: 6px; background: var(--page); }
+  .gi-chead { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--gi-line); border-radius: 6px 6px 0 0; font-size: 13.5px; color: var(--dim); }
+  .gi-chead b { color: var(--ink); font-weight: 600; }
+  .gi-chead .tag { font-size: 12px; border: 1px solid var(--rule-hard); border-radius: 999px; padding: 0 7px; line-height: 18px; }
+  .gi-cact { margin-left: auto; display: inline-flex; gap: 12px; }
+  .gi-cact form { display: inline; }
+  .gi-cbody { padding: 14px; }
+  .gi-cedit { padding: 10px; }
+  .gi-ev { display: flex; gap: 10px; align-items: center; margin: 0 0 18px 48px; font-size: 13.5px; color: var(--dim); }
+  .gi-ev b { color: var(--ink); font-weight: 600; }
+  .gi-dot { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); color: var(--dim); box-shadow: 0 0 0 3px var(--page); }
+  .gi-dot .gi-ico { color: currentColor; }
+  .gi-dot.open { background: var(--gi-open); color: #fff; } .gi-dot.done { background: var(--gi-done); color: #fff; } .gi-dot.not { background: var(--dim); color: #fff; }
+  .gi-new { display: flex; gap: 12px; padding-top: 18px; border-top: 2px solid var(--rule); }
+  .gi-new form { flex: 1 1 auto; min-width: 0; }
+  .gi-new h2 { font-size: 14px; font-weight: 600; color: var(--ink); margin: 0 0 8px; }
+  @media (max-width: 640px) { .gi-item > .gi-av, .gi-new > .gi-av { display: none; } .gi-thread::before { left: 13px; } .gi-ev { margin-left: 0; } .gi-h { flex-wrap: wrap; } }
 </style>
 
-<div class="is-page">
-  <div class="is-crumbs"><a href="{% url 'explore:issues' %}">Issues</a><span class="sep">/</span>{{ consortium.name }}</div>
-  <div class="is-title"><h1><span class="is-num">#{{ issue.pk }}</span>{{ issue.title }}</h1>{% if may.edit %}<a class="es-btn quiet" href="{% url 'explore:issue_edit' issue.pk %}">Edit</a>{% endif %}</div>
-  <p class="is-sub">Opened {{ issue.opened_at|date:"Y-m-d" }} by {{ issue.opened_by }}</p>
-  {% for m in messages %}<div class="is-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
+<div class="gi-page">
+  <div class="gi-crumbs"><a href="{% url 'explore:issues' %}">Issues</a></div>
+  <div class="gi-h"><h1>{{ issue.title }} <span class="num">#{{ issue.pk }}</span></h1><div class="gi-hact">{% if may.edit %}<a class="gi-btn" href="{% url 'explore:issue_edit' issue.pk %}">Edit</a>{% endif %}<a class="gi-btn" href="{% url 'explore:issue_new' %}">New issue</a></div></div>
+  <div class="gi-sub"><span class="gi-state {{ status.state }}">{% include "explore/_issue_state.html" with state=status.state %}{% if status.state == "open" %}Open{% else %}Closed{% endif %}</span><span><b>{{ thread.opened.by }}</b> opened on {{ thread.opened.date|date:"M j, Y" }} · {{ thread.n_comments }} comment{{ thread.n_comments|pluralize }}</span></div>
+  {% for m in messages %}<div class="gi-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
 
-  <div class="is-card">
-    <dl class="is-grid">
-      <dt>Status</dt><dd><span class="is-pill{% if resolved %} done{% endif %}">{{ status }}</span>{% if may.status %}<form class="is-status" method="post" action="{% url 'explore:issue_status' issue.pk %}">{% csrf_token %}<select name="status" aria-label="Status">{% for k, label, open in statuses %}<option value="{{ k }}"{% if k == issue.status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select><button type="submit" class="es-btn quiet">Set status</button></form>{% endif %}</dd>
-      <dt>Impacts</dt><dd>{{ issue.impacts|join:", "|default:"—" }}</dd>
-      <dt>Responsible</dt><dd>{{ issue.responsible|default:"—" }}</dd>
-    </dl>
-  </div>
-
-  {% if issue.description %}<div class="is-card"><h2>Description</h2><div class="is-body">{{ issue.description|clmd_block }}</div></div>{% endif %}
-
-  {% if issue.links %}<div class="is-card"><h2>Links</h2><ul class="is-links">{% for k in issue.links %}<li><a href="{{ k.url }}" target="_blank" rel="noopener">{{ k.label|default:k.url }}</a></li>{% endfor %}</ul></div>{% endif %}
-
-  <div class="is-card"><h2>History</h2>
-    <table class="is-hist">{% for e in history %}<tr><td class="d">{{ e.date|date:"Y-m-d" }}</td><td><span class="is-pill{% if e.resolved %} done{% endif %}">{{ e.status }}</span></td><td class="by">{{ e.by }}</td></tr>{% endfor %}</table>
+  <div class="gi-cols">
+    <div>
+      <div class="gi-thread">
+        <div class="gi-line gi-item"><span class="gi-av big">{{ thread.opened.by|slice:":2"|upper }}</span><div class="gi-comment">
+          <div class="gi-chead"><b>{{ thread.opened.by }}</b> opened on {{ thread.opened.date|date:"M j, Y" }}{% if thread.opened.status %} as <span class="gi-chip st-{{ thread.opened.status.key }}">{{ thread.opened.status.label }}</span>{% endif %}{% if thread.opened.late %} · entered {{ thread.opened.late|date:"M j, Y" }}{% endif %}<span class="tag">Author</span></div>
+          <div class="gi-cbody gi-md">{% if issue.description %}{{ issue.description|clmd_block }}{% else %}<p class="none">No description provided.</p>{% endif %}</div>
+        </div></div>
+        {% for l in thread.lines %}<div class="gi-line" id="e{{ l.event.pk }}">
+          {% if l.text %}<div class="gi-item"><span class="gi-av big">{{ l.event.by|slice:":2"|upper }}</span><div class="gi-comment">
+            <div class="gi-chead"><b>{{ l.event.by }}</b> commented on {{ l.event.date|date:"M j, Y" }}{% if l.event.edited_at %} · <span title="{{ l.event.edited_at|date:'Y-m-d H:i' }}">edited</span>{% endif %}{% if l.event.by == issue.opened_by %}<span class="tag">Author</span>{% endif %}{% if l.mine %}<span class="gi-cact"><button type="button" class="gi-link" data-do="edit">Edit</button><form method="post" action="{% url 'explore:issue_comment_edit' issue.pk l.event.pk %}" data-confirm="Delete this comment?">{% csrf_token %}<button type="submit" class="gi-link" name="delete" value="1">Delete</button></form></span>{% endif %}</div>
+            <div class="gi-cbody gi-md">{{ l.text|clmd_block }}</div>
+            {% if l.mine %}<form class="gi-cedit" method="post" action="{% url 'explore:issue_comment_edit' issue.pk l.event.pk %}" hidden>{% csrf_token %}{% include "explore/_issue_editor.html" with name="text" value=l.text placeholder="Comment" required=1 %}<div class="gi-foot"><button type="button" class="gi-btn" data-do="cancel">Cancel</button><button type="submit" class="gi-btn">Update comment</button></div></form>{% endif %}
+          </div></div>
+          {% elif l.event.deleted_at %}<div class="gi-ev"><span class="gi-dot"><svg class="gi-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5H7.6L4.5 13v-2.5h-2zM6 5.2l4 3.2M10 5.2L6 8.4"/></svg></span><span>A comment by <b>{{ l.event.by }}</b> was deleted by <b>{{ l.event.deleted_by }}</b> on {{ l.event.deleted_at|date:"M j, Y" }}</span></div>{% endif %}
+          {% if l.status %}<div class="gi-ev"><span class="gi-dot{% if l.verb != "set" %} {{ l.status.state }}{% endif %}">{% include "explore/_issue_state.html" with state=l.status.state %}</span><span><b>{{ l.event.by }}</b> {% if l.verb == "closed" %}closed this as{% elif l.verb == "reopened" %}reopened this as{% else %}set the status to{% endif %} <span class="gi-chip st-{{ l.status.key }}">{{ l.status.label }}</span> {% if l.late %}as of {{ l.event.date|date:"M j, Y" }} · entered {{ l.late|date:"M j, Y" }}{% else %}on {{ l.event.date|date:"M j, Y" }}{% endif %}</span></div>{% endif %}
+        </div>{% endfor %}
+      </div>
+      <div class="gi-new"><span class="gi-av big">{{ actor|slice:":2"|upper }}</span>
+        <form method="post" action="{% url 'explore:issue_comment' issue.pk %}" id="gi-newform">{% csrf_token %}
+          <h2>Add a comment</h2>
+          {% include "explore/_issue_editor.html" with name="text" value="" placeholder="Use Markdown to format your comment" %}
+          <div class="gi-foot">{% if may.status %}<input type="hidden" name="was" value="{{ issue.status }}"><label>Status <select name="status">{% for k, label, open in statuses %}<option value="{{ k }}"{% if k == issue.status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><label title="The day the status holds from, when not today">as of <input type="date" name="date" max="{{ today }}"></label>{% endif %}<button type="submit" class="gi-btn" id="gi-submit">Comment</button></div>
+        </form>
+      </div>
+    </div>
+    <aside class="gi-aside">
+      <section><h3>Status</h3><span class="gi-chip st-{{ status.key }}">{{ status.label }}</span></section>
+      <section><h3>Responsible</h3>{% if issue.responsible %}<span class="who"><span class="gi-av">{{ issue.responsible|slice:":2"|upper }}</span>{{ issue.responsible }}</span>{% else %}<span class="none">No one</span>{% endif %}</section>
+      <section><h3>Consortium</h3><span class="gi-chip cons">{{ consortium.name }}</span></section>
+      <section><h3>Impacts</h3>{% if issue.impacts %}<div class="gi-chips">{% for i in issue.impacts %}<span class="gi-chip">{{ i }}</span>{% endfor %}</div>{% else %}<span class="none">None yet</span>{% endif %}</section>
+      <section><h3>Links</h3>{% if issue.links %}<ul>{% for k in issue.links %}<li><a href="{{ k.url }}" target="_blank" rel="noopener">{{ k.label|default:k.url }}</a></li>{% endfor %}</ul>{% else %}<span class="none">None yet</span>{% endif %}</section>
+    </aside>
   </div>
 </div>
+{% include "explore/_issue_script.html" %}
+<script>
+(function () {
+  // a comment's Edit swaps its text for the box it was written in, Cancel swaps back; Delete asks first
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-do=edit], [data-do=cancel]"); if (!b) return;
+    var box = b.closest(".gi-comment"), edit = b.dataset.do === "edit";
+    box.querySelector(".gi-cbody").hidden = edit; box.querySelector(".gi-cedit").hidden = !edit;
+    if (edit) box.querySelector(".gi-cedit textarea").focus();
+  });
+  document.addEventListener("submit", function (e) {
+    if (e.target.dataset.confirm && !confirm(e.target.dataset.confirm)) e.preventDefault();
+  });
+  // the button says what the save will do: a comment, a status, or both
+  var form = document.getElementById("gi-newform"), sel = form.elements.status, btn = document.getElementById("gi-submit");
+  if (sel) {
+    var say = function () {
+      var set = sel.value !== form.elements.was.value || !!form.elements.date.value, text = !!form.elements.text.value.trim();
+      btn.textContent = set ? (text ? "Comment and set status" : "Set status") : "Comment";
+    };
+    form.addEventListener("input", say); form.addEventListener("change", say);
+  }
+})();
+</script>
 {% endblock %}
