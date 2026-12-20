@@ -16,7 +16,6 @@ from urllib.parse import urlencode
 import requests
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_not_required
 from django.core.cache import cache
 from django.core.paginator import Paginator
@@ -40,7 +39,7 @@ from hwdb.fnal import flow
 from hwdb.fnal import session as fnal_session
 from hwdb.fnal.bearer import FnalLinkRequired, FnalUnavailable, mint_for, verify_link
 
-from . import (activity, cabling, charts, checklistforms, checklists, curation, events, issues, p6,
+from . import (activity, cabling, charts, checklistforms, checklists, curation, events, issues, p6, people,
                execsummary, installation, itemsedit, labels, navigation, ops, parts, plotting, positions, production,
                scanning, sheetupload, shipdocs, spechistory, watches)
 from .auth import fnal_login_required, provision_and_login
@@ -530,7 +529,12 @@ def _issue_coordinator(request, refresh=False) -> bool:
     the issues are one list, and dev's roles are given out to try things
     with. Off the session's copy of the roles, HWDB asked only when there
     is none, or to ``refresh`` it; an account whose roles cannot be read is
-    no coordinator — nothing behind this gate would refuse it."""
+    no coordinator — nothing behind this gate would refuse it. #274: one
+    the Explorer's copy of HWDB's people has as a coordinator is one
+    without HWDB being asked; the copy is as old as its last refresh, so
+    anyone it does not show as one is asked of HWDB as before."""
+    if not refresh and any(is_coordinator(r) for r in people.roles_of(activity.actor_of(request)) or []):
+        return True
     api = None
     if refresh or not isinstance(request.session.get("hwdb_roles_prod"), list):
         try:
@@ -605,6 +609,7 @@ def explore_issues_view(request):
                             for v, label in options]}
 
     listed = issues.consortia()
+    names = people.names()
     found = issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed)
     return render(request, "explore/issues.html", {
         "active_nav": "issues",
@@ -624,7 +629,8 @@ def explore_issues_view(request):
                     menu("impact", "Impact", [(i, i) for i in issues.IMPACTS]),
                     menu("status", "Status", [(k, label) for k, label, is_open in issues.STATUSES
                                               if state == "all" or is_open == (state == "open")]),
-                    menu("who", "Responsible", [(r, r) for r in issues.responsibles()])],
+                    menu("who", "Responsible", sorted(((r, people.name_of(r, names)) for r in issues.responsibles()),
+                                                      key=lambda o: (o[1].lower(), o[1])))],
         "arrange": [menu("g", "Group", issues.GROUPS), menu("sort", "Sort", issues.SORTS, toggle=False)],
         # #272: the list as a file — what the tab, the filters, the search and the order leave, whatever the view or the grouping
         "exports": [(fmt, _rev(request, "explore:issues_export", [fmt]) + url(v="", g="").removeprefix(base)) for fmt in ("csv", "xlsx")],
@@ -632,6 +638,7 @@ def explore_issues_view(request):
         "chart": issues.timeline(found["rows"]) if q["v"] else None,
         "groups": issues.grouped(found["rows"], q["g"], among=listed),
         "n_open": found["n_open"], "n_closed": found["n_closed"],
+        "names": names,   # #274: a username's full name
     })
 
 
@@ -648,10 +655,11 @@ def explore_issues_export_view(request, fmt):
     q, state = _issue_query(request)
     listed = issues.consortia()
     rows = issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed)["rows"]
+    names = people.names()
     if fmt == "csv":
-        resp = HttpResponse(issues.export_csv(rows, listed).encode("utf-8-sig"), content_type="text/csv; charset=utf-8")   # the mark: Excel reads it as UTF-8
+        resp = HttpResponse(issues.export_csv(rows, listed, names).encode("utf-8-sig"), content_type="text/csv; charset=utf-8")   # the mark: Excel reads it as UTF-8
     else:
-        resp = HttpResponse(issues.export_xlsx(rows, listed),
+        resp = HttpResponse(issues.export_xlsx(rows, listed, names),
                             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     resp["Content-Disposition"] = f'attachment; filename="Issues_{state}_{timezone.localdate():%Y-%m-%d}.{fmt}"'
     return resp
@@ -683,6 +691,7 @@ def explore_issue_view(request, number):
         "today": timezone.localdate().isoformat(),
         "actor": actor,
         "may": issues.may(issue, actor, coordinator),
+        "names": people.names(),   # #274: a username's full name
     })
 
 
@@ -700,9 +709,11 @@ def explore_issue_edit_view(request, number=None):
     if issue and issue.consortium not in {c["id"] for c in listed}:
         listed.append(issues.consortium_of(issue, listed))
     fields, error = None, ""
+    names = people.names()
     if request.method == "POST":
         fields, error = issues.clean(request.POST, {c["id"] for c in listed})
         if not error:
+            fields["responsible"] = people.username_of(fields["responsible"], names)   # #274: a person picked is kept as their username
             if issue:
                 for k, v in fields.items():
                     setattr(issue, k, v)
@@ -720,9 +731,9 @@ def explore_issue_edit_view(request, number=None):
         "consortia": [(label, [c for c in listed if c["detector"] == det]) for det, label in issues.DETECTORS],
         "other": issues.OTHER,   # #273: for an issue that is no production table's
         "impacts": issues.IMPACTS,
-        # the responsible's list: the logins the Explorer has seen, by FNAL username
-        "logins": sorted(u.removeprefix("fnal:") for u in get_user_model().objects
-                         .filter(username__startswith="fnal:").values_list("username", flat=True)),
+        # #274: the responsible is picked from HWDB's active people as the Explorer has them, and one picked before is shown as picking writes it, "Full Name (username)"
+        "responsible": people.label(fields["responsible"] if fields else getattr(issue, "responsible", ""), names),
+        "people": people.offered(),
     })
 
 
@@ -817,6 +828,91 @@ def explore_issue_preview_view(request):
     of the box it is written in. The page's own Markdown (raw HTML stays
     text)."""
     return HttpResponse(clmd_block(request.POST.get("text") or ""))
+
+
+@login_not_required
+@fnal_login_required
+def explore_people_view(request):
+    """#274 (Chao 2026-12-19: "scrape all user information from HWDB and
+    make a new user table so that we don't need the HWDB for the users"):
+    HWDB's people as the Explorer has them — name, username, roles, flags
+    — the active ones (Chao: "only show active users"), with a search of
+    the words and a filter by role and by flag (Chao: "search by
+    adminstrator / architect"), and when they were last read. A POST
+    reads them again from prod with this login's token, by ``what`` (Chao:
+    "one for full refresh, and one for the cheap refresh without flags …
+    a button on each row that only refresh for that person"): nothing,
+    the two lists — names and roles, two calls; ``flags``, each person's
+    flags too, a call a person; ``one``, the person ``user_id`` alone, a
+    call, answered with the page again. The first two stream their
+    progress as lines of text; a line that starts "Not refreshed" says
+    why nothing changed. The page and its refreshes are for HWDB's
+    administrators (Chao 2026-12-19: "should only be visible for
+    adminstrators") — prod's flag, as ``whoami`` gives it; anyone else is
+    refused. The people are prod's — HWDB's dev has a user table of its
+    own, with other ids, roles and flags, which is not copied — so on dev
+    the page lists no one and reads nothing (Chao 2026-12-19: "if it's dev
+    it's not the people on dev (or show an empty table)"), and links
+    prod's."""
+    if not _is_admin(request, "prod"):
+        return HttpResponseForbidden("The People page needs the HWDB administrator flag.")
+    if instance_of(request) != "prod":
+        # the copy is prod's: dev's page shows no one and reads nothing, and says where the people are
+        return render(request, "explore/people.html", {
+            "sidebar": navigation.sidebar_tree(instance_of(request), {}), "side_hidden": True,
+            "prod_url": reverse("explore:people", current_app=namespace_of("prod")),
+        })
+    q, role, flag = (" ".join((request.GET.get(k) or "").split()) for k in ("q", "role", "flag"))
+    if request.method == "POST":
+        what = request.POST.get("what") or ""
+        try:
+            api = FnalDbApiClient(settings.HWDB_PROFILES["prod"]["api"], mint_for(request))
+        except FnalLinkRequired:
+            return redirect(f"{reverse('hwdb:link')}?{urlencode({'next': request.get_full_path(), 'reason': 'expired'})}")
+        except FnalUnavailable:
+            if what != "one":
+                return HttpResponse(f"Not refreshed — {FNAL_UNAVAILABLE}\n", content_type="text/plain; charset=utf-8")
+            messages.error(request, FNAL_UNAVAILABLE)
+            return redirect(request.get_full_path())
+        if what == "one":
+            uid = request.POST.get("user_id") or ""
+            try:
+                person = people.refresh_one(api, int(uid)) if uid.isdigit() else None
+                if person is None:
+                    raise Http404("No such person.")
+                messages.success(request, f"{person.full_name} read from HWDB" + (" — inactive, so no longer listed." if person.active is False else "."))
+            except requests.RequestException as e:
+                messages.error(request, f"Not read from HWDB — {_hwdb_error_detail(e)}")
+            except ValueError as e:
+                messages.error(request, str(e))
+            return redirect(f"{request.get_full_path()}#p{uid}")
+
+        def lines():
+            try:
+                yield from people.refresh(api, flags=what == "flags")
+            except requests.RequestException as e:
+                yield f"Not refreshed — HWDB’s people could not be read: {_hwdb_error_detail(e)}\n"
+            except ValueError as e:
+                yield f"Not refreshed — {e}\n"
+            except Exception as e:
+                logger.exception("people refresh crashed")
+                yield f"Not refreshed — {e}\n"
+
+        return StreamingHttpResponse(lines(), content_type="text/plain; charset=utf-8")
+    found = people.listing(q, role, flag)
+    return render(request, "explore/people.html", {
+        "sidebar": navigation.sidebar_tree(instance_of(request), {}),
+        "side_hidden": True,
+        "q": q,
+        "role": role,
+        "flag": flag,
+        "flags": found["flags"],
+        "rows": found["rows"],
+        "n": found["n"],
+        "n_inactive": found["n_inactive"],
+        "roles": found["roles"],
+        "synced_at": people.synced_at(),
+    })
 
 
 def _kept_by_dependency(request, inst, tid=None) -> set[str]:

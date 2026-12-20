@@ -1118,3 +1118,32 @@ class IssueEvent(models.Model):
 
     def __str__(self):
         return f"#{self.issue_id} {self.status or 'comment'} {self.date}"
+
+
+class HwdbPerson(models.Model):
+    """#274 (Chao 2026-12-19): a person of HWDB — the Explorer's copy of
+    prod's users (``GET users``), the roles each holds (``GET roles``) and
+    each one's flags (``GET users/<id>``), so a username has a name and a
+    role's holders can be read without the person being logged in. Prod's
+    alone: the issues go by prod's roles (#268). No email is kept: nothing
+    here uses one. The rows are replaced whole at a refresh
+    (``people.refresh``); ``synced_at`` is that refresh's time on every
+    row, or a later one where the person was read again alone
+    (``people.refresh_one``). ``active`` is None for a person whose own record could not be
+    read — shown as the active are, since only one known to be inactive
+    is left out."""
+
+    user_id = models.IntegerField(unique=True)   # HWDB's
+    username = models.CharField(max_length=150, db_index=True)   # the FNAL username, as a login's
+    full_name = models.CharField(max_length=200)
+    roles = models.JSONField(default=list, blank=True)   # [{id, name}], by name
+    active = models.BooleanField(null=True)
+    administrator = models.BooleanField(default=False)
+    architect = models.BooleanField(default=False)
+    synced_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["full_name", "username"]
+
+    def __str__(self):
+        return f"{self.full_name} ({self.username})"

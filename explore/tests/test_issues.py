@@ -18,7 +18,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from explore import issues
-from explore.models import ConsortiumTypeOverride, Issue, IssueEvent
+from explore.models import ConsortiumTypeOverride, HwdbPerson, Issue, IssueEvent
 from explore.tests.test_events import _node
 
 # the production page's tables on prod, in its order (the ids' order): two of FD-HD, one of both, one of FD-VD
@@ -710,15 +710,15 @@ class PagesTest(TestCase):
         self.assertIn('value="Design" checked', html)
         self.assertEqual(Issue.objects.count(), 0)
 
-    def test_the_form_offers_the_production_page_s_consortia_by_detector_and_the_logins(self):
-        get_user_model().objects.create_user("fnal:bo", "b@b.io", "pw")
+    def test_the_form_offers_the_production_page_s_consortia_by_detector_and_the_people(self):
+        HwdbPerson.objects.create(user_id=7, username="bo", full_name="Bo Li", roles=[], active=True, synced_at=timezone.now())
         html = self.client.get("/hw/issues/new/").content.decode()
         self.assertIn('<select id="gi-cons" name="consortium" required><option value=""></option>'
                       f'<optgroup label="FD-HD"><option value="{HVS}">FD-HD HVS</option><option value="{APA}">FD-HD APA</option></optgroup>'
                       f'<optgroup label="FD-VD"><option value="{PDS}">FD-VD PDS</option></optgroup>'
                       f'<optgroup label="FD-HD and FD-VD"><option value="{DAQ}">FD DAQ</option></optgroup>'
                       '<option value="other">Others</option></select>', html)
-        self.assertIn('<datalist id="gi-logins"><option value="bo"></datalist>', html)
+        self.assertIn('<script id="gi-people-data" type="application/json">[["bo", "Bo Li"]]</script>', html)   # #274: HWDB's active people, as the Explorer has them
         self.assertIn('data-tab="preview"', html)                                            # the description's Write / Preview box
         self.assertIn('<textarea name="description"', html)
 

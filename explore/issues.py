@@ -39,7 +39,7 @@ from datetime import date
 from django.db.models import Count, Max, Min, Q
 from django.utils import timezone
 
-from . import curation, production
+from . import curation, people, production
 from .models import HierarchyNode, Issue, IssueEvent
 
 # key, label, open — in the order the select offers them; the talk's words,
@@ -401,28 +401,30 @@ _EXPORT_TEXT = (1, 2, 7, 8, 13, 14)   # the columns of typed words: never a form
 _THREAD_TEXT = (3, 5)
 
 
-def export_rows(rows: list[dict], among: list[dict] | None = None) -> list[list]:
+def export_rows(rows: list[dict], among: list[dict] | None = None, names: dict | None = None) -> list[list]:
     """#272: the list's rows as the rows of a spreadsheet, one per
     ``EXPORT_COLUMNS`` — an issue's fields in words, its days as dates,
     the days it has been or was open a number, a link a line of its
-    label and address."""
+    label and address. A person is their full name where ``names``
+    (``people.names()``, #274) has it."""
+    names = names or {}
     detector = {c["id"]: DETECTOR_LABEL.get(c["detector"], "") for c in (consortia() if among is None else among)}
     out = []
     for r in rows:
         i, is_open = r["issue"], r["status"]["state"] == "open"
         out.append([i.pk, i.title, r["consortium"], detector.get(r["cid"], ""), ", ".join(i.impacts), r["status"]["label"],
-                    "Open" if is_open else "Closed", i.responsible, i.opened_by, i.opened_on, None if is_open else i.status_on,
+                    "Open" if is_open else "Closed", people.name_of(i.responsible, names), people.name_of(i.opened_by, names), i.opened_on, None if is_open else i.status_on,
                     r["days"], i.n_comments, "\n".join(f"{k.get('label') or ''} {k['url']}".strip() for k in i.links), i.description])
     return out
 
 
-def thread_rows(rows: list[dict]) -> list[list]:
+def thread_rows(rows: list[dict], names: dict | None = None) -> list[list]:
     """#272: every line of the threads of the list's issues, one per
     ``THREAD_COLUMNS`` — in the rows' order, a thread's lines by date. A
     deleted comment has no text left to give."""
     order = {r["issue"].pk: n for n, r in enumerate(rows)}
     found = sorted(IssueEvent.objects.filter(issue__in=list(order)), key=lambda e: (order[e.issue_id], e.date, e.at, e.pk))
-    return [[e.issue_id, e.date, timezone.localtime(e.at).date(), e.by, STATUS_LABEL.get(e.status, e.status), e.text] for e in found]
+    return [[e.issue_id, e.date, timezone.localtime(e.at).date(), people.name_of(e.by, names or {}), STATUS_LABEL.get(e.status, e.status), e.text] for e in found]
 
 
 def _safe(row: list, text: tuple) -> list:
@@ -430,23 +432,23 @@ def _safe(row: list, text: tuple) -> list:
     return [("'" + v if i in text and str(v)[:1] in ("=", "+", "-", "@") else "" if v is None else v) for i, v in enumerate(row)]
 
 
-def export_csv(rows: list[dict], among: list[dict] | None = None) -> str:
+def export_csv(rows: list[dict], among: list[dict] | None = None, names: dict | None = None) -> str:
     """The list as CSV: the issues, a row each."""
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(EXPORT_COLUMNS)
-    w.writerows(_safe(row, _EXPORT_TEXT) for row in export_rows(rows, among))
+    w.writerows(_safe(row, _EXPORT_TEXT) for row in export_rows(rows, among, names))
     return buf.getvalue()
 
 
-def export_xlsx(rows: list[dict], among: list[dict] | None = None) -> bytes:
+def export_xlsx(rows: list[dict], among: list[dict] | None = None, names: dict | None = None) -> bytes:
     """The list as a workbook of two sheets — Issues, a row each, and
     Thread, every line of their threads — the headers bold and frozen."""
     import openpyxl
     from openpyxl.styles import Alignment, Font
     wb = openpyxl.Workbook()
-    for ws, title, columns, text, body in ((wb.active, "Issues", EXPORT_COLUMNS, _EXPORT_TEXT, export_rows(rows, among)),
-                                           (wb.create_sheet(), "Thread", THREAD_COLUMNS, _THREAD_TEXT, thread_rows(rows))):
+    for ws, title, columns, text, body in ((wb.active, "Issues", EXPORT_COLUMNS, _EXPORT_TEXT, export_rows(rows, among, names)),
+                                           (wb.create_sheet(), "Thread", THREAD_COLUMNS, _THREAD_TEXT, thread_rows(rows, names))):
         ws.title = title
         ws.append(columns)
         for c in ws[1]:

@@ -211,7 +211,7 @@
             </div>
             {% endif %}
             {% if fnal_credkey or user.is_authenticated %}
-            {# The account menu (Chao 2026-11-20): the avatar opens a popover with the name, Profile and Sign out — a group of two controls reached by Tab, not an ARIA menu. #}
+            {# The account menu (Chao 2026-11-20): the avatar opens a popover with the name, Profile, People (#274: HWDB's users and roles as the Explorer has them — for HWDB's administrators) and Sign out — a group of controls reached by Tab, not an ARIA menu. #}
             {% firstof fnal_credkey user.get_full_name user.username as acct_name %}
             {% firstof fnal_credkey user.username as acct_id %}
             <button class="eh-user-dot eh-acct-btn" type="button" popovertarget="eh-acct" aria-label="Account: {{ acct_name }}"
@@ -219,6 +219,7 @@
             <div class="eh-acct" id="eh-acct" popover>
                 <div class="eh-acct-name">{{ acct_name }}</div>
                 <a href="{% url 'explore:profile' %}">Profile{% if watch_unread %}<span class="eh-acct-new">{{ watch_unread }} new</span>{% endif %}</a>
+                {% if is_hwdb_admin %}<a href="{% url 'explore:people' %}">People</a>{% endif %}
                 {% if user.is_authenticated %}
                 <form action="{% url 'rest_framework:logout' %}" method="post">
                     {% csrf_token %}

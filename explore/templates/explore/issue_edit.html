@@ -2,7 +2,7 @@
 {% block title %}{% if issue %}Edit #{{ issue.pk }}{% else %}New issue{% endif %} · Issues · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #269 / #270 (Anselmo + Chao 2026-12-19): the form of an issue, laid out as GitHub's — a new one (any login) or one being edited (its opener, a coordinator): the title and the description (Write / Preview) in the main column, the fields beside — the consortium, one of the production page's tables offered by detector, or Others (Chao 2026-12-19); the impacts; the responsible, a name, and a login's FNAL username there lets that login set the status; the links, a label and an address per line, as the production table's. f is the issue, or the form as typed when something was wrong with it (error). The status is not here: it is set from the issue's page, each change kept. #}
+{# #269 / #270 (Anselmo + Chao 2026-12-19): the form of an issue, laid out as GitHub's — a new one (any login) or one being edited (its opener, a coordinator): the title and the description (Write / Preview) in the main column, the fields beside — the consortium, one of the production page's tables offered by detector, or Others (Chao 2026-12-19); the impacts; the responsible, picked from HWDB's active people as the Explorer has them (#274: a box to type in with the people the words fit listed under it, the list's menus in look — Chao 2026-12-19: "styled as the rest"; kept as the username, so that login may set the status) or a name typed; the links, a label and an address per line, as the production table's. f is the issue, or the form as typed when something was wrong with it (error). The status is not here: it is set from the issue's page, each change kept. #}
 {% include "explore/_issue_style.html" %}
 <style>
   .gi-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 10px; }
@@ -14,6 +14,16 @@
   .gi-title-in:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .gi-ed textarea { min-height: 260px; }
   .gi-aside select, .gi-aside input[type=text], .gi-aside input[type=url] { width: 100%; box-sizing: border-box; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--page); border: 1px solid var(--rule-hard); border-radius: 6px; padding: 5px 8px; }
+  .gi-aside select, .gi-aside input[type=text], .gi-aside input[type=url] { min-height: 32px; }
+  .gi-aside select:focus, .gi-aside input[type=text]:focus, .gi-aside input[type=url]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  /* the responsible: a box to type in, and under it the people the words fit — the list's menus in look, not the browser's own */
+  .gi-pick { position: relative; }
+  .gi-pick-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; max-height: 264px; overflow: auto; padding: 4px 0; background: var(--page); border: 1px solid var(--gi-line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .14); }
+  .gi-pick-list [role=option] { display: flex; gap: 8px; align-items: center; padding: 6px 12px; font-size: 13.5px; color: var(--ink); cursor: pointer; }
+  .gi-pick-list [role=option] b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gi-pick-list [role=option] .u { margin-left: auto; flex: none; font-family: var(--font-mono); font-size: 12px; color: var(--dim); }
+  .gi-pick-list [role=option]:hover, .gi-pick-list [role=option][aria-selected=true] { background: var(--surface); }
+  .gi-pick-list .none { padding: 7px 12px; font-size: 13px; color: var(--dim); }
   .gi-checks { display: grid; gap: 5px; }
   .gi-checks label { display: inline-flex; gap: 7px; align-items: center; }
   .gi-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 6px; margin-bottom: 10px; }
@@ -39,7 +49,7 @@
       <aside class="gi-aside">
         <section><h3><label for="gi-cons">Consortium</label></h3><select id="gi-cons" name="consortium" required><option value=""></option>{% for label, found in consortia %}{% if found %}<optgroup label="{{ label }}">{% for c in found %}<option value="{{ c.id }}"{% if c.id == f.consortium %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}<option value="{{ other.id }}"{% if other.id == f.consortium %} selected{% endif %}>{{ other.name }}</option></select></section>
         <section><h3>Impacts</h3><div class="gi-checks">{% for i in impacts %}<label><input type="checkbox" name="impacts" value="{{ i }}"{% if i in f.impacts %} checked{% endif %}> {{ i }}</label>{% endfor %}</div></section>
-        <section><h3><label for="gi-resp">Responsible</label></h3><input type="text" id="gi-resp" name="responsible" maxlength="150" value="{{ f.responsible }}" list="gi-logins" placeholder="FNAL username, or a name" title="A login’s FNAL username lets that login set the status" autocomplete="off"><datalist id="gi-logins">{% for u in logins %}<option value="{{ u }}">{% endfor %}</datalist></section>
+        <section><h3><label for="gi-resp">Responsible</label></h3><div class="gi-pick"><input type="text" id="gi-resp" name="responsible" maxlength="150" value="{{ responsible }}" placeholder="Name or FNAL username" title="A person picked from the list may set the status" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gi-people"><div class="gi-pick-list" id="gi-people" role="listbox" aria-label="People" hidden></div></div>{{ people|json_script:"gi-people-data" }}</section>
         <section id="gi-links"><h3>Links</h3>
           {% for k in f.links %}<div class="gi-link-row"><input type="text" name="link_label" value="{{ k.label }}" maxlength="80" placeholder="label" aria-label="Link label" autocomplete="off"><input type="url" name="link_url" value="{{ k.url }}" pattern="https?://\S+" placeholder="https://…" aria-label="Link URL" autocomplete="off" spellcheck="false"><button type="button" class="gi-ib" data-do="unlink" title="Remove">&#10005;</button></div>{% endfor %}
           <template id="gi-link-new"><div class="gi-link-row"><input type="text" name="link_label" maxlength="80" placeholder="label" aria-label="Link label" autocomplete="off"><input type="url" name="link_url" pattern="https?://\S+" placeholder="https://…" aria-label="Link URL" autocomplete="off" spellcheck="false"><button type="button" class="gi-ib" data-do="unlink" title="Remove">&#10005;</button></div></template>
@@ -59,6 +69,55 @@
     add.previousElementSibling.querySelector("input").focus();
   });
   links.addEventListener("click", function (e) { var b = e.target.closest("button[data-do=unlink]"); if (b) b.closest(".gi-link-row").remove(); });
+
+  // the responsible: the people whose name or username has every word typed, under the box; a click or Enter
+  // writes one as "Full Name (username)", which the server keeps as the username; what fits nobody stays as typed
+  var box = document.getElementById("gi-resp"), list = document.getElementById("gi-people"),
+      people = JSON.parse(document.getElementById("gi-people-data").textContent), at = -1, MOST = 50;
+  function initials(name) { var w = name.split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || "").slice(0, 2)).toUpperCase(); }
+  function shut() { list.hidden = true; box.setAttribute("aria-expanded", "false"); box.removeAttribute("aria-activedescendant"); at = -1; }
+  function mark(n) {
+    var rows = list.querySelectorAll("[role=option]");
+    rows.forEach(function (r, i) { r.setAttribute("aria-selected", i === n ? "true" : "false"); });
+    at = n;
+    if (rows[n]) { box.setAttribute("aria-activedescendant", rows[n].id); rows[n].scrollIntoView({ block: "nearest" }); }
+    else box.removeAttribute("aria-activedescendant");
+  }
+  function show() {
+    var words = box.value.toLowerCase().replace(/[()]/g, " ").split(/\s+/).filter(Boolean);
+    var found = people.filter(function (p) { var hay = (p[1] + " " + p[0]).toLowerCase(); return words.every(function (w) { return hay.indexOf(w) !== -1; }); });
+    list.textContent = "";
+    found.slice(0, MOST).forEach(function (p, i) {
+      var row = document.createElement("div"), av = document.createElement("span"), name = document.createElement("b"), user = document.createElement("span");
+      row.setAttribute("role", "option"); row.id = "gi-person-" + i; row.dataset.pick = p[1] + " (" + p[0] + ")";
+      av.className = "gi-av"; av.textContent = initials(p[1]); name.textContent = p[1]; user.className = "u"; user.textContent = p[0];
+      row.append(av, name, user); list.append(row);
+    });
+    if (found.length > MOST || !found.length) {
+      var more = document.createElement("div");
+      more.className = "none"; more.textContent = found.length ? (found.length - MOST) + " more — type to narrow" : people.length ? "No one by these words — kept as typed" : "No list of people yet";
+      list.append(more);
+    }
+    list.hidden = false; box.setAttribute("aria-expanded", "true"); mark(-1);
+  }
+  function pick(row) { box.value = row.dataset.pick; shut(); }
+  box.addEventListener("focus", show);
+  box.addEventListener("input", show);
+  box.addEventListener("blur", shut);
+  box.addEventListener("keydown", function (e) {
+    var rows = list.querySelectorAll("[role=option]");
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (list.hidden) { show(); rows = list.querySelectorAll("[role=option]"); }
+      if (rows.length) mark(e.key === "ArrowDown" ? (at + 1) % rows.length : (at <= 0 ? rows.length : at) - 1);
+    } else if (e.key === "Enter" && !list.hidden && rows[at]) { e.preventDefault(); pick(rows[at]); }   // Enter on a marked person picks; otherwise it saves the form
+    else if (e.key === "Escape" && !list.hidden) { e.stopPropagation(); shut(); }
+  });
+  list.addEventListener("mousedown", function (e) {
+    e.preventDefault();   // the box keeps the focus, so the list is not shut before the click lands
+    var row = e.target.closest("[role=option]");
+    if (row) pick(row);
+  });
 })();
 </script>
 {% endblock %}

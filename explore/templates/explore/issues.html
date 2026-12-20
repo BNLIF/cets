@@ -1,4 +1,5 @@
 {% extends 'explore/base.html' %}
+{% load people %}
 {% block title %}Issues · HWDB Explorer{% endblock %}
 
 {% block content %}
@@ -102,8 +103,8 @@
     {% else %}{% for g in groups %}{% if g.name %}<div class="gi-grp">{{ g.name }} <span class="n">{{ g.rows|length }}</span></div>{% endif %}
     {% for r in g.rows %}<div class="gi-row">{% include "explore/_issue_state.html" with state=r.status.state %}
       <div class="gi-main"><a class="gi-title" href="{% url 'explore:issue' r.issue.pk %}">{{ r.issue.title }}</a> <span class="gi-chip st-{{ r.status.key }}">{{ r.status.label }}</span> <span class="gi-chip cons">{{ r.consortium }}</span>{% for i in r.issue.impacts %} <span class="gi-chip">{{ i }}</span>{% endfor %}
-        <div class="gi-meta">#{{ r.issue.pk }} · {{ r.issue.opened_by }} opened on {{ r.issue.opened_on|date:"M j, Y" }}{% if r.status.state != "open" %} · closed on {{ r.issue.status_on|date:"M j, Y" }}{% endif %}</div></div>
-      <div class="gi-side">{% if r.issue.responsible %}<span class="gi-av" title="Responsible: {{ r.issue.responsible }}">{{ r.issue.responsible|slice:":2"|upper }}</span>{% endif %}<span class="gi-cm"{% if r.issue.n_comments %} title="{{ r.issue.n_comments }} comment{{ r.issue.n_comments|pluralize }}"{% endif %}>{% if r.issue.n_comments %}<svg class="gi-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5H7.6L4.5 13v-2.5h-2z"/></svg>{{ r.issue.n_comments }}{% endif %}</span></div>
+        <div class="gi-meta">#{{ r.issue.pk }} · {{ r.issue.opened_by|person:names }} opened on {{ r.issue.opened_on|date:"M j, Y" }}{% if r.status.state != "open" %} · closed on {{ r.issue.status_on|date:"M j, Y" }}{% endif %}</div></div>
+      <div class="gi-side">{% if r.issue.responsible %}{% with who=r.issue.responsible|person:names %}<span class="gi-av" title="Responsible: {{ who }}">{{ who|initials }}</span>{% endwith %}{% endif %}<span class="gi-cm"{% if r.issue.n_comments %} title="{{ r.issue.n_comments }} comment{{ r.issue.n_comments|pluralize }}"{% endif %}>{% if r.issue.n_comments %}<svg class="gi-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5H7.6L4.5 13v-2.5h-2z"/></svg>{{ r.issue.n_comments }}{% endif %}</span></div>
     </div>{% endfor %}{% endfor %}{% endif %}
   </div>
 </div>

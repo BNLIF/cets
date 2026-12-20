@@ -400,6 +400,18 @@ class FnalDbApiClient:
         a summary signee requires (issue #64)."""
         return self._make_request("GET", "roles")
 
+    def get_users(self):
+        """Every HWDB user ``{user_id, username, full_name, email}`` — for the
+        Explorer's copy of the people (#274); who holds which role is in
+        ``get_roles``, each role with its ``users``."""
+        return self._make_request("GET", "users")
+
+    def get_user(self, user_id):
+        """One user's record, as ``whoami`` gives the caller's: the
+        ``active``, ``administrator`` and ``architect`` flags, which the
+        list of users leaves out (#274)."""
+        return self._make_request("GET", f"users/{int(user_id)}")
+
     def get_institutions(self):
         """All registered institutions: ``{id, name, country: {code, name}}``.
 

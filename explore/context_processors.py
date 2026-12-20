@@ -49,7 +49,24 @@ def instance(request):
         "user_initials": SimpleLazyObject(_initials),
         # #194: the Ops nav item shows only for the allow-listed accounts
         "is_ops_user": SimpleLazyObject(lambda: _ops(request)),
+        # #274: the account menu's People item shows only for HWDB administrators
+        "is_hwdb_admin": SimpleLazyObject(lambda: _hwdb_admin(request)),
     }
+
+
+def _hwdb_admin(request) -> bool:
+    """#274 (Chao 2026-12-19: the People page "should only be visible for
+    adminstrators"): whether to show its link — an administrator of prod's
+    HWDB, by what the session has of ``whoami`` or by the Explorer's copy
+    of the people. No call to HWDB from here: this runs on every page;
+    the page itself asks (``views.explore_people_view``)."""
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated:
+        return False
+    if request.session.get("hwdb_admin_prod") is True:
+        return True
+    from . import activity, people
+    return people.administrator(activity.actor_of(request))
 
 
 def _ops(request) -> bool:
