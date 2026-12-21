@@ -455,6 +455,9 @@ class PagesTest(TestCase):
         self.assertIn("<b>Chao Zhang</b> commented on", html)
         self.assertIn("<b>bo</b> set the status to", html)
         self.assertIn('<span class="who"><span class="gi-av">CZ</span>Chao Zhang</span>', html)
+        self.assertIn('<span class="gi-av big">AC</span>', html)                           # the thread's marks are the names' too, not the usernames' first letters
+        self.assertIn('<span class="gi-av big">CZ</span>', html)
+        self.assertNotIn('<span class="gi-av big">CH</span>', html)
 
     def test_the_responsible_filter_is_by_name(self):
         _person("zed", "Ann Zed")

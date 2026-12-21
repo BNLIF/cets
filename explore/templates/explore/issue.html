@@ -56,12 +56,12 @@
   <div class="gi-cols">
     <div>
       <div class="gi-thread">
-        <div class="gi-line gi-item"><span class="gi-av big">{{ thread.opened.by|slice:":2"|upper }}</span><div class="gi-comment">
+        <div class="gi-line gi-item"><span class="gi-av big">{{ thread.opened.by|person:names|initials }}</span><div class="gi-comment">
           <div class="gi-chead"><b>{{ thread.opened.by|person:names }}</b> opened on {{ thread.opened.date|date:"M j, Y" }}{% if thread.opened.status %} as <span class="gi-chip st-{{ thread.opened.status.key }}">{{ thread.opened.status.label }}</span>{% endif %}{% if thread.opened.late %} · entered {{ thread.opened.late|date:"M j, Y" }}{% endif %}<span class="tag">Author</span>{% if may.edit or may.status %}<span class="gi-cact">{% if may.edit %}<a class="gi-link" href="{% url 'explore:issue_edit' issue.pk %}">Edit</a>{% endif %}{% if may.status %}{% include "explore/_issue_redate.html" with e=thread.opened.event %}{% endif %}</span>{% endif %}</div>
           <div class="gi-cbody gi-md">{% if issue.description %}{{ issue.description|clmd_block|mentions:names }}{% else %}<p class="none">No description provided.</p>{% endif %}</div>
         </div></div>
         {% for l in thread.lines %}<div class="gi-line" id="e{{ l.event.pk }}">
-          {% if l.text %}<div class="gi-item"><span class="gi-av big">{{ l.event.by|slice:":2"|upper }}</span><div class="gi-comment">
+          {% if l.text %}<div class="gi-item"><span class="gi-av big">{{ l.event.by|person:names|initials }}</span><div class="gi-comment">
             <div class="gi-chead"><b>{{ l.event.by|person:names }}</b> commented on {{ l.event.date|date:"M j, Y" }}{% if l.event.edited_at %} · <span title="{{ l.event.edited_at|date:'Y-m-d H:i' }}">edited</span>{% endif %}{% if l.event.by == issue.opened_by %}<span class="tag">Author</span>{% endif %}{% if l.mine %}<span class="gi-cact"><button type="button" class="gi-link" data-do="edit">Edit</button><form method="post" action="{% url 'explore:issue_comment_edit' issue.pk l.event.pk %}" data-confirm="Delete this comment?">{% csrf_token %}<button type="submit" class="gi-link" name="delete" value="1">Delete</button></form></span>{% endif %}</div>
             <div class="gi-cbody gi-md">{{ l.text|clmd_block|mentions:names }}</div>
             {% if l.mine %}<form class="gi-cedit" method="post" action="{% url 'explore:issue_comment_edit' issue.pk l.event.pk %}" hidden>{% csrf_token %}{% include "explore/_issue_editor.html" with name="text" value=l.text placeholder="Comment" required=1 %}<div class="gi-foot"><button type="button" class="gi-btn" data-do="cancel">Cancel</button><button type="submit" class="gi-btn">Update comment</button></div></form>{% endif %}
@@ -71,7 +71,7 @@
           {% if l.gone %}<div class="gi-ev"><span class="gi-dot">{% include "explore/_issue_state.html" with state=l.gone.status.state %}</span><span>The status <span class="gi-chip st-{{ l.gone.status.key }}">{{ l.gone.status.label }}</span> of {{ l.event.date|date:"M j, Y" }}, set by <b>{{ l.event.by|person:names }}</b>, was deleted by <b>{{ l.gone.by|person:names }}</b> on {{ l.gone.at|date:"M j, Y" }}</span></div>{% endif %}
         </div>{% endfor %}
       </div>
-      <div class="gi-new"><span class="gi-av big">{{ actor|slice:":2"|upper }}</span>
+      <div class="gi-new"><span class="gi-av big">{{ actor|person:names|initials }}</span>
         <form method="post" action="{% url 'explore:issue_comment' issue.pk %}" id="gi-newform">{% csrf_token %}
           <h2>Add a comment</h2>
           {% include "explore/_issue_editor.html" with name="text" value="" placeholder="Use Markdown to format your comment" %}
