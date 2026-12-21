@@ -68,7 +68,8 @@ class PlotsGuideTest(TestCase):
         self.assertIn("<code>TTree::Draw(expression, selection, option)</code>", html)
         self.assertIn("<code>V[][2]</code> or <code>V[*][2]</code>", html)
         self.assertIn("<code>expr &gt;&gt; hpk(50, 30, 60)</code>", html)
-        self.assertIn('class="eh-nav-item active" href="/hw/docs/"', html)
+        self.assertIn('<button class="eh-nav-item eh-more-btn active" type="button" popovertarget="eh-more">More<i></i></button>', html)   # Docs is under More (Chao 2026-12-21)
+        self.assertIn('<a href="/hw/docs/" aria-current="page">Docs</a>', html)
 
     def test_docs_page_and_popover_link_the_guide(self):
         url = reverse("explore:docs_plots")
@@ -96,7 +97,8 @@ class ChecklistEditorGuideTest(TestCase):
             self.assertIn(f'<h2 id="{anchor}">', html)
         self.assertIn("<code>Total = C1 + C2*(C3/C4)</code>", html)
         self.assertIn("<pre>Board 1 @ 4.5, 8\n", html)
-        self.assertIn('class="eh-nav-item active" href="/hw/docs/"', html)
+        self.assertIn('<button class="eh-nav-item eh-more-btn active" type="button" popovertarget="eh-more">More<i></i></button>', html)   # Docs is under More (Chao 2026-12-21)
+        self.assertIn('<a href="/hw/docs/" aria-current="page">Docs</a>', html)
 
     def test_docs_page_links_the_guide(self):
         url = reverse("explore:docs_checklist_editor")

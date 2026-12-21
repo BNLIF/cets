@@ -2,7 +2,7 @@
 {% block title %}{% if issue %}Edit #{{ issue.pk }}{% else %}New issue{% endif %} · Issues · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #269 / #270 (Anselmo + Chao 2026-12-19): the form of an issue, laid out as GitHub's — a new one (any login) or one being edited (its opener, a coordinator): the title and the description (Write / Preview) in the main column, the fields beside — the consortium, one of the production page's tables offered by detector, or Others (Chao 2026-12-19); the impacts; the responsible, picked from HWDB's active people as the Explorer has them (#274: a box to type in with the people the words fit listed under it, the list's menus in look — Chao 2026-12-19: "styled as the rest"; kept as the username, so that login may set the status) or a name typed; the links, a label and an address per line, as the production table's. f is the issue, or the form as typed when something was wrong with it (error). The status is not here: it is set from the issue's page, each change kept. #}
+{# #269 / #270 (Anselmo + Chao 2026-12-19): the form of an issue, laid out as GitHub's — a new one (any login) or one being edited (its opener, a coordinator): the title and the description (Write / Preview) in the main column, the fields beside — the consortium, one of the production page's tables offered by detector, or Others (Chao 2026-12-19); the impacts; the responsible, picked from HWDB's active people as the Explorer has them (#274: a box to type in with the people the words fit listed under it, the list's menus in look — Chao 2026-12-19: "styled as the rest"; kept as the username, so that login may set the status) or a name typed; the links, a label and an address per line, as the production table's. f is the issue, or the form as typed when something was wrong with it (error). A new issue has its status here too, Needs discussion unless another is picked (Chao 2026-12-21); one being edited has not: it is set from the issue's page, each change kept. #}
 {% include "explore/_issue_style.html" %}
 <style>
   .gi-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 10px; }
@@ -16,14 +16,6 @@
   .gi-aside select, .gi-aside input[type=text], .gi-aside input[type=url] { width: 100%; box-sizing: border-box; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--page); border: 1px solid var(--rule-hard); border-radius: 6px; padding: 5px 8px; }
   .gi-aside select, .gi-aside input[type=text], .gi-aside input[type=url] { min-height: 32px; }
   .gi-aside select:focus, .gi-aside input[type=text]:focus, .gi-aside input[type=url]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  /* the responsible: a box to type in, and under it the people the words fit — the list's menus in look, not the browser's own */
-  .gi-pick { position: relative; }
-  .gi-pick-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; max-height: 264px; overflow: auto; padding: 4px 0; background: var(--page); border: 1px solid var(--gi-line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .14); }
-  .gi-pick-list [role=option] { display: flex; gap: 8px; align-items: center; padding: 6px 12px; font-size: 13.5px; color: var(--ink); cursor: pointer; }
-  .gi-pick-list [role=option] b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .gi-pick-list [role=option] .u { margin-left: auto; flex: none; font-family: var(--font-mono); font-size: 12px; color: var(--dim); }
-  .gi-pick-list [role=option]:hover, .gi-pick-list [role=option][aria-selected=true] { background: var(--surface); }
-  .gi-pick-list .none { padding: 7px 12px; font-size: 13px; color: var(--dim); }
   .gi-checks { display: grid; gap: 5px; }
   .gi-checks label { display: inline-flex; gap: 7px; align-items: center; }
   .gi-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 6px; margin-bottom: 10px; }
@@ -47,6 +39,7 @@
         <div class="gi-foot"><a class="gi-btn" href="{% if issue %}{% url 'explore:issue' issue.pk %}{% else %}{% url 'explore:issues' %}{% endif %}">Cancel</a><button type="submit" class="gi-btn">{% if issue %}Save{% else %}Create{% endif %}</button></div>
       </div>
       <aside class="gi-aside">
+        {% if not issue %}<section><h3><label for="gi-status">Status</label></h3><select id="gi-status" name="status">{% for k, label, open in statuses %}<option value="{{ k }}"{% if k == status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></section>{% endif %}
         <section><h3><label for="gi-cons">Consortium</label></h3><select id="gi-cons" name="consortium" required><option value=""></option>{% for label, found in consortia %}{% if found %}<optgroup label="{{ label }}">{% for c in found %}<option value="{{ c.id }}"{% if c.id == f.consortium %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}<option value="{{ other.id }}"{% if other.id == f.consortium %} selected{% endif %}>{{ other.name }}</option></select></section>
         <section><h3>Impacts</h3><div class="gi-checks">{% for i in impacts %}<label><input type="checkbox" name="impacts" value="{{ i }}"{% if i in f.impacts %} checked{% endif %}> {{ i }}</label>{% endfor %}</div></section>
         <section><h3><label for="gi-resp">Responsible</label></h3><div class="gi-pick"><input type="text" id="gi-resp" name="responsible" maxlength="150" value="{{ responsible }}" placeholder="Name or FNAL username" title="A person picked from the list may set the status" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gi-people"><div class="gi-pick-list" id="gi-people" role="listbox" aria-label="People" hidden></div></div>{{ people|json_script:"gi-people-data" }}</section>

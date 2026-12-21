@@ -34,13 +34,15 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from datetime import date
 
 from django.db.models import Count, Max, Min, Q
 from django.utils import timezone
+from django.utils.html import escape
 
 from . import curation, people, production
-from .models import HierarchyNode, Issue, IssueEvent
+from .models import HierarchyNode, Issue, IssueEvent, IssueSubscription
 
 # key, label, open — in the order the select offers them; the talk's words,
 # and "Not an issue" for one filed by mistake (nothing is deleted)
@@ -60,7 +62,8 @@ IMPACTS = ["Design", "Production", "Shipping", "Installation"]
 DETECTORS = [("HD", "FD-HD"), ("VD", "FD-VD"), ("", "FD-HD and FD-VD")]   # the consortium list's headings, as the production page's HD / VD
 DETECTOR_LABEL = dict(DETECTORS)
 SORTS = [("", "Newest"), ("old", "Oldest"), ("updated", "Recently updated"), ("long", "Longest")]
-GROUPS = [("c", "Consortium")]   # the list's and the Timeline's "Group" (Chao 2026-12-19: "a group by button/list which can also be applied to the list view")
+GROUPS = [("c", "Consortium"), ("i", "Impact"), ("s", "Status")]
+MINE = [("assigned", "Assigned to me"), ("created", "Created by me"), ("mentioned", "Mentioning me"), ("subscribed", "Subscribed"), ("unread", "Unread")]   # #275: one's own issues, the list's sidebar — GitHub's, and in its order   # the list's and the Timeline's "Group" (Chao 2026-12-19: "a group by button/list which can also be applied to the list view")
 
 
 def state_of(status: str) -> str:
@@ -156,6 +159,7 @@ def add(issue: Issue, actor: str, text: str = "", status: str = "", day=None) ->
     event = IssueEvent.objects.create(issue=issue, status=status, text=text, date=day, by=actor)
     issue.status = issue.events.exclude(status="").last().status
     issue.save()   # a comment too: the issue's last change
+    follow(issue, actor, text)
     return event
 
 
@@ -167,6 +171,7 @@ def set_status(issue: Issue, status: str, actor: str, day=None) -> bool:
 def open_issue(fields: dict, actor: str, status: str = NEW, day=None) -> Issue:
     issue = Issue.objects.create(opened_by=actor, status=status, **fields)
     IssueEvent.objects.create(issue=issue, status=status, date=day or timezone.localdate(), by=actor)
+    follow(issue, actor, issue.description, assigned=issue.responsible)
     return issue
 
 
@@ -186,14 +191,129 @@ def set_date(event: IssueEvent, day) -> bool:
     return True
 
 
+def delete_status(event: IssueEvent, actor: str) -> bool:
+    """Take a status off the issue's history (Chao 2026-12-21: one closed
+    and reopened, "that completed status will show on the timeline which
+    mess up the reports … allow deleting a previous status?"): the line
+    keeps what it was and who deleted it, for the thread, and counts no
+    more — the issue's status, the Timeline, the days it took and the
+    export go by the statuses left. False for a line without a status
+    and for the issue's first, which every issue keeps."""
+    issue = event.issue
+    if not event.status or event.pk == issue.events.order_by("pk").first().pk:
+        return False
+    event.status_deleted, event.status_deleted_by, event.status_deleted_at, event.status = event.status, actor, timezone.now(), ""
+    event.save()
+    issue.status = issue.events.exclude(status="").last().status
+    issue.save()
+    return True
+
+
+# #275 (Chao 2026-12-21: "a way to 'notify' a user if they are mentioned (like '@ a user'); user can also subscribe to an
+# issue; and see the issues that they created/be assigned/mentioned"): @username of a person the Explorer's copy of HWDB's
+# people has — not an address' @, nor one inside a word
+_MENTION = re.compile(r"(?<![\w@/.:-])@([A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)")
+
+
+def mentions(text: str, names: dict | None = None) -> set[str]:
+    """The usernames the text mentions — of ``names`` (``people.names()``,
+    read when not given): a word after @ that is nobody's is no mention."""
+    found = set(_MENTION.findall(text or ""))
+    return found & set(people.names() if names is None else names) if found else found
+
+
+def mentions_html(html: str, names: dict) -> str:
+    """A text as the page draws it (``clmd_block``), its mentions marked —
+    the name said on pointing at one. Not in code, nor in a link."""
+    out, deep = [], 0
+    for part in re.split(r"(<[^>]+>)", html):
+        if part.startswith("<"):
+            tag = re.match(r"</?(code|pre|a)\b", part)
+            deep += tag is not None and (-1 if part.startswith("</") else 1)
+        elif not deep and "@" in part:
+            part = _MENTION.sub(lambda m: f'<span class="gi-mention" title="{escape(names[m.group(1)])}">@{m.group(1)}</span>'
+                                if m.group(1) in names else m.group(0), part)
+        out.append(part)
+    return "".join(out)
+
+
+def subscribed(issue: Issue, username: str) -> bool:
+    return bool(_bare(username)) and issue.subscriptions.filter(username=_bare(username)).exists()
+
+
+def subscribe(issue: Issue, username: str, on: bool = True) -> None:
+    """Follow the issue, or with ``on`` false follow it no more. One who
+    follows already keeps what they have read."""
+    if not on:
+        issue.subscriptions.filter(username=_bare(username)).delete()
+    elif _bare(username):
+        IssueSubscription.objects.get_or_create(issue=issue, username=_bare(username), defaults={"seen_at": timezone.now()})
+
+
+def call(issue: Issue, usernames, but: str = "") -> None:
+    """Bring the issue to these people — mentioned in it, or made its
+    responsible: each follows it from now, and it is unread for them until
+    they open it. Not ``but``, whose doing it is."""
+    for u in {_bare(u) for u in usernames} - {"", _bare(but)}:
+        IssueSubscription.objects.update_or_create(issue=issue, username=u, defaults={"seen_at": None})
+
+
+def follow(issue: Issue, actor: str, text: str = "", assigned: str = "") -> None:
+    """What taking part does: ``actor`` follows the issue and has read it
+    to now; those ``text`` mentions, and ``assigned`` where that is a
+    person, are called to it."""
+    if _bare(actor):
+        IssueSubscription.objects.update_or_create(issue=issue, username=_bare(actor), defaults={"seen_at": timezone.now()})
+    called = mentions(text) if "@" in (text or "") else set()
+    if _bare(assigned) and _bare(assigned) != _bare(actor) and _bare(assigned) in people.names():
+        called.add(_bare(assigned))
+    call(issue, called, but=actor)
+
+
+def seen(issue: Issue, username: str) -> None:
+    """The issue's page was opened by one who follows it: read to now."""
+    issue.subscriptions.filter(username=_bare(username)).update(seen_at=timezone.now())
+
+
+def unread(username: str) -> set[int]:
+    """The issues with news for the person: followed, and not opened since
+    they were called to it, or since someone else added to its thread."""
+    me, found = _bare(username), set()
+    if not me:
+        return found
+    mine = dict(IssueSubscription.objects.filter(username=me).values_list("issue_id", "seen_at"))
+    if not mine:
+        return found   # runs for every page's badge: no more to ask for one who follows nothing
+    last = dict(IssueEvent.objects.filter(issue_id__in=list(mine)).exclude(by=me).values("issue_id").annotate(last=Max("at")).values_list("issue_id", "last"))
+    return {i for i, at in mine.items() if at is None or i in last and last[i] > at}
+
+
+def involving(username: str, how: str, news: set[int] | None = None) -> set[int]:
+    """The issues that are the person's in one way, a key of ``MINE``."""
+    me = _bare(username)
+    if not me:
+        return set()
+    if how == "unread":
+        return unread(me) if news is None else news
+    if how == "subscribed":
+        return set(IssueSubscription.objects.filter(username=me).values_list("issue_id", flat=True))
+    if how == "mentioned":
+        mine = {me}
+        return ({i for i, text in Issue.objects.filter(description__contains="@" + me).values_list("pk", "description") if mentions(text, mine)}
+                | {i for i, text in IssueEvent.objects.filter(text__contains="@" + me).values_list("issue_id", "text") if mentions(text, mine)})
+    return {i.pk for i in Issue.objects.all() if _bare(i.opened_by if how == "created" else i.responsible) == me}
+
+
 def edit_comment(event: IssueEvent, text: str) -> bool:
     """A comment's new text; False when it is empty, unchanged, or the
     comment is gone."""
     text = (text or "").replace("\r\n", "\n").strip()
     if not text or text == event.text or event.deleted_at or not event.text:
         return False
+    was = mentions(event.text)
     event.text, event.edited_at = text, timezone.now()
     event.save()
+    call(event.issue, mentions(text) - was, but=event.by)   # those the new text mentions and the old did not
     return True
 
 
@@ -217,7 +337,7 @@ def took(days: int) -> str:
 
 
 def search(state: str = "open", consortium: str = "", impact: str = "", status: str = "", who: str = "",
-           text: str = "", sort: str = "", among: list[dict] | None = None, today=None) -> dict:
+           text: str = "", sort: str = "", among: list[dict] | None = None, today=None, me: str = "", mine: str = "") -> dict:
     """The list: the issues of ``state`` ("open", "closed", "all") that
     pass the filters — a consortium's id, an impact, a status, a
     responsible, words of the title or the description — newest first, or
@@ -227,8 +347,13 @@ def search(state: str = "open", consortium: str = "", impact: str = "", status: 
     one of the two). A row: the issue, its status and consortium (``cid``
     its id), its comments' count, the day it was opened (its first line's)
     and the day of its latest status, and ``days``, how long it has been
-    or was open."""
+    or was open, and ``unread`` — whether it has news for ``me`` (#275).
+    ``mine`` keeps the issues that are ``me``'s in one way, a key of
+    ``MINE``: opened by them, theirs as responsible, mentioning them,
+    followed by them, or unread."""
     today = today or timezone.localdate()
+    news = unread(me)
+    only = involving(me, mine, news) if mine in dict(MINE) else None
     names = {c["id"]: c["name"] for c in (consortia() if among is None else among)}
     comments = Count("events", filter=~Q(events__text=""))
     found = Issue.objects.annotate(n_comments=comments, opened_on=Min("events__date"),
@@ -237,7 +362,7 @@ def search(state: str = "open", consortium: str = "", impact: str = "", status: 
     rows, n = [], {"open": 0, "closed": 0}
     for i in found:
         if consortium and i.consortium != consortium or impact and impact not in i.impacts \
-                or who and _bare(i.responsible) != _bare(who):
+                or who and _bare(i.responsible) != _bare(who) or only is not None and i.pk not in only:
             continue
         hay = f"{i.title}\n{i.description}".lower()
         if any(w not in hay for w in words):
@@ -246,7 +371,7 @@ def search(state: str = "open", consortium: str = "", impact: str = "", status: 
         n[its] += 1
         if state in (its, "all") and (not status or i.status == status):
             rows.append({"issue": i, "status": _stat(i.status), "cid": i.consortium, "consortium": names.get(i.consortium, i.consortium),
-                         "days": ((today if its == "open" else i.status_on) - i.opened_on).days})
+                         "days": ((today if its == "open" else i.status_on) - i.opened_on).days, "unread": i.pk in news})
     rows.sort(key={"old": lambda r: r["issue"].pk, "updated": lambda r: -r["issue"].updated_at.timestamp(),
                    "long": lambda r: (-r["days"], -r["issue"].pk)}.get(sort, lambda r: -r["issue"].pk))
     return {"rows": rows, "n_open": n["open"], "n_closed": n["closed"]}
@@ -254,8 +379,16 @@ def search(state: str = "open", consortium: str = "", impact: str = "", status: 
 
 def grouped(rows: list[dict], by: str = "", among: list[dict] | None = None) -> list[dict]:
     """The rows under headings — ``by`` "c": a consortium each, in the
-    production page's order (one no longer there last), the rows keeping
-    their order within. Not grouped, one group of no name."""
+    production page's order (one no longer there last); "i": an impact
+    each, in the list's order, an issue of two under both and one of none
+    under "No impact"; "s": a status each, in the statuses' order (#275).
+    The rows keep their order within. Not grouped, one group of no name."""
+    if by == "i":
+        found = {k: [r for r in rows if (k in r["issue"].impacts if k else not r["issue"].impacts)] for k in IMPACTS + [""]}
+        return [{"name": k or "No impact", "rows": found[k]} for k in found if found[k]]
+    if by == "s":
+        return [{"name": label, "rows": [r for r in rows if r["status"]["key"] == k]}
+                for k, label, _open in STATUSES if any(r["status"]["key"] == k for r in rows)]
     if by != "c":
         return [{"name": "", "rows": rows}] if rows else []
     order = [c["id"] for c in (consortia() if among is None else among)]
@@ -304,7 +437,10 @@ def timeline(rows: list[dict], today=None) -> dict | None:
         events.setdefault(e.issue_id, []).append(e)
     closed = []
     for r in rows:
-        its = events.get(r["issue"].pk, [])
+        its = []
+        for e in events.get(r["issue"].pk, []):
+            if not its or e.status != its[-1].status:   # the status it had already is no change: one stretch — as after a closing between two is deleted
+                its.append(e)
         bar = {"segs": [], "gaps": [], "marks": []}
         start = True   # the next stretch begins a run: the issue's first, or the first after a closing
         for e, nxt in zip(its, its[1:] + [None]):
@@ -424,7 +560,8 @@ def thread_rows(rows: list[dict], names: dict | None = None) -> list[list]:
     deleted comment has no text left to give."""
     order = {r["issue"].pk: n for n, r in enumerate(rows)}
     found = sorted(IssueEvent.objects.filter(issue__in=list(order)), key=lambda e: (order[e.issue_id], e.date, e.at, e.pk))
-    return [[e.issue_id, e.date, timezone.localtime(e.at).date(), people.name_of(e.by, names or {}), STATUS_LABEL.get(e.status, e.status), e.text] for e in found]
+    return [[e.issue_id, e.date, timezone.localtime(e.at).date(), people.name_of(e.by, names or {}), STATUS_LABEL.get(e.status, e.status), e.text]
+            for e in found if e.status or e.text or not e.status_deleted]   # a line that was a status since deleted is left out
 
 
 def _safe(row: list, text: tuple) -> list:
@@ -479,16 +616,19 @@ def thread(issue: Issue) -> dict:
     comment (``text``, ``edited_at``) or what is left of one
     (``deleted_by``, ``deleted_at``), and its status with what it did —
     ``verb``: "closed" from an open status to a resolved one, "reopened"
-    back, else "set". ``late`` is the day it was entered when that is
-    not its date."""
+    back, else "set" — and none where it is the status the issue had
+    already, which is no change to say. ``gone`` is a status deleted from
+    it: what it was, who deleted it and when. ``late`` is the day it was
+    entered when that is not its date."""
     events = list(issue.events.all())
     first = min(events, key=lambda e: e.pk)
     lines, was = [], first.status
     for e in sorted(events, key=lambda e: (e.pk != first.pk, e.date, e.at, e.pk)):
         if e.pk == first.pk:
             continue
-        line = {"event": e, "text": e.text, "status": None, "late": None}
-        if e.status:
+        line = {"event": e, "text": e.text, "status": None, "late": None,
+                "gone": {"status": _stat(e.status_deleted), "by": e.status_deleted_by, "at": e.status_deleted_at} if e.status_deleted else None}
+        if e.status and e.status != was:
             line["status"] = _stat(e.status)
             line["verb"] = ("closed" if e.status not in OPEN and was in OPEN
                             else "reopened" if e.status in OPEN and was not in OPEN else "set")

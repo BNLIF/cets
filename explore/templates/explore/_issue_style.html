@@ -5,7 +5,7 @@
   .gi-flash.error { color: var(--bad); background: color-mix(in oklch, var(--bad) 8%, var(--page)); border-color: color-mix(in oklch, var(--bad) 35%, var(--rule)); }
   .gi-btn { display: inline-block; font: inherit; font-size: 13.5px; font-weight: 600; line-height: 20px; color: var(--ink); background: var(--page); border: 1px solid var(--dim); border-radius: 6px; padding: 5px 14px; cursor: pointer; text-decoration: none; white-space: nowrap; }
   .gi-btn:hover { border-color: var(--accent); color: var(--accent-ink); }
-  .gi-link { font: inherit; font-size: 12.5px; color: var(--dim); background: none; border: 0; padding: 0; cursor: pointer; }
+  .gi-link { font: inherit; font-size: 12.5px; color: var(--dim); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: none; }
   .gi-link:hover { color: var(--accent-ink); text-decoration: underline; }
   /* the state: an icon in a list row and on an event, a pill under an issue's title */
   .gi-ico { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -17,11 +17,13 @@
   /* chips, GitHub's labels: an issue's status, its consortium, what it impacts */
   .gi-chip { display: inline-block; font-size: 12px; font-weight: 500; line-height: 18px; padding: 0 8px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; color: var(--body); background: var(--surface-2); }
   .gi-chip.cons { background: none; border-color: var(--rule-hard); color: var(--dim); }
-  /* a status' colour: the four open ones a ramp of one hue, light to dark as the issue nears its solution — told apart by lightness, so by a colour-blind reader too (checked: monotone, steps of 0.06 L and more, the light end 2:1 on the page) — a closing the state's purple or grey; the Timeline's stretches wear it, a chip has it as a dot before its word */
-  .st-discussion { --st: #84b9f3; } .st-investigation { --st: #338ced; } .st-understood { --st: #1b64be; } .st-solution { --st: #0e3d7e; }
+  /* a status' colour — the Timeline's stretches wear it, a chip has it as a dot before its word. The four open ones: red, amber, blue, green, from an issue just raised to one with its solution (Chao 2026-12-21: the ramp of one blue before these was "a bit too close"). Four hues that differ in lightness too, so a colour-blind reader tells them apart as well: checked every pair against every other for the three kinds of colour-blindness and for full vision, on the page's colour (worst pair 12.8 where 8 is asked, 17.0 where 15 is). The amber is under 3:1 on the page, so it is never alone: the key over the Timeline names the colours and a stretch says its status on pointing at it. A closing is the state's purple or grey, and on the Timeline an icon, not a stretch — the purple sits close to the blue for some readers (7.5). */
+  .st-discussion { --st: #db6c66; } .st-investigation { --st: #e0aa3e; } .st-understood { --st: #2a7ab0; } .st-solution { --st: #1c6402; }
   .st-completed { --st: var(--gi-done); } .st-not_issue { --st: var(--dim); }
   .gi-chip[class*=" st-"] { display: inline-flex; gap: 5px; align-items: center; background: var(--surface); border-color: var(--rule); color: var(--body); }
   .gi-chip[class*=" st-"]::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--st); }
+  .gi-unread { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }   /* an issue with news for the one looking */
+  .gi-mention { font-weight: 600; color: var(--ink); background: var(--accent-bg); border-radius: 4px; padding: 0 3px; }   /* @username of a person */
   .gi-av { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-bg); color: var(--accent-ink); font-size: 9.5px; font-weight: 700; letter-spacing: .02em; }
   .gi-av.big { width: 36px; height: 36px; font-size: 13px; }
   /* Markdown as it reads: a description, a comment, a preview */
@@ -39,12 +41,31 @@
   .clmd-red { color: #c0392b; } .clmd-orange { color: #c96a00; } .clmd-green { color: #2e7d32; } .clmd-blue { color: #1f5fbf; } .clmd-gray, .clmd-grey { color: var(--dim); }
   /* the Write / Preview box of a description or a comment */
   .gi-ed { border: 1px solid var(--rule-hard); border-radius: 6px; background: var(--page); }
-  .gi-edtabs { display: flex; gap: 2px; padding: 6px 8px 0; background: var(--surface); border-bottom: 1px solid var(--rule-hard); border-radius: 6px 6px 0 0; }
+  .gi-edhead { display: flex; flex-wrap: wrap; align-items: flex-end; padding: 6px 8px 0; background: var(--surface); border-bottom: 1px solid var(--rule-hard); border-radius: 6px 6px 0 0; }
+  .gi-edtabs { display: flex; gap: 2px; }
+  /* the buttons that write the Markdown: quiet, a letter or an icon each, at the head's right as GitHub has them */
+  .gi-tools { display: flex; gap: 2px; align-items: center; margin-left: auto; padding: 0 0 4px; }
+  .gi-tools[hidden] { display: none; }
+  .gi-tools button { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; font: inherit; font-size: 14px; color: var(--dim); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+  .gi-tools button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+  .gi-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .gi-tools button i { font-family: Georgia, "Times New Roman", serif; font-size: 15px; }
+  .gi-tools .sep { width: 1px; height: 16px; margin: 0 4px; background: var(--rule-hard); }
   .gi-edtabs button { font: inherit; font-size: 13.5px; color: var(--dim); background: none; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; padding: 6px 14px; margin-bottom: -1px; cursor: pointer; }
   .gi-edtabs button[aria-selected=true] { color: var(--ink); background: var(--page); border-color: var(--rule-hard); }
   .gi-ed textarea { display: block; width: 100%; box-sizing: border-box; min-height: 130px; resize: vertical; font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink); background: var(--page); border: 0; border-radius: 0 0 6px 6px; padding: 12px; }
   .gi-ed textarea:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .gi-ed textarea[hidden] { display: none; }   /* Preview only shows: the rule above would keep the text on the page under it */
   .gi-ed .gi-preview { min-height: 106px; padding: 12px; }
+  /* a list of people to pick one from, in the look of the list's menus and not the browser's own: under the form's Responsible box (#274), and under the caret where @ is typed in a text (#275) */
+  .gi-pick { position: relative; }
+  .gi-pick-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; max-height: 264px; overflow: auto; padding: 4px 0; background: var(--page); border: 1px solid var(--gi-line, var(--rule-hard)); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .14); }
+  .gi-pick-list [role=option] { display: flex; gap: 8px; align-items: center; padding: 6px 12px; font-size: 13.5px; color: var(--ink); cursor: pointer; }
+  .gi-pick-list [role=option] b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gi-pick-list [role=option] .u { margin-left: auto; flex: none; font-family: var(--font-mono); font-size: 12px; color: var(--dim); }
+  .gi-pick-list [role=option]:hover, .gi-pick-list [role=option][aria-selected=true] { background: var(--surface); }
+  .gi-pick-list .none { padding: 7px 12px; font-size: 13px; color: var(--dim); }
+  .gi-at { left: auto; right: auto; width: 280px; max-width: calc(100vw - 24px); }
   .gi-foot { display: flex; gap: 8px 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 10px; }
   .gi-foot label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--dim); }
   .gi-foot select, .gi-foot input[type=date] { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 7px; border: 1px solid var(--rule-hard); border-radius: 6px; background: var(--page); }

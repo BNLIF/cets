@@ -1,0 +1,89 @@
+{% extends 'explore/base.html' %}
+{% block title %}Watching · HWDB Explorer{% endblock %}
+
+{% block content %}
+{# What this login watches (#90) and the recent events on it — the profile page's two watch sections, a page of their own (Chao 2026-12-21: "move the profile and watch list to two separate pages (both in the menu)"). With them, as on the Profile page, the issues the login is responsible for and its bookmarked checklists. Local tables only: no call to HWDB. No folders' sidebar. #}
+{% include "explore/_profile_style.html" %}
+
+<div class="pf-page">
+  {% for m in messages %}<div class="es-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
+
+  <h1>Watching</h1>
+  <p class="pf-sub">On the <span class="mono">{{ instance }}</span> instance.</p>
+
+  <div class="pf-cols">
+  <div>
+  <div class="pf-group">
+    <h2>Watching ({{ watch_subs|length }})</h2>
+    {% if watch_subs %}
+    <div class="pf-card">
+      {% for s in watch_subs %}
+      <div class="pf-watch-row">
+        <span class="pf-watch-kind">{% if s.part_id %}part{% else %}type{% endif %}</span>
+        {% if s.url %}<a class="pf-watch-name{% if s.part_id %} mono{% endif %}" href="{{ s.url }}">{{ s.display }}</a>
+        {% else %}<span class="pf-watch-name{% if s.part_id %} mono{% endif %}">{{ s.display }}</span>{% endif %}
+        {% if s.part_id and s.label %}<span class="pf-watch-meta">{{ s.label }}</span>{% endif %}
+        {% if not s.part_id %}<span class="pf-watch-meta">{{ s.part_type_id }}</span>{% endif %}
+        <form method="post" action="{% url 'explore:watch_toggle' %}" class="pf-unwatch-form" style="margin-left:auto;">
+          {% csrf_token %}
+          <input type="hidden" name="part_id" value="{{ s.part_id }}">
+          <input type="hidden" name="part_type_id" value="{{ s.part_type_id }}">
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button class="pf-unwatch" type="submit" title="Stop watching">unwatch</button>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="pf-nowatch">Their recent events show on the right and under
+      <a href="{% url 'explore:activities' %}?watched=1">Activities › Watching</a>;
+      new ones count on your avatar badge.</p>
+    {% else %}
+    <p class="pf-nowatch">Nothing yet — open a component type, box or item and hit
+      “☆ Watch”. New events on watched things show here and under
+      <a href="{% url 'explore:activities' %}?watched=1">Activities › Watching</a>,
+      and light up a badge on your avatar.</p>
+    {% endif %}
+  </div>
+  </div>
+
+  <div>
+  <div class="pf-group">
+    <div class="pf-feed-head">
+      <h2>Watching activity{% if unread_total %} <span class="pf-unread-n">{{ unread_total }} new</span>{% endif %}</h2>
+      {% if unread_total %}
+      <form method="post" action="{% url 'explore:watch_seen' %}" class="pf-markread">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button type="submit" title="Clear the unread badge — marks every watched event read">Mark all read</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if watch_events %}
+    <div class="pf-card">
+      {% for e in watch_events %}
+      <div class="pf-ev-row{% if e.id in unread_ids %} is-unread{% endif %}">
+        <span class="pf-watch-kind">{{ e.kind_label }}</span>
+        <span class="pf-ev-what">
+          {% if e.part_id %}<a href="{% url 'explore:part' e.part_id %}">{{ e.summary }}</a>
+          {% else %}{{ e.summary }}{% endif %}
+        </span>
+        <span class="pf-ev-when" title="{{ e.created_at|date:'Y-m-d H:i' }}">{{ e.created_at|timesince }} ago</span>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="pf-nowatch">Newest {{ watch_events|length }} shown — the full feed is
+      <a href="{% url 'explore:activities' %}?watched=1">Activities › Watching</a>.</p>
+    {% else %}
+    <p class="pf-nowatch">No recent events on the things you watch — new ones appear
+      here and highlight until you mark them read.</p>
+    {% endif %}
+  </div>
+  </div>
+
+  <div>
+  {% include "explore/_account_issues.html" %}
+  {% include "explore/_account_checklists.html" %}
+  </div>
+  </div>
+</div>
+{% endblock %}

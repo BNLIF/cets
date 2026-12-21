@@ -1,13 +1,152 @@
-{# #270: the issue pages' script — the Write / Preview tabs (Preview asks the server for the text as the page draws it) and the list's menus (one open at a time, closed by a click elsewhere or Escape) #}
+{# #270: the issue pages' script — the Write / Preview tabs (Preview asks the server for the text as the page draws it), the buttons over a text that write its Markdown (Chao 2026-12-21: GitHub's "assistance buttons") and Return going on with a list, the people offered where @ is typed (#275), and the list's menus (one open at a time, closed by a click elsewhere or Escape) #}
 <script>
 (function () {
   var previewUrl = "{% url 'explore:issue_preview' %}";
+  // @ in a text (#275): the people its letters fit, listed under the caret; one picked is written as @username, which the
+  // page marks and which calls that person to the issue. The keys are taken here first, before a list's Return below.
+  var folk = document.getElementById("gi-people-data"), at = null, pop = document.createElement("div");
+  folk = folk ? JSON.parse(folk.textContent) : [];
+  pop.className = "gi-pick-list gi-at"; pop.setAttribute("role", "listbox"); pop.setAttribute("aria-label", "People"); pop.hidden = true;
+  document.body.appendChild(pop);
+  function caretOf(ta) {   // where the caret is on the page: the text before it laid out as the box lays it
+    var cs = getComputedStyle(ta), box = ta.getBoundingClientRect(), copy = document.createElement("div"), end = document.createElement("span");
+    ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "tabSize", "boxSizing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+     "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"].forEach(function (k) { copy.style[k] = cs[k]; });
+    copy.style.cssText += "position:absolute;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;border-style:solid;top:0;left:0;width:" + box.width + "px";
+    copy.textContent = ta.value.slice(0, ta.selectionStart);
+    end.textContent = "\u200b";
+    copy.appendChild(end);
+    document.body.appendChild(copy);
+    var xy = [box.left + window.scrollX + end.offsetLeft - ta.scrollLeft, box.top + window.scrollY + end.offsetTop + end.offsetHeight - ta.scrollTop];
+    copy.remove();
+    return xy;
+  }
+  function atShut() { pop.hidden = true; at = null; }
+  function atMark(n) {
+    at.n = n;
+    pop.querySelectorAll("[role=option]").forEach(function (r, i) { r.setAttribute("aria-selected", i === n ? "true" : "false"); if (i === n) r.scrollIntoView({ block: "nearest" }); });
+  }
+  function atShow(ta) {
+    var s = ta.selectionStart, m = s === ta.selectionEnd && /(^|[\s(])@([\w.-]{0,30})$/.exec(ta.value.slice(Math.max(0, s - 40), s));
+    if (!m) return atShut();
+    var typed = m[2].toLowerCase();
+    var found = folk.filter(function (p) { return (p[1] + " " + p[0]).toLowerCase().indexOf(typed) !== -1; })
+      .sort(function (a, b) { return (a[0].toLowerCase().indexOf(typed) !== 0) - (b[0].toLowerCase().indexOf(typed) !== 0); }).slice(0, 8);   // a username that starts so comes first
+    if (!found.length) return atShut();
+    pop.textContent = "";
+    found.forEach(function (p) {
+      var row = document.createElement("div"), name = document.createElement("b"), user = document.createElement("span");
+      row.setAttribute("role", "option"); row.dataset.user = p[0];
+      name.textContent = p[1]; user.className = "u"; user.textContent = p[0];
+      row.append(name, user); pop.append(row);
+    });
+    var xy = caretOf(ta);
+    pop.hidden = false;
+    pop.style.left = Math.max(window.scrollX + 12, Math.min(xy[0], window.scrollX + document.documentElement.clientWidth - pop.offsetWidth - 12)) + "px";
+    pop.style.top = xy[1] + 4 + "px";
+    at = { ta: ta, from: s - m[2].length - 1 };
+    atMark(0);
+  }
+  function atPick(row) { var ta = at.ta, text = "@" + row.dataset.user + " ", from = at.from; atShut(); put(ta, from, ta.selectionStart, text, from + text.length, from + text.length); }
+  document.addEventListener("input", function (e) { if (e.target.matches(".gi-ed textarea")) atShow(e.target); });
+  document.addEventListener("focusout", function (e) { if (at && e.target === at.ta) atShut(); });
+  pop.addEventListener("mousedown", function (e) {
+    e.preventDefault();   // the text keeps the focus
+    var row = e.target.closest("[role=option]");
+    if (row) atPick(row);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (!at) return;
+    var rows = pop.querySelectorAll("[role=option]");
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") atMark((at.n + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
+    else if (e.key === "Enter" || e.key === "Tab") atPick(rows[at.n]);
+    else if (e.key === "Escape") atShut();
+    else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();   // not also a list's next item, nor the menus' Escape
+  });
+  // The buttons over a text: each writes the Markdown for what is selected — wraps it, or marks its lines — and
+  // takes the mark off where it is already. The text goes in as typing does, so the browser's undo has it.
+  function put(ta, from, to, text, selFrom, selTo) {
+    ta.focus();
+    ta.setSelectionRange(from, to);
+    var done = false;
+    try { done = text ? document.execCommand("insertText", false, text) : from === to || document.execCommand("delete"); } catch (err) {}
+    if (!done) { ta.setRangeText(text, from, to, "end"); ta.dispatchEvent(new Event("input", { bubbles: true })); }
+    ta.setSelectionRange(selFrom, selTo);
+  }
+  function wrap(ta, mark) {   // bold, italic, a word of code
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd, n = mark.length;
+    while (s < e && /\s/.test(v[s])) s++;          // the spaces at the ends stay outside the mark
+    while (e > s && /\s/.test(v[e - 1])) e--;
+    var sel = v.slice(s, e);
+    if (s >= n && v.slice(s - n, s) === mark && v.slice(e, e + n) === mark) put(ta, s - n, e + n, sel, s - n, e - n);
+    else if (sel.length >= 2 * n && sel.slice(0, n) === mark && sel.slice(-n) === mark) put(ta, s, e, sel.slice(n, -n), s, e - 2 * n);
+    else put(ta, s, e, mark + sel + mark, s + n, e + n);
+  }
+  function code(ta) {   // some lines of code: a fence of their own
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd, sel = v.slice(s, e);
+    if (sel.indexOf("\n") === -1) return wrap(ta, "`");
+    var before = s && v[s - 1] !== "\n" ? "\n" : "", after = e < v.length && v[e] !== "\n" ? "\n" : "";
+    put(ta, s, e, before + "```\n" + sel + "\n```" + after, s + before.length + 4, s + before.length + 4 + sel.length);
+  }
+  function link(ta) {   // [text](url): the part still to write is left selected
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd, sel = v.slice(s, e);
+    if (/^https?:\/\/\S+$/.test(sel)) put(ta, s, e, "[](" + sel + ")", s + 1, s + 1);
+    else put(ta, s, e, "[" + sel + "](url)", sel ? s + sel.length + 3 : s + 1, sel ? s + sel.length + 6 : s + 1);
+  }
+  var LINES = { heading: /^#{1,6} +/, quote: /^> ?/, bullets: /^[-*+] +/, numbers: /^\d+[.)] +/ };
+  function lines(ta, kind) {   // a heading, a quote, a list: the mark before each line the selection touches
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+    var from = v.lastIndexOf("\n", s - 1) + 1, to = v.indexOf("\n", e > s && v[e - 1] === "\n" ? e - 1 : e);
+    if (to === -1) to = v.length;
+    var rows = v.slice(from, to).split("\n"), full = rows.filter(function (r) { return r.trim(); }), has = LINES[kind];
+    var off = full.length > 0 && full.every(function (r) { return has.test(r); }), n = 0;
+    var out = rows.map(function (r) {
+      if (!r.trim() && rows.length > 1) return r;
+      if (off) return r.replace(has, "");
+      if (kind === "bullets" || kind === "numbers") r = r.replace(LINES.bullets, "").replace(LINES.numbers, "");   // one kind of list to the other
+      if (kind === "heading") r = r.replace(has, "");
+      return (kind === "heading" ? "### " : kind === "quote" ? "> " : kind === "bullets" ? "- " : ++n + ". ") + r;
+    }).join("\n");
+    // a quote stands apart, as GitHub's does (Chao 2026-12-21): an empty line between it and a line of text before or after —
+    // without one the next line reads as more of the quote; a neighbour that is itself a quote joins it
+    var apart = function (row) { return kind === "quote" && !off && row.trim() && !LINES.quote.test(row) ? "\n" : ""; };
+    var before = apart(from ? v.slice(v.lastIndexOf("\n", from - 2) + 1, from - 1) : ""), after = apart(v.slice(to + 1).split("\n")[0]);
+    var at = from + before.length;
+    put(ta, from, to, before + out + after, s === e ? at + out.length : at, at + out.length);
+  }
+  function mark(ta, kind) {
+    if (kind === "bold") wrap(ta, "**"); else if (kind === "italic") wrap(ta, "_"); else if (kind === "code") code(ta);
+    else if (kind === "link") link(ta); else if (LINES[kind]) lines(ta, kind);
+  }
+  document.addEventListener("keydown", function (e) {
+    var kind = { b: "bold", i: "italic", k: "link" }[(e.key || "").toLowerCase()];
+    if (kind && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.target.matches(".gi-ed textarea")) { e.preventDefault(); mark(e.target, kind); }
+  });
+  // Return in a line of a list starts the next item — the same bullet, the next number, at the same depth — as GitHub's
+  // does (Chao 2026-12-21); in an item still empty it takes the mark away, which ends the list. Shift+Return is a plain line.
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || !e.target.matches(".gi-ed textarea")) return;
+    var ta = e.target, v = ta.value, s = ta.selectionStart, end = ta.selectionEnd, from = v.lastIndexOf("\n", s - 1) + 1;
+    var m = /^(\s*)(?:([-*+])|(\d+)([.)]))( +)(.*)$/.exec(v.slice(from, s));
+    if (!m) return;
+    e.preventDefault();
+    var to = v.indexOf("\n", end);
+    if (to === -1) to = v.length;
+    if (!m[6] && s === end && !v.slice(s, to).trim()) { put(ta, from, to, "", from, from); return; }
+    var next = "\n" + m[1] + (m[2] || (parseInt(m[3], 10) + 1) + m[4]) + m[5];
+    put(ta, s, end, next, s + next.length, s + next.length);
+  });
   document.addEventListener("click", function (e) {
+    var tool = e.target.closest(".gi-tools button");
+    if (tool) { mark(tool.closest(".gi-ed").querySelector("textarea"), tool.dataset.md); return; }
     var tab = e.target.closest(".gi-edtabs button");
     if (tab) {
       var ed = tab.closest(".gi-ed"), ta = ed.querySelector("textarea"), pv = ed.querySelector(".gi-preview"), on = tab.dataset.tab === "preview";
       ed.querySelectorAll(".gi-edtabs button").forEach(function (b) { b.setAttribute("aria-selected", b === tab ? "true" : "false"); });
       ta.hidden = on; pv.hidden = !on;
+      ed.querySelector(".gi-tools").hidden = on;   // Preview only shows
       if (on) {
         if (!ta.value.trim()) { pv.innerHTML = '<p class="none">Nothing to preview</p>'; return; }
         var body = new FormData();

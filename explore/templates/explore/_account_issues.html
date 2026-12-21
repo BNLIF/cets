@@ -1,0 +1,18 @@
+{# The open issues this login is responsible for — on both of the account's pages (Chao 2026-12-21: "The my issues (the ones assigned to me) should also be on both pages"). Context: my_issues (rows of issues.search), my_issues_url. #}
+<div class="pf-group">
+  <h2>My issues ({{ my_issues|length }})</h2>
+  {% if my_issues %}
+  <div class="pf-card">
+    {% for r in my_issues %}
+    <div class="pf-watch-row">
+      <span class="pf-watch-meta mono">#{{ r.issue.pk }}</span>
+      <a class="pf-watch-name" href="{% url 'explore:issue' r.issue.pk %}">{{ r.issue.title }}</a>
+      <span class="pf-watch-meta" style="margin-left:auto; white-space:nowrap;">{{ r.status.label }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="pf-nowatch">Open, assigned to you — <a href="{{ my_issues_url }}">in the list</a>.</p>
+  {% else %}
+  <p class="pf-nowatch">No open issue is assigned to you.</p>
+  {% endif %}
+</div>

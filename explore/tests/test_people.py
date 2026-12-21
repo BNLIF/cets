@@ -269,46 +269,59 @@ class PagesTest(TestCase):
 
     # the People page
 
-    def test_people_is_in_an_administrator_s_account_menu(self):
-        html = self.client.get("/hw/issues/").content.decode()
-        self.assertIn('<a href="/hw/people/">People</a>', html)
-        self.assertIn('<a href="/hw/dev/people/">People</a>', self.client.get("/hw/dev/issues/").content.decode())
-        for flag in (False, None):                                                         # not one, or not asked yet: no item
+    def test_people_is_under_more_in_the_top_menu_for_anyone(self):
+        # Chao 2026-12-21: "move Activities, Docs, People to a 'More' menu"; "The people page can be viewed by anyone"
+        for flag in (True, False, None):
             self._administrator(flag)
-            self.assertNotIn(">People</a>", self.client.get("/hw/issues/").content.decode())
-        # one the copy has as an administrator sees it before whoami was asked; an inactive one does not
-        mine = _person("anselmo", "Anselmo Cervera", administrator=True)
-        self.assertIn('<a href="/hw/people/">People</a>', self.client.get("/hw/issues/").content.decode())
-        HwdbPerson.objects.filter(pk=mine.pk).update(active=False)
-        self.assertNotIn(">People</a>", self.client.get("/hw/issues/").content.decode())
+            html = self.client.get("/hw/issues/").content.decode()
+            self.assertRegex(html, r'<button class="eh-nav-item eh-more-btn" type="button" popovertarget="eh-more">More<i></i></button>\s*'
+                                   r'<div class="eh-acct eh-more" id="eh-more" popover>\s*<a href="/hw/activities/">Activities</a>\s*'
+                                   r'<a href="/hw/people/">People</a>\s*<hr>\s*<a href="/hw/docs/">Docs</a>\s*</div>')
+            self.assertNotIn('class="eh-nav-item" href="/hw/activities/"', html)            # no longer items of their own
+            self.assertEqual(html.count('<a href="/hw/people/">People</a>'), 2)             # More's and the small screens' drawer's: not the account menu's
+        self.assertIn('<a href="/hw/dev/people/">People</a>', self.client.get("/hw/dev/issues/").content.decode())
+        html = self.client.get("/hw/people/").content.decode()
+        self.assertIn('<button class="eh-nav-item eh-more-btn active"', html)
+        self.assertIn('<a href="/hw/people/" aria-current="page">People</a>', html)
+        self.assertIn('<a class="active" href="/hw/people/">People</a>', html)               # the drawer of small screens
 
-    def test_the_page_and_its_refreshes_are_for_administrators(self):
-        _person("chaoz", "Chao Zhang")
+    def test_anyone_reads_the_page_and_the_refreshes_are_the_administrators(self):
+        _person("chaoz", "Chao Zhang", "tester", administrator=True)
+        row = '<button type="submit" form="pp-one" name="user_id"'
+        html = self.client.get("/hw/people/").content.decode()                              # an administrator
+        for there in ('<form method="post" id="pp-refresh">', row, '<form method="post" id="pp-one">', 'document.getElementById("pp-refresh")',
+                      "<thead><tr><th>Name</th><th>Username</th><th>Roles</th><th>Flags</th><th></th></tr></thead>"):
+            self.assertIn(there, html)
         self._administrator(False)
         hwdb = Hwdb()
         with patch("explore.views.mint_for", return_value="t"), patch("explore.views.FnalDbApiClient", return_value=hwdb):
-            for address in ("/hw/people/", "/hw/dev/people/"):
-                r = self.client.get(address)
-                self.assertEqual(r.status_code, 403)
-                self.assertNotIn("Chao Zhang", r.content.decode())
-                for what in ("", "flags", "one"):
-                    self.assertEqual(self.client.post(address, {"what": what, "user_id": 13}).status_code, 403)
+            r = self.client.get("/hw/people/?q=chao")
+            html = r.content.decode()
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("<td>Chao Zhang</td>", html)                                     # the people, their roles and flags
+            self.assertIn("<td>administrator</td></tr>", html)
+            for gone in ('id="pp-refresh"', row, 'id="pp-one"', 'document.getElementById("pp-refresh")', "<th></th>"):
+                self.assertNotIn(gone, html)
+            for what in ("", "flags", "one"):
+                self.assertEqual(self.client.post("/hw/people/", {"what": what, "user_id": 13}).status_code, 403)
         self.assertEqual(hwdb.asked, [])
         self.assertEqual(HwdbPerson.objects.count(), 1)
 
     def test_the_flag_is_prod_s_as_whoami_gives_it(self):
         self._administrator(None)
-        for flag, status in ((False, 403), (True, 200)):
+        for flag, buttons in ((False, 0), (True, 1)):
             hwdb = Hwdb()
             hwdb.whoami = lambda flag=flag: {"data": {"username": "anselmo", "administrator": flag, "architect": True}}
             with patch("explore.views.mint_for", return_value="t"), patch("explore.views.FnalDbApiClient", return_value=hwdb) as client:
-                self.assertEqual(self.client.get("/hw/dev/people/").status_code, status)    # prod's flag on dev's page too
+                r = self.client.get("/hw/people/")
+                self.assertEqual((r.status_code, r.content.decode().count('id="pp-refresh"')), (200, buttons))
                 client.assert_called_once_with("https://dbwebapi2.fnal.gov:8443/cdb/api/v1", "t")
             self._administrator(None)
-        # the copy's word is not enough for the page: it may be old
+        # the copy's word is not enough for the buttons, and HWDB not answering leaves the page without them
         _person("anselmo", "Anselmo Cervera", administrator=True)
         with patch("explore.views.mint_for", side_effect=AssertionError("no link here")):
-            self.assertEqual(self.client.get("/hw/people/").status_code, 403)
+            r = self.client.get("/hw/people/")
+        self.assertEqual((r.status_code, r.content.decode().count('id="pp-refresh"')), (200, 0))
 
     def test_the_page_before_any_refresh(self):
         html = self.client.get("/hw/people/").content.decode()

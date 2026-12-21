@@ -65,6 +65,7 @@
       .eh-acct-name { padding: 6px 10px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--rule);
         font-weight: 600; overflow-wrap: anywhere; }
       .eh-acct form { margin: 0; }
+      .eh-acct hr { border: 0; border-top: 1px solid var(--rule); margin: 4px 0; }
       .eh-acct a, .eh-acct button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box;
         padding: 7px 10px; border: 0; border-radius: var(--r-sm); background: none; font: inherit;
         color: var(--body); text-align: left; text-decoration: none; cursor: pointer; }
@@ -72,6 +73,12 @@
       .eh-acct-new { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--bad);
         color: #fff; font-size: 10.5px; font-weight: 700; }
       @media (pointer: coarse) { .eh-acct a, .eh-acct button { padding-top: 11px; padding-bottom: 11px; } }
+      /* More: the menu's last item, a button with the others' look, and its popover under it */
+      .eh-more-btn { border: 0; background: none; font-family: inherit; line-height: inherit; cursor: pointer; anchor-name: --eh-more; }
+      .eh-more-btn i { display: inline-block; margin-left: 5px; vertical-align: 2px; border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+      .eh-acct a[aria-current] { color: var(--ink); font-weight: 600; }
+      @supports (position-area: block-end) { .eh-more { position-anchor: --eh-more; position-area: block-end span-inline-end; } }
+      @supports not (position-area: block-end) { .eh-more { inset: auto; } }   /* placed under the item by the script below */
       .ex-scrim { display: none; }
       /* Small screens (#93): the sidebar becomes a slide-in drawer over the
          content (never squeezes it), openable via the header's existing
@@ -196,8 +203,14 @@
             <a class="eh-nav-item{% if active_nav == 'shipments' %} active{% endif %}" href="{% url 'explore:shipments' %}">Shipments</a>
             <a class="eh-nav-item{% if active_nav == 'cables' %} active{% endif %}" href="{% url 'explore:cable_dashboard' %}">Cables</a>
             <a class="eh-nav-item{% if active_nav == 'plots' %} active{% endif %}" href="{% url 'explore:plots' %}">Plots</a>
-            <a class="eh-nav-item{% if active_nav == 'activities' %} active{% endif %}" href="{% url 'explore:activities' %}">Activities</a>
-            <a class="eh-nav-item{% if active_nav == 'docs' %} active{% endif %}" href="{% url 'explore:docs' %}">Docs</a>
+            {# More (Chao 2026-12-21): Activities, Docs and People under one item of the menu — a popover under it, as the account's is; the item is the current one while a page of the three is shown. The drawer of small screens lists the three as it lists the rest. #}
+            <button class="eh-nav-item eh-more-btn{% if active_nav == 'activities' or active_nav == 'docs' or active_nav == 'people' %} active{% endif %}" type="button" popovertarget="eh-more">More<i></i></button>
+            <div class="eh-acct eh-more" id="eh-more" popover>
+                <a href="{% url 'explore:activities' %}"{% if active_nav == 'activities' %} aria-current="page"{% endif %}>Activities</a>
+                <a href="{% url 'explore:people' %}"{% if active_nav == 'people' %} aria-current="page"{% endif %}>People</a>
+                <hr>
+                <a href="{% url 'explore:docs' %}"{% if active_nav == 'docs' %} aria-current="page"{% endif %}>Docs</a>
+            </div>
             {% if is_ops_user %}<a class="eh-nav-item{% if active_nav == 'ops' %} active{% endif %}" href="{% url 'explore:ops' %}">Ops</a>{% endif %}
         </nav>
         <div class="eh-right">
@@ -211,16 +224,18 @@
             </div>
             {% endif %}
             {% if fnal_credkey or user.is_authenticated %}
-            {# The account menu (Chao 2026-11-20): the avatar opens a popover with the name, Profile, People (#274: HWDB's users and roles as the Explorer has them — for HWDB's administrators) and Sign out — a group of controls reached by Tab, not an ARIA menu. #}
+            {# The account menu (Chao 2026-11-20): the avatar opens a popover with the name, Profile, Watching (what the login watches, the profile page's sections as a page of their own: Chao 2026-12-21), Issues while some one follows have news (#275: its count is in the avatar's badge with the watches') and Sign out — a group of controls reached by Tab, not an ARIA menu. #}
             {% firstof fnal_credkey user.get_full_name user.username as acct_name %}
             {% firstof fnal_credkey user.username as acct_id %}
             <button class="eh-user-dot eh-acct-btn" type="button" popovertarget="eh-acct" aria-label="Account: {{ acct_name }}"
-                    title="{{ acct_name }}{% if watch_unread %} · {{ watch_unread }} new event(s) on things you watch{% endif %}">{% firstof user_initials acct_id|slice:":2"|upper %}{% if watch_unread %}<span class="eh-avatar-badge">{{ watch_unread }}</span>{% endif %}</button>
+                    title="{{ acct_name }}{% if watch_unread %} · {{ watch_unread }} new event(s) on things you watch{% endif %}{% if issue_unread %} · {{ issue_unread }} issue(s) with news{% endif %}">{% firstof user_initials acct_id|slice:":2"|upper %}{% if badge_unread %}<span class="eh-avatar-badge">{{ badge_unread }}</span>{% endif %}</button>
             <div class="eh-acct" id="eh-acct" popover>
                 <div class="eh-acct-name">{{ acct_name }}</div>
-                <a href="{% url 'explore:profile' %}">Profile{% if watch_unread %}<span class="eh-acct-new">{{ watch_unread }} new</span>{% endif %}</a>
-                {% if is_hwdb_admin %}<a href="{% url 'explore:people' %}">People</a>{% endif %}
+                <a href="{% url 'explore:profile' %}">Profile</a>
+                <a href="{% url 'explore:watching' %}">Watching{% if watch_unread %}<span class="eh-acct-new">{{ watch_unread }} new</span>{% endif %}</a>
+                {% if issue_unread %}<a href="{% url 'explore:issues' %}?state=all&amp;me=unread">Issues<span class="eh-acct-new">{{ issue_unread }} new</span></a>{% endif %}
                 {% if user.is_authenticated %}
+                <hr>
                 <form action="{% url 'rest_framework:logout' %}" method="post">
                     {% csrf_token %}
                     <input type="hidden" name="next" value="{% url 'explore:login' %}">
@@ -241,7 +256,7 @@
     {% endif %}
 
     <main class="eh-main">
-        <div class="ex-layout" id="ex-layout"{% if side_hidden %} data-side-hidden{% endif %}>
+        <div class="ex-layout" id="ex-layout"{% if side_hidden %} data-side-hidden{% elif side_shown %} data-side-shown{% endif %}>
             {# The aside always renders: on small screens it is the slide-in drawer and carries the main nav (#93); a page without a tree hides it on desktop via .ex-side-bare. #}
             <aside class="ex-side{% if not sidebar %} ex-side-bare{% endif %}" id="ex-side" aria-label="Hierarchy tree">
                 {% include "explore/_instance_switch.html" with cls="ex-side-instance" %}
@@ -256,6 +271,7 @@
                     <a{% if active_nav == 'plots' %} class="active"{% endif %} href="{% url 'explore:plots' %}">Plots</a>
                     <a{% if active_nav == 'activities' %} class="active"{% endif %} href="{% url 'explore:activities' %}">Activities</a>
                     <a{% if active_nav == 'docs' %} class="active"{% endif %} href="{% url 'explore:docs' %}">Docs</a>
+                    <a{% if active_nav == 'people' %} class="active"{% endif %} href="{% url 'explore:people' %}">People</a>
                     {% if is_ops_user %}<a{% if active_nav == 'ops' %} class="active"{% endif %} href="{% url 'explore:ops' %}">Ops</a>{% endif %}
                 </nav>
                 {% if sidebar %}
@@ -304,19 +320,32 @@
     })();
     </script>
     <script>
+    // More: where the browser cannot anchor a popover to its button, put it under the button as it opens
+    (function () {
+      var more = document.getElementById("eh-more"), btn = document.querySelector(".eh-more-btn");
+      if (!more || !btn || (window.CSS && CSS.supports && CSS.supports("position-area: block-end"))) return;
+      more.addEventListener("beforetoggle", function (e) {
+        if (e.newState !== "open") return;
+        var r = btn.getBoundingClientRect();
+        more.style.left = r.left + "px"; more.style.top = r.bottom + 6 + "px";
+      });
+    })();
+    </script>
+    <script>
     // Sidebar toggle — on desktop it collapses the inline tree (persisted);
     // on small screens it opens/closes the drawer overlay instead (#93).
     (function () {
       var layout = document.getElementById("ex-layout");
       if (!layout) return;
       var startHidden = layout.hasAttribute("data-side-hidden");   // a page that starts with the tree folded: ☰ shows it for this visit, the remembered choice of the other pages untouched
-      if (startHidden || localStorage.getItem("exSideCollapsed") === "1") layout.classList.add("collapsed");
+      var startShown = layout.hasAttribute("data-side-shown");     // a page whose sidebar is its own, not the tree (the issues' list): shown whatever is remembered, ☰ hides it for this visit
+      if (startHidden || !startShown && localStorage.getItem("exSideCollapsed") === "1") layout.classList.add("collapsed");
       var narrow = window.matchMedia("(max-width: 900px)");
       var st = document.getElementById("side-toggle");
       if (st) st.addEventListener("click", function () {
         if (narrow.matches) { layout.classList.toggle("drawer-open"); return; }
         var hidden = layout.classList.toggle("collapsed");
-        if (!startHidden) localStorage.setItem("exSideCollapsed", hidden ? "1" : "0");
+        if (!startHidden && !startShown) localStorage.setItem("exSideCollapsed", hidden ? "1" : "0");
         window.dispatchEvent(new Event("resize"));  // let charts refit
       });
       var scrim = document.getElementById("ex-scrim");

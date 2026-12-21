@@ -27,7 +27,7 @@
   @media (max-width: 760px) { .es-page { padding: 16px 14px 40px; } .pp-head form { margin-left: 0; } }
 </style>
 {% include "explore/_checklist_style.html" %}
-{# #274 (Chao 2026-12-19): HWDB's people as the Explorer has them — prod's users and the roles each holds, read in two calls and kept, so a username has a name and a role's holders can be seen. and each one's flags, a call a person; only the active are listed (Chao: "only show active users"). Two buttons read them again with this login's token (Chao: "one for full refresh, and one for the cheap refresh without flags"): Refresh, the names and roles, two calls; Refresh with flags, each person's flags too, a call a person — their progress shown as it comes (the answer is a stream of lines; one that starts "Not refreshed" stays on the page, anything else ends in the page read again). A row's own Refresh reads that person alone, a call (Chao: "a button on each row that only refresh for that person"), through the one form pp-one, and the page comes back at the row. The page is for HWDB's administrators (Chao: "should only be visible for adminstrators"; the view refuses anyone else); none of the buttons writes to HWDB, so they are the quiet kind. A search of the words (name, username, role, flag), a filter by role and one by flag (Chao: "search by adminstrator / architect"). On dev the page has no table and no button — the people are prod's, and HWDB's dev has a user table of its own that is not copied (Chao: "if it's dev it's not the people on dev (or show an empty table)") — only a line saying so and a link to prod's page (prod_url). Context: rows (HwdbPerson, each with flags in words), n the active, n_inactive those left out, roles [(name, how many hold it)], flags the same of the flags, synced_at. #}
+{# #274 (Chao 2026-12-19): HWDB's people as the Explorer has them — prod's users and the roles each holds, read in two calls and kept, so a username has a name and a role's holders can be seen. and each one's flags, a call a person; only the active are listed (Chao: "only show active users"). Two buttons read them again with this login's token (Chao: "one for full refresh, and one for the cheap refresh without flags"): Refresh, the names and roles, two calls; Refresh with flags, each person's flags too, a call a person — their progress shown as it comes (the answer is a stream of lines; one that starts "Not refreshed" stays on the page, anything else ends in the page read again). A row's own Refresh reads that person alone, a call (Chao: "a button on each row that only refresh for that person"), through the one form pp-one, and the page comes back at the row. Any login reads the page; the buttons are for HWDB's administrators, who alone see them (admin) and whom alone the view lets read HWDB again (Chao 2026-12-21: "The people page can be viewed by anyone, but the 'refresh' buttons can only be seen by administrators"); none of them writes to HWDB, so they are the quiet kind. A search of the words (name, username, role, flag), a filter by role and one by flag (Chao: "search by adminstrator / architect"). On dev the page has no table and no button — the people are prod's, and HWDB's dev has a user table of its own that is not copied (Chao: "if it's dev it's not the people on dev (or show an empty table)") — only a line saying so and a link to prod's page (prod_url). Context: rows (HwdbPerson, each with flags in words), n the active, n_inactive those left out, roles [(name, how many hold it)], flags the same of the flags, synced_at. #}
 
 <div class="es-page">
   {% if prod_url %}
@@ -36,7 +36,7 @@
   {% else %}
   <div class="pp-head">
     <h1>People</h1>
-    <form method="post" id="pp-refresh">{% csrf_token %}<button type="submit" name="what" value="" class="es-btn quiet" title="Names and roles — two calls to HWDB">Refresh</button><button type="submit" name="what" value="flags" class="es-btn quiet" title="Names, roles and each person’s flags — a call to HWDB a person">Refresh with flags</button></form>
+    {% if admin %}<form method="post" id="pp-refresh">{% csrf_token %}<button type="submit" name="what" value="" class="es-btn quiet" title="Names and roles — two calls to HWDB">Refresh</button><button type="submit" name="what" value="flags" class="es-btn quiet" title="Names, roles and each person’s flags — a call to HWDB a person">Refresh with flags</button></form>{% endif %}
   </div>
   {% for m in messages %}<div class="es-flash {{ m.tags }}">{{ m }}</div>{% endfor %}
   <p class="es-sub">{% if synced_at %}{{ n }} active {{ n|pluralize:"person,people" }} of HWDB{% if n_inactive %} · {{ n_inactive }} inactive not shown{% endif %} · read {{ synced_at|date:"M j, Y H:i" }}{% else %}Not read from HWDB yet.{% endif %}</p>
@@ -58,17 +58,17 @@
   </form>
 
   <div class="tbl-scroll"><table class="pp-table">
-    <thead><tr><th>Name</th><th>Username</th><th>Roles</th><th>Flags</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Username</th><th>Roles</th><th>Flags</th>{% if admin %}<th></th>{% endif %}</tr></thead>
     <tbody>
-    {% for p in rows %}<tr id="p{{ p.user_id }}"><td>{{ p.full_name }}</td><td class="mono">{{ p.username }}</td><td>{% for r in p.roles %}{{ r.name }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="pp-dim">none</span>{% endfor %}</td><td>{{ p.flags|join:", " }}</td><td><button type="submit" form="pp-one" name="user_id" value="{{ p.user_id }}" class="es-btn quiet pp-one" title="Read this person again from HWDB">Refresh</button></td></tr>
+    {% for p in rows %}<tr id="p{{ p.user_id }}"><td>{{ p.full_name }}</td><td class="mono">{{ p.username }}</td><td>{% for r in p.roles %}{{ r.name }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="pp-dim">none</span>{% endfor %}</td><td>{{ p.flags|join:", " }}</td>{% if admin %}<td><button type="submit" form="pp-one" name="user_id" value="{{ p.user_id }}" class="es-btn quiet pp-one" title="Read this person again from HWDB">Refresh</button></td>{% endif %}</tr>
     {% empty %}<tr><td colspan="5" class="pp-dim">No one matches.</td></tr>{% endfor %}
     </tbody>
   </table></div>
-  <form method="post" id="pp-one">{% csrf_token %}<input type="hidden" name="what" value="one"></form>
+  {% if admin %}<form method="post" id="pp-one">{% csrf_token %}<input type="hidden" name="what" value="one"></form>{% endif %}
   {% endif %}
   {% endif %}
 </div>
-{% if not prod_url %}
+{% if admin and not prod_url %}
 <script>
 (function () {
   // the two Refresh buttons: the server's lines of progress as they come; then the page again, unless nothing was refreshed

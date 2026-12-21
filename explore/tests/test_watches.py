@@ -212,12 +212,23 @@ class ProfileWatchSectionTest(TestCase):
         self.user = get_user_model().objects.create_user("s", "s@s.io", "pw")
         self.client.force_login(self.user)
 
+    def test_the_watching_page_asks_nothing_of_hwdb_and_has_no_folders_sidebar(self):
+        # Chao 2026-12-21: the profile page's watch sections, a page of their own — local tables only
+        watches.toggle("dev", "s", part_type_id=PTID, label="AMC")
+        with mock.patch("explore.views.mint_for", side_effect=AssertionError("HWDB asked")):
+            r = self.client.get("/hw/dev/watching/")
+        html = r.content.decode()
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("<h1>Watching</h1>", html)
+        self.assertIn('<aside class="ex-side ex-side-bare" id="ex-side"', html)
+        self.assertNotIn("Your profile", html)
+
     def test_lists_watches_with_links_and_unwatch(self):
         watches.toggle("dev", "s", part_id="P1", part_type_id=PTID, label="AMC")
         watches.toggle("dev", "s", part_type_id=PTID, label="AMC")
         m1, m2 = _profile_mocked(_profile_api())
         with m1, m2:
-            html = self.client.get("/hw/dev/profile/").content.decode()
+            html = self.client.get("/hw/dev/watching/").content.decode()
         self.assertIn("Watching (2)", html)
         self.assertIn("P1", html)
         self.assertIn("/hw/dev/watch/", html)                  # unwatch forms
@@ -227,7 +238,7 @@ class ProfileWatchSectionTest(TestCase):
     def test_empty_state(self):
         m1, m2 = _profile_mocked(_profile_api())
         with m1, m2:
-            html = self.client.get("/hw/dev/profile/").content.decode()
+            html = self.client.get("/hw/dev/watching/").content.decode()
         self.assertIn("Watching (0)", html)
         self.assertIn("Nothing yet", html)
         self.assertIn("No recent events", html)
@@ -238,7 +249,7 @@ class ProfileWatchSectionTest(TestCase):
                summary="P1 moved — In packing · CERN")
         m1, m2 = _profile_mocked(_profile_api())
         with m1, m2:
-            html = self.client.get("/hw/dev/profile/").content.decode()
+            html = self.client.get("/hw/dev/watching/").content.decode()
         self.assertIn("Watching activity", html)
         self.assertIn("1 new", html)
         self.assertIn("P1 moved", html)
@@ -254,7 +265,7 @@ class ProfileWatchSectionTest(TestCase):
         watches.mark_seen("dev", "s")
         m1, m2 = _profile_mocked(_profile_api())
         with m1, m2:
-            html = self.client.get("/hw/dev/profile/").content.decode()
+            html = self.client.get("/hw/dev/watching/").content.decode()
         self.assertIn("old news", html)
         self.assertNotIn("pf-ev-row is-unread", html)
         self.assertNotIn("Mark all read", html)

@@ -3,7 +3,7 @@
 {% block title %}{{ issue.title }} · Issue #{{ issue.pk }} · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# #269 / #270 (Anselmo + Chao 2026-12-19): an issue's page, laid out as GitHub's — the title with its number, Edit and New issue; under it the state's pill, who opened it and when, its comments' count; then two columns: the thread — the description as its first box, then the comments (boxes; Edit and Delete for the author and a coordinator, "edited" on one changed, a line left where one was deleted) and the status changes (lines on the rail: closed, reopened, set — with the day it was entered where it was dated back, and for those who may set the status "Edit date" on each, the opening's too: #273) in order of date, and under them the box to write in, with the status select and its "as of" date for those who may — and beside it the fields: status, responsible, consortium, impacts, links. Context: thread = issues.thread() with each line's mine from the view, may = issues.may(). #}
+{# #269 / #270 (Anselmo + Chao 2026-12-19): an issue's page, laid out as GitHub's — the title with its number, Edit and New issue (Edit is on the first box too, before its "Edit date", where one used to GitHub looks for it — Chao 2026-12-21); under it the state's pill, who opened it and when, its comments' count; then two columns: the thread — the description as its first box, then the comments (boxes; Edit and Delete for the author and a coordinator, "edited" on one changed, a line left where one was deleted) and the status changes (lines on the rail: closed, reopened, set — with the day it was entered where it was dated back, and for those who may set the status "Edit date" on each, the opening's too: #273 — and Delete on each but the opening's, which takes the status off the issue's history and leaves a line saying so: Chao 2026-12-21) in order of date, and under them the box to write in, with the status select and its "as of" date for those who may — and beside it the fields: status, responsible, consortium, impacts, links. Context: thread = issues.thread() with each line's mine from the view, may = issues.may(). #}
 {% include "explore/_issue_style.html" %}
 <style>
   .gi-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 10px; }
@@ -35,6 +35,7 @@
   /* a status line's date, changed afterwards: "Edit date" opens a date and Save in its place */
   .gi-redate { display: inline-block; }
   .gi-chead .gi-redate { margin-left: auto; }
+  .gi-chead .gi-cact .gi-redate { margin-left: 0; }
   .gi-redate summary { list-style: none; cursor: pointer; }
   .gi-redate summary::-webkit-details-marker { display: none; }
   .gi-redate[open] summary { display: none; }
@@ -56,17 +57,18 @@
     <div>
       <div class="gi-thread">
         <div class="gi-line gi-item"><span class="gi-av big">{{ thread.opened.by|slice:":2"|upper }}</span><div class="gi-comment">
-          <div class="gi-chead"><b>{{ thread.opened.by|person:names }}</b> opened on {{ thread.opened.date|date:"M j, Y" }}{% if thread.opened.status %} as <span class="gi-chip st-{{ thread.opened.status.key }}">{{ thread.opened.status.label }}</span>{% endif %}{% if thread.opened.late %} · entered {{ thread.opened.late|date:"M j, Y" }}{% endif %}<span class="tag">Author</span>{% if may.status %}{% include "explore/_issue_redate.html" with e=thread.opened.event %}{% endif %}</div>
-          <div class="gi-cbody gi-md">{% if issue.description %}{{ issue.description|clmd_block }}{% else %}<p class="none">No description provided.</p>{% endif %}</div>
+          <div class="gi-chead"><b>{{ thread.opened.by|person:names }}</b> opened on {{ thread.opened.date|date:"M j, Y" }}{% if thread.opened.status %} as <span class="gi-chip st-{{ thread.opened.status.key }}">{{ thread.opened.status.label }}</span>{% endif %}{% if thread.opened.late %} · entered {{ thread.opened.late|date:"M j, Y" }}{% endif %}<span class="tag">Author</span>{% if may.edit or may.status %}<span class="gi-cact">{% if may.edit %}<a class="gi-link" href="{% url 'explore:issue_edit' issue.pk %}">Edit</a>{% endif %}{% if may.status %}{% include "explore/_issue_redate.html" with e=thread.opened.event %}{% endif %}</span>{% endif %}</div>
+          <div class="gi-cbody gi-md">{% if issue.description %}{{ issue.description|clmd_block|mentions:names }}{% else %}<p class="none">No description provided.</p>{% endif %}</div>
         </div></div>
         {% for l in thread.lines %}<div class="gi-line" id="e{{ l.event.pk }}">
           {% if l.text %}<div class="gi-item"><span class="gi-av big">{{ l.event.by|slice:":2"|upper }}</span><div class="gi-comment">
             <div class="gi-chead"><b>{{ l.event.by|person:names }}</b> commented on {{ l.event.date|date:"M j, Y" }}{% if l.event.edited_at %} · <span title="{{ l.event.edited_at|date:'Y-m-d H:i' }}">edited</span>{% endif %}{% if l.event.by == issue.opened_by %}<span class="tag">Author</span>{% endif %}{% if l.mine %}<span class="gi-cact"><button type="button" class="gi-link" data-do="edit">Edit</button><form method="post" action="{% url 'explore:issue_comment_edit' issue.pk l.event.pk %}" data-confirm="Delete this comment?">{% csrf_token %}<button type="submit" class="gi-link" name="delete" value="1">Delete</button></form></span>{% endif %}</div>
-            <div class="gi-cbody gi-md">{{ l.text|clmd_block }}</div>
+            <div class="gi-cbody gi-md">{{ l.text|clmd_block|mentions:names }}</div>
             {% if l.mine %}<form class="gi-cedit" method="post" action="{% url 'explore:issue_comment_edit' issue.pk l.event.pk %}" hidden>{% csrf_token %}{% include "explore/_issue_editor.html" with name="text" value=l.text placeholder="Comment" required=1 %}<div class="gi-foot"><button type="button" class="gi-btn" data-do="cancel">Cancel</button><button type="submit" class="gi-btn">Update comment</button></div></form>{% endif %}
           </div></div>
           {% elif l.event.deleted_at %}<div class="gi-ev"><span class="gi-dot"><svg class="gi-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5H7.6L4.5 13v-2.5h-2zM6 5.2l4 3.2M10 5.2L6 8.4"/></svg></span><span>A comment by <b>{{ l.event.by|person:names }}</b> was deleted by <b>{{ l.event.deleted_by|person:names }}</b> on {{ l.event.deleted_at|date:"M j, Y" }}</span></div>{% endif %}
-          {% if l.status %}<div class="gi-ev"><span class="gi-dot{% if l.verb != "set" %} {{ l.status.state }}{% endif %}">{% include "explore/_issue_state.html" with state=l.status.state %}</span><span><b>{{ l.event.by|person:names }}</b> {% if l.verb == "closed" %}closed this as{% elif l.verb == "reopened" %}reopened this as{% else %}set the status to{% endif %} <span class="gi-chip st-{{ l.status.key }}">{{ l.status.label }}</span> {% if l.late %}as of {{ l.event.date|date:"M j, Y" }} · entered {{ l.late|date:"M j, Y" }}{% else %}on {{ l.event.date|date:"M j, Y" }}{% endif %}</span>{% if may.status %}{% include "explore/_issue_redate.html" with e=l.event %}{% endif %}</div>{% endif %}
+          {% if l.status %}<div class="gi-ev"><span class="gi-dot{% if l.verb != "set" %} {{ l.status.state }}{% endif %}">{% include "explore/_issue_state.html" with state=l.status.state %}</span><span><b>{{ l.event.by|person:names }}</b> {% if l.verb == "closed" %}closed this as{% elif l.verb == "reopened" %}reopened this as{% else %}set the status to{% endif %} <span class="gi-chip st-{{ l.status.key }}">{{ l.status.label }}</span> {% if l.late %}as of {{ l.event.date|date:"M j, Y" }} · entered {{ l.late|date:"M j, Y" }}{% else %}on {{ l.event.date|date:"M j, Y" }}{% endif %}</span>{% if may.status %}<span class="gi-cact">{% include "explore/_issue_redate.html" with e=l.event %}<form method="post" action="{% url 'explore:issue_date' issue.pk l.event.pk %}" data-confirm="Delete this status from the issue’s history?">{% csrf_token %}<button type="submit" class="gi-link" name="delete" value="1">Delete</button></form></span>{% endif %}</div>{% endif %}
+          {% if l.gone %}<div class="gi-ev"><span class="gi-dot">{% include "explore/_issue_state.html" with state=l.gone.status.state %}</span><span>The status <span class="gi-chip st-{{ l.gone.status.key }}">{{ l.gone.status.label }}</span> of {{ l.event.date|date:"M j, Y" }}, set by <b>{{ l.event.by|person:names }}</b>, was deleted by <b>{{ l.gone.by|person:names }}</b> on {{ l.gone.at|date:"M j, Y" }}</span></div>{% endif %}
         </div>{% endfor %}
       </div>
       <div class="gi-new"><span class="gi-av big">{{ actor|slice:":2"|upper }}</span>
@@ -83,9 +85,11 @@
       <section><h3>Consortium</h3><span class="gi-chip cons">{{ consortium.name }}</span></section>
       <section><h3>Impacts</h3>{% if issue.impacts %}<div class="gi-chips">{% for i in issue.impacts %}<span class="gi-chip">{{ i }}</span>{% endfor %}</div>{% else %}<span class="none">None yet</span>{% endif %}</section>
       <section><h3>Links</h3>{% if issue.links %}<ul>{% for k in issue.links %}<li><a href="{{ k.url }}" target="_blank" rel="noopener">{{ k.label|default:k.url }}</a></li>{% endfor %}</ul>{% else %}<span class="none">None yet</span>{% endif %}</section>
+      <section><h3>Notifications</h3><form method="post" action="{% url 'explore:issue_subscribe' issue.pk %}">{% csrf_token %}{% if subscribed %}<button type="submit" class="gi-btn">Unsubscribe</button>{% else %}<button type="submit" class="gi-btn" name="on" value="1">Subscribe</button>{% endif %}</form></section>
     </aside>
   </div>
 </div>
+{{ people|json_script:"gi-people-data" }}
 {% include "explore/_issue_script.html" %}
 <script>
 (function () {

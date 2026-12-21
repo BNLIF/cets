@@ -1,0 +1,74 @@
+{# the account pages' styles — Profile and Watching (Chao 2026-12-21: two pages of what was one) #}
+<style>
+  .pf-page { padding: 26px 30px 56px; }   /* the window's whole width (Chao 2026-12-21) */
+  .pf-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 0 36px; align-items: start; }
+  .pf-page h1 { font-size: 1.5rem; color: var(--ink); margin: 0 0 4px; letter-spacing: -0.01em; }
+  .pf-sub { color: var(--dim); font-size: 13.5px; margin: 0 0 20px; }
+  .pf-sub .mono { font-family: var(--font-mono); }
+
+  .pf-head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  .pf-avatar { width: 54px; height: 54px; border-radius: 50%; flex: 0 0 54px;
+    background: var(--accent); color: #fff; display: inline-flex; align-items: center;
+    justify-content: center; font-size: 20px; font-weight: 600; }
+  .pf-name { font-size: 1.15rem; font-weight: 600; color: var(--ink); }
+  .pf-uname { font-family: var(--font-mono); font-size: 13px; color: var(--faint); }
+
+  .pf-card { border: 1px solid var(--rule); background: var(--page); border-radius: var(--r-lg);
+    padding: 4px 16px; margin-bottom: 18px; }
+  .pf-row { display: flex; align-items: baseline; gap: 12px; padding: 7px 0;
+    border-top: 1px solid var(--rule); }
+  .pf-row:first-child { border-top: none; }
+  .pf-key { flex: 0 0 110px; font-size: 12px; color: var(--faint); text-transform: uppercase;
+    letter-spacing: .04em; }
+  .pf-flag-sep { color: var(--rule-hard); margin: 0 4px; }
+  .pf-val { color: var(--ink); font-size: 13.5px; }
+  .pf-val.mono { font-family: var(--font-mono); }
+  .pf-yes { color: var(--good); font-weight: 600; }
+  .pf-no { color: var(--faint); }
+
+  .pf-group h2 { font-size: 12px; color: var(--faint); text-transform: uppercase;
+    letter-spacing: .04em; margin: 0 0 8px; }
+  .pf-group { margin-bottom: 22px; }
+  .pf-watch-row { display: flex; align-items: baseline; gap: 12px; padding: 10px 0;
+    border-top: 1px solid var(--rule); }
+  .pf-watch-row:first-child { border-top: none; }
+  .pf-watch-kind { flex: 0 0 auto; font-size: 10px; font-weight: 600; letter-spacing: .05em;
+    text-transform: uppercase; color: var(--accent-ink); background: var(--accent-soft);
+    padding: 2px 7px; border-radius: 999px; }
+  .pf-watch-name { color: var(--ink); font-size: 13.5px; text-decoration: none; }
+  .pf-watch-name.mono { font-family: var(--font-mono); }
+  a.pf-watch-name:hover { color: var(--accent-ink); }
+  .pf-watch-meta { font-size: 12px; color: var(--faint); }
+  .pf-unwatch { margin-left: auto; font: inherit; font-size: 12px; cursor: pointer;
+    border: 1px solid var(--rule); background: var(--page); color: var(--faint);
+    border-radius: 999px; padding: 2px 10px; }
+  .pf-unwatch:hover { border-color: var(--bad); color: var(--bad); }
+  .pf-nowatch { font-size: 13px; color: var(--faint); }
+  .pf-ev-row { display: flex; align-items: baseline; gap: 12px; padding: 10px 12px;
+    margin: 0 -12px; border-top: 1px solid var(--rule); }
+  .pf-ev-row:first-child { border-top: none; }
+  .pf-ev-row.is-unread { border-left: 3px solid var(--accent);
+    background: color-mix(in oklch, var(--accent) 4%, var(--page)); }
+  .pf-ev-what { min-width: 0; color: var(--ink); font-size: 13.5px; }
+  .pf-ev-what a { color: inherit; text-decoration: none;
+    border-bottom: 1px dotted var(--rule-hard); }
+  .pf-ev-what a:hover { border-bottom-color: var(--accent); color: var(--accent-ink); }
+  .pf-ev-when { margin-left: auto; flex: 0 0 auto; font-size: 12px; color: var(--faint);
+    white-space: nowrap; }
+  .pf-feed-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 8px; }
+  .pf-feed-head h2 { margin: 0; }
+  .pf-markread { margin-left: auto; }
+  .pf-markread button { font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+    padding: 3px 12px; border-radius: 999px; border: 1px solid var(--rule-hard);
+    background: var(--page); color: var(--dim); }
+  .pf-markread button:hover { border-color: var(--accent); color: var(--accent-ink); }
+  .pf-unread-n { font-weight: 700; color: #fff; background: var(--bad);
+    border-radius: 999px; padding: 1px 6px; font-size: 10.5px; }
+  .pf-roles { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .pf-role { display: inline-flex; align-items: baseline; gap: 6px; font-size: 12px;
+    color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px;
+    padding: 2px 10px; }
+  .pf-role .id { font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); }
+  .pf-noroles { font-size: 13px; color: var(--faint); }
+</style>

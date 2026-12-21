@@ -565,7 +565,7 @@ def _issue_or_404(number) -> Issue:
     return issue
 
 
-_ISSUE_KEYS = ("state", "c", "impact", "status", "who", "sort", "q", "g", "v")
+_ISSUE_KEYS = ("state", "c", "impact", "status", "who", "me", "sort", "q", "g", "v")
 
 
 def _issue_query(request) -> tuple[dict, str]:
@@ -577,6 +577,7 @@ def _issue_query(request) -> tuple[dict, str]:
     q["state"] = "" if state == "open" else state   # open is the address without it
     q["v"] = "timeline" if q["v"] == "timeline" else ""
     q["g"] = q["g"] if q["g"] in dict(issues.GROUPS) else ""
+    q["me"] = q["me"] if q["me"] in dict(issues.MINE) else ""
     if q["status"] and state != "all" and (q["status"] in issues.OPEN) != (state == "open"):
         q["status"] = ""
     return q, state
@@ -610,11 +611,12 @@ def explore_issues_view(request):
 
     listed = issues.consortia()
     names = people.names()
-    found = issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed)
+    found = issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed,
+                          me=activity.actor_of(request), mine=q["me"])
     return render(request, "explore/issues.html", {
         "active_nav": "issues",
-        "sidebar": navigation.sidebar_tree(instance_of(request), {}),
-        "side_hidden": True,
+        "sidebar": True,       # the page's own: its `side` block, not the folders
+        "side_shown": True,
         "state": state,
         "view": q["v"] or "list",
         "q": q["q"],
@@ -631,6 +633,9 @@ def explore_issues_view(request):
                                               if state == "all" or is_open == (state == "open")]),
                     menu("who", "Responsible", sorted(((r, people.name_of(r, names)) for r in issues.responsibles()),
                                                       key=lambda o: (o[1].lower(), o[1])))],
+        # #275: the issues that are this login's, one way or another — the sidebar's links, as GitHub has them at the left (Chao 2026-12-21), "All issues" first
+        "me": q["me"],
+        "mine": [{"key": k, "label": label, "on": k == q["me"], "url": url(me=k)} for k, label in [("", "All issues")] + issues.MINE],
         "arrange": [menu("g", "Group", issues.GROUPS), menu("sort", "Sort", issues.SORTS, toggle=False)],
         # #272: the list as a file — what the tab, the filters, the search and the order leave, whatever the view or the grouping
         "exports": [(fmt, _rev(request, "explore:issues_export", [fmt]) + url(v="", g="").removeprefix(base)) for fmt in ("csv", "xlsx")],
@@ -654,7 +659,8 @@ def explore_issues_export_view(request, fmt):
         raise Http404
     q, state = _issue_query(request)
     listed = issues.consortia()
-    rows = issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed)["rows"]
+    rows = issues.search(state, q["c"], q["impact"], q["status"], q["who"], q["q"], q["sort"], among=listed,
+                         me=activity.actor_of(request), mine=q["me"])["rows"]
     names = people.names()
     if fmt == "csv":
         resp = HttpResponse(issues.export_csv(rows, listed, names).encode("utf-8-sig"), content_type="text/csv; charset=utf-8")   # the mark: Excel reads it as UTF-8
@@ -679,6 +685,7 @@ def explore_issue_view(request, number):
     thread = issues.thread(issue)
     for line in thread["lines"]:
         line["mine"] = bool(line["text"]) and issues.may_change(line["event"], actor, coordinator)
+    issues.seen(issue, actor)   # #275: one who follows it has read it to now
     return render(request, "explore/issue.html", {
         "active_nav": "issues",
         "sidebar": navigation.sidebar_tree(instance_of(request), {}),
@@ -692,6 +699,8 @@ def explore_issue_view(request, number):
         "actor": actor,
         "may": issues.may(issue, actor, coordinator),
         "names": people.names(),   # #274: a username's full name
+        "subscribed": issues.subscribed(issue, actor),
+        "people": people.offered(),   # #275: whom typing @ in a text offers
     })
 
 
@@ -700,7 +709,8 @@ def explore_issue_view(request, number):
 def explore_issue_edit_view(request, number=None):
     """#269: the form of an issue — a new one, any login's to open, or one
     to edit, its opener's and a coordinator's. A form with something wrong
-    comes back as typed."""
+    comes back as typed. A new one is opened with the status picked on
+    the form (Chao 2026-12-21), Needs discussion unless another is."""
     issue = _issue_or_404(number) if number else None
     if issue and not _issue_may(request, issue, "edit" if request.method == "POST" else "")["edit"]:
         return HttpResponseForbidden("Editing an issue is for the login that opened it and for coordinators.")
@@ -710,16 +720,23 @@ def explore_issue_edit_view(request, number=None):
         listed.append(issues.consortium_of(issue, listed))
     fields, error = None, ""
     names = people.names()
+    # a new issue's status (Chao 2026-12-21), Needs discussion unless picked; one being edited has its own, set on its page
+    status = request.POST.get("status") if request.POST.get("status") in issues.STATUS_LABEL else issues.NEW
     if request.method == "POST":
         fields, error = issues.clean(request.POST, {c["id"] for c in listed})
         if not error:
             fields["responsible"] = people.username_of(fields["responsible"], names)   # #274: a person picked is kept as their username
             if issue:
+                # #275: an edit calls those its description now mentions and did not, and its responsible when that changes
+                called = issues.mentions(fields["description"], names) - issues.mentions(issue.description, names)
+                if fields["responsible"] != issue.responsible and fields["responsible"] in names:
+                    called.add(fields["responsible"])
                 for k, v in fields.items():
                     setattr(issue, k, v)
                 issue.save()
+                issues.call(issue, called, but=activity.actor_of(request))
             else:
-                issue = issues.open_issue(fields, activity.actor_of(request))
+                issue = issues.open_issue(fields, activity.actor_of(request), status=status)
             return redirect(_rev(request, "explore:issue", [issue.pk]))
     return render(request, "explore/issue_edit.html", {
         "active_nav": "issues",
@@ -730,6 +747,8 @@ def explore_issue_edit_view(request, number=None):
         "error": error,
         "consortia": [(label, [c for c in listed if c["detector"] == det]) for det, label in issues.DETECTORS],
         "other": issues.OTHER,   # #273: for an issue that is no production table's
+        "statuses": issues.STATUSES,
+        "status": status,
         "impacts": issues.IMPACTS,
         # #274: the responsible is picked from HWDB's active people as the Explorer has them, and one picked before is shown as picking writes it, "Full Name (username)"
         "responsible": people.label(fields["responsible"] if fields else getattr(issue, "responsible", ""), names),
@@ -801,14 +820,21 @@ def explore_issue_date_view(request, number, event_id):
     """#273 (Chao 2026-12-19: "the creator/responsible person can also edit
     the dates later"): move a status line of an issue's thread — its
     opening too — to another day, today or before. Theirs who set the
-    status: its opener, its responsible, a coordinator."""
+    status: its opener, its responsible, a coordinator. With ``delete``
+    the status is taken off the issue's history instead (Chao 2026-12-21:
+    a closing before a reopening "will show on the timeline which mess up
+    the reports"), by the same people; the opening's stays."""
     issue = _issue_or_404(number)
     event = issue.events.filter(pk=event_id).exclude(status="").first()
     if event is None:
         raise Http404("No such status.")
     back = _rev(request, "explore:issue", [issue.pk])
     if not _issue_may(request, issue, "status")["status"]:
-        return HttpResponseForbidden("A status’ date is changed by the login that opened the issue, its responsible and coordinators.")
+        return HttpResponseForbidden("A status’ date is changed, and a status deleted, by the login that opened the issue, its responsible and coordinators.")
+    if request.POST.get("delete"):
+        if not issues.delete_status(event, activity.actor_of(request)):
+            messages.error(request, "An issue keeps its first status.")
+        return redirect(f"{back}#e{event.pk}")
     try:
         day = datetime.strptime((request.POST.get("date") or "").strip(), "%Y-%m-%d").date()
     except ValueError:
@@ -826,8 +852,20 @@ def explore_issue_date_view(request, number, event_id):
 def explore_issue_preview_view(request):
     """#270: a description or a comment as it will read — the Preview tab
     of the box it is written in. The page's own Markdown (raw HTML stays
-    text)."""
-    return HttpResponse(clmd_block(request.POST.get("text") or ""))
+    text), a person's @username marked as the page marks it (#275)."""
+    return HttpResponse(issues.mentions_html(clmd_block(request.POST.get("text") or ""), people.names()))
+
+
+@login_not_required
+@fnal_login_required
+@require_POST
+def explore_issue_subscribe_view(request, number):
+    """#275 (Chao 2026-12-21: "user can also subscribe to an issue"):
+    follow an issue, or with ``on`` empty follow it no more — any login,
+    for itself."""
+    issue = _issue_or_404(number)
+    issues.subscribe(issue, activity.actor_of(request), on=bool(request.POST.get("on")))
+    return redirect(_rev(request, "explore:issue", [issue.pk]))
 
 
 @login_not_required
@@ -846,22 +884,25 @@ def explore_people_view(request):
     flags too, a call a person; ``one``, the person ``user_id`` alone, a
     call, answered with the page again. The first two stream their
     progress as lines of text; a line that starts "Not refreshed" says
-    why nothing changed. The page and its refreshes are for HWDB's
-    administrators (Chao 2026-12-19: "should only be visible for
-    adminstrators") — prod's flag, as ``whoami`` gives it; anyone else is
-    refused. The people are prod's — HWDB's dev has a user table of its
+    why nothing changed. Any login reads the page, from More in the top
+    menu; its refreshes are for HWDB's administrators — prod's flag, as
+    ``whoami`` gives it — who alone see the buttons, anyone else being
+    refused (Chao 2026-12-21: "The people page can be viewed by anyone,
+    but the 'refresh' buttons can only be seen by administrators"; two
+    days before, the whole page was theirs). The people are prod's — HWDB's dev has a user table of its
     own, with other ids, roles and flags, which is not copied — so on dev
     the page lists no one and reads nothing (Chao 2026-12-19: "if it's dev
     it's not the people on dev (or show an empty table)"), and links
     prod's."""
-    if not _is_admin(request, "prod"):
-        return HttpResponseForbidden("The People page needs the HWDB administrator flag.")
     if instance_of(request) != "prod":
         # the copy is prod's: dev's page shows no one and reads nothing, and says where the people are
         return render(request, "explore/people.html", {
-            "sidebar": navigation.sidebar_tree(instance_of(request), {}), "side_hidden": True,
+            "active_nav": "people", "sidebar": navigation.sidebar_tree(instance_of(request), {}), "side_hidden": True,
             "prod_url": reverse("explore:people", current_app=namespace_of("prod")),
         })
+    admin = _is_admin(request, "prod")
+    if request.method == "POST" and not admin:
+        return HttpResponseForbidden("Reading the people again from HWDB needs the HWDB administrator flag.")
     q, role, flag = (" ".join((request.GET.get(k) or "").split()) for k in ("q", "role", "flag"))
     if request.method == "POST":
         what = request.POST.get("what") or ""
@@ -901,8 +942,10 @@ def explore_people_view(request):
         return StreamingHttpResponse(lines(), content_type="text/plain; charset=utf-8")
     found = people.listing(q, role, flag)
     return render(request, "explore/people.html", {
+        "active_nav": "people",
         "sidebar": navigation.sidebar_tree(instance_of(request), {}),
         "side_hidden": True,
+        "admin": admin,
         "q": q,
         "role": role,
         "flag": flag,
@@ -11222,12 +11265,44 @@ def explore_docs_checklist_editor_view(request):
     })
 
 
+def _account_mine(request, inst, actor) -> dict:
+    """What both of the account's pages show (Chao 2026-12-21: "it should be
+    on both"): the checklists the login bookmarked and the open issues it
+    is responsible for. Local tables only."""
+    # Bookmarked checklists (#111): quick links to their PID choosers,
+    # grouped by the type's System › Subsystem (from the hierarchy mirror).
+    bms = list(ChecklistBookmark.for_instance(inst).filter(username=actor))
+    nodes = {n.part_type_id: n for n in HierarchyNode.for_instance(inst).filter(
+        level=HierarchyNode.LEVEL_TYPE,
+        part_type_id__in={b.part_type_id for b in bms})}
+    bm_groups: dict[str, list] = {}
+    warm = []   # #157: the chooser and blank form of each, cached for offline
+    for b in bms:
+        n = nodes.get(b.part_type_id)
+        if b.name:
+            b.label = b.name
+            b.url = _rev(request, "explore:type_checklist",
+                         args=[b.part_type_id, b.name])
+            warm += [b.url, _rev(request, "explore:checklist_blank",
+                                 args=[b.part_type_id, b.name])]
+        else:   # no checklist name: the type's Resources page (Hajime 2026-11-20) — live, so not cached
+            b.label = f"Resources · {n.name}" if n and n.name else "Resources"
+            b.url = _rev(request, "explore:production_resources", args=[b.part_type_id])
+        key = (f"{n.system_name} › {n.subsystem_name}" if n and n.subsystem_name
+               else (n.system_name if n else ""))
+        bm_groups.setdefault(key, []).append(b)
+    return {"bookmark_groups": sorted(bm_groups.items()), "bookmark_warm": warm,
+            "my_issues": issues.search(me=actor, mine="assigned")["rows"],
+            "my_issues_url": _rev(request, "explore:issues") + "?me=assigned"}
+
+
 @login_not_required
 @fnal_login_required
 def explore_profile_view(request):
     """The signed-in user's HWDB identity for this instance: name, username,
     email, account flags, and the roles their FNAL account holds (``users/
-    whoami``). Roles are instance-scoped — the same person has different ids
+    whoami``), with the checklists they bookmarked; what they watch is
+    ``explore_watching_view``. Roles are instance-scoped — the same person has different ids
     and grants on dev vs prod — so the page states which instance it reflects.
     Reachable from the user chip in the top nav. Read-only."""
     inst = instance_of(request)
@@ -11265,9 +11340,26 @@ def explore_profile_view(request):
     request.session[f"hwdb_admin_{inst}"] = who.get("administrator") is True
     request.session[f"hwdb_roles_{inst}"] = [
         {"id": r["id"], "name": str(r.get("name") or r["id"])} for r in roles if r.get("id") is not None]
-    # Watched things (#90): quick links + unwatch, plus the right column's
-    # recent watching activity — all from the local tables, no HWDB. Unread
-    # only clears via the explicit "Mark all read" button.
+    return render(request, "explore/profile.html", {   # no folders' sidebar: an account's page has no use for it (Chao 2026-12-21)
+        "active_nav": "profile",
+        "instance": inst,
+        "who": who,
+        "roles": roles,
+        "initials": initials,
+        **_account_mine(request, inst, activity.actor_of(request)),
+    })
+
+
+@login_not_required
+@fnal_login_required
+def explore_watching_view(request):
+    """What the signed-in user watches on this instance (#90) — quick links
+    with unwatch — and the recent events on it; the profile page's watch
+    sections as a page of their own (Chao 2026-12-21: "move the profile and
+    watch list to two separate pages (both in the menu)"). All from the
+    local tables, no HWDB. Unread only clears via the explicit "Mark all
+    read" button."""
+    inst = instance_of(request)
     actor = activity.actor_of(request)
     subs = list(watches.subs_for(inst, actor))
     for s in subs:
@@ -11275,41 +11367,14 @@ def explore_profile_view(request):
                  else navigation.leaf_path_for(inst, s.part_type_id))
     unread_ids = set(watches.unread_events(inst, actor)
                      .values_list("id", flat=True))
-    # Bookmarked checklists (#111): quick links to their PID choosers,
-    # grouped by the type's System › Subsystem (from the hierarchy mirror).
-    bms = list(ChecklistBookmark.for_instance(inst).filter(username=actor))
-    nodes = {n.part_type_id: n for n in HierarchyNode.for_instance(inst).filter(
-        level=HierarchyNode.LEVEL_TYPE,
-        part_type_id__in={b.part_type_id for b in bms})}
-    bm_groups: dict[str, list] = {}
-    warm = []   # #157: the chooser and blank form of each, cached for offline
-    for b in bms:
-        n = nodes.get(b.part_type_id)
-        if b.name:
-            b.label = b.name
-            b.url = _rev(request, "explore:type_checklist",
-                         args=[b.part_type_id, b.name])
-            warm += [b.url, _rev(request, "explore:checklist_blank",
-                                 args=[b.part_type_id, b.name])]
-        else:   # no checklist name: the type's Resources page (Hajime 2026-11-20) — live, so not cached
-            b.label = f"Resources · {n.name}" if n and n.name else "Resources"
-            b.url = _rev(request, "explore:production_resources", args=[b.part_type_id])
-        key = (f"{n.system_name} › {n.subsystem_name}" if n and n.subsystem_name
-               else (n.system_name if n else ""))
-        bm_groups.setdefault(key, []).append(b)
-    return render(request, "explore/profile.html", {
-        "active_nav": "profile",
-        "sidebar": navigation.sidebar_tree(inst, {}),
+    return render(request, "explore/watching.html", {
+        "active_nav": "watching",
         "instance": inst,
-        "who": who,
-        "roles": roles,
-        "initials": initials,
         "watch_subs": subs,
-        "bookmark_groups": sorted(bm_groups.items()),
-        "bookmark_warm": warm,
         "watch_events": list(watches.watched_events(inst, actor)[:20]),
         "unread_ids": unread_ids,
         "unread_total": len(unread_ids),
+        **_account_mine(request, inst, actor),
     })
 
 

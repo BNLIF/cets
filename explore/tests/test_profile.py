@@ -55,8 +55,12 @@ class ProfileViewTest(TestCase):
         self.assertIn('class="pf-avatar">CZ<', html)
         # …and the visit caches the name, so the HEADER avatar shows CZ too
         self.assertRegex(html, r'class="eh-user-dot eh-acct-btn"[^>]*>CZ<')
-        # …and the page has a tree, so the drawer aside is not marked bare (#93).
-        self.assertIn('<aside class="ex-side" id="ex-side"', html)
+        # …and the page has no folders' sidebar (Chao 2026-12-21): the aside is bare — the drawer of small screens only (#93)
+        self.assertIn('<aside class="ex-side ex-side-bare" id="ex-side"', html)
+        # what the login watches is a page of its own, in the account menu after Profile
+        self.assertNotIn("Watching (", html)
+        self.assertNotIn("Watching activity", html)
+        self.assertRegex(html, r'<a href="/hw/dev/profile/">Profile</a>\s*<a href="/hw/dev/watching/">Watching</a>')
         self.assertEqual(self.client.session["fnal_full_name"], "Chao Zhang")
 
     def test_a_visit_brings_the_sessions_flags_and_roles_up_to_date(self):
@@ -113,6 +117,7 @@ class ProfileViewTest(TestCase):
         self.assertIn('<div class="eh-acct-name">', menu)
         self.assertIn('<a href="/hw/dev/profile/">Profile</a>', menu)
         self.assertIn('<button type="submit">Sign out</button>', menu)
+        self.assertRegex(menu, r'<hr>\s*<form action="[^"]*logout/"')                    # a line above Sign out (Chao 2026-12-21)
         self.assertEqual(html.count("Sign out"), 1)
 
     def test_expired_link_redirects_to_relink(self):

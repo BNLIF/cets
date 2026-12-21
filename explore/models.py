@@ -1101,7 +1101,11 @@ class IssueEvent(models.Model):
     and the issue's current status go by ``date``. One at the issue's
     opening and one per change, so the history is whole for the Timeline
     (#271). A comment deleted keeps its row: the text goes, who and when
-    stay."""
+    stay. So does a status deleted (Chao 2026-12-21: an issue closed and
+    reopened is one that was never done, and its closing is not to show
+    in the reports): ``status`` is emptied, so nothing that reads the
+    statuses counts it, and what it was, who took it away and when stay
+    for the thread to say."""
 
     issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name="events")
     status = models.CharField(max_length=20, blank=True, default="")
@@ -1112,6 +1116,9 @@ class IssueEvent(models.Model):
     edited_at = models.DateTimeField(null=True, blank=True)   # the comment's text changed
     deleted_at = models.DateTimeField(null=True, blank=True)
     deleted_by = models.CharField(max_length=150, blank=True, default="")
+    status_deleted = models.CharField(max_length=20, blank=True, default="")   # the status this line had
+    status_deleted_at = models.DateTimeField(null=True, blank=True)
+    status_deleted_by = models.CharField(max_length=150, blank=True, default="")
 
     class Meta:
         ordering = ["date", "at", "pk"]
@@ -1147,3 +1154,25 @@ class HwdbPerson(models.Model):
 
     def __str__(self):
         return f"{self.full_name} ({self.username})"
+
+
+class IssueSubscription(models.Model):
+    """#275 (Chao 2026-12-21: "a way to 'notify' a user if they are
+    mentioned … user can also subscribe to an issue"): a person following
+    an issue — a row while they do. Made by Subscribe on its page, and for
+    whoever takes part in it or is called to it, as GitHub does: its
+    opener, one who comments or sets its status, its responsible, one
+    mentioned. ``seen_at`` is when they last opened the issue's page; what
+    was added to its thread since by someone else is unread, and so is the
+    issue for one who has not opened it since being mentioned or assigned
+    (None). ``username`` is the FNAL username (``activity.actor_of``)."""
+
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name="subscriptions")
+    username = models.CharField(max_length=150, db_index=True)
+    seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["issue", "username"], name="uniq_issue_subscription")]
+
+    def __str__(self):
+        return f"{self.username} → #{self.issue_id}"

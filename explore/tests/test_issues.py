@@ -10,6 +10,7 @@ prod's mirror's.
     python manage.py test explore.tests.test_issues
 """
 
+import re
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
@@ -479,6 +480,68 @@ class TimelineTest(TestCase):
         self.assertEqual((chart["median"], chart["n_closed"]), ("50 d", 4))                # of 30 and 70
 
 
+class StatusDeletedTest(TestCase):
+    """Chao 2026-12-21: an issue closed and then reopened — the closing "will show on the timeline which mess up the reports …
+    allow deleting a previous status?" A status deleted counts no more; its line stays to say so."""
+
+    def setUp(self):
+        _consortia()
+        self.d = lambda n: TODAY - timedelta(days=n)
+        self.i = issues.open_issue(_fields(), "anselmo", day=self.d(30))
+        issues.set_status(self.i, "solution", "anselmo", day=self.d(20))
+        self.closing = issues.add(self.i, "bo", text="done, I think", status="completed", day=self.d(10))
+        self.reopening = issues.add(self.i, "anselmo", status="solution", day=self.d(5))
+        self.first = self.i.events.order_by("pk").first()
+
+    def test_the_status_goes_and_the_line_keeps_what_it_was(self):
+        self.assertTrue(issues.delete_status(self.closing, "chaoz"))
+        self.closing.refresh_from_db()
+        self.assertEqual((self.closing.status, self.closing.status_deleted, self.closing.status_deleted_by, self.closing.text),
+                         ("", "completed", "chaoz", "done, I think"))                       # the comment that came with it stays
+        self.assertIsNotNone(self.closing.status_deleted_at)
+        self.assertFalse(issues.delete_status(self.closing, "chaoz"))                      # no status left on it
+        self.assertFalse(issues.delete_status(self.first, "chaoz"))                        # an issue keeps its first
+        self.assertEqual(Issue.objects.get(pk=self.i.pk).status, "solution")
+
+    def test_the_issue_s_status_is_the_latest_left(self):
+        issues.set_status(self.i, "completed", "anselmo")
+        last = self.i.events.exclude(status="").last()
+        self.assertEqual(Issue.objects.get(pk=self.i.pk).status, "completed")
+        issues.delete_status(last, "anselmo")
+        self.assertEqual(Issue.objects.get(pk=self.i.pk).status, "solution")
+        issues.delete_status(self.reopening, "anselmo")                                    # back to the closing before it
+        self.assertEqual(Issue.objects.get(pk=self.i.pk).status, "completed")
+
+    def test_the_timeline_has_one_stretch_and_no_closing(self):
+        def bar():
+            rows = issues.search("all", "", "", "", "", "", "", today=TODAY)["rows"]
+            issues.timeline(rows, today=TODAY)
+            return rows[0]["bar"], rows[0]["took"]
+        before, _ = bar()
+        self.assertEqual((len(before["marks"]), len(before["gaps"]), [g["key"] for g in before["segs"]]), (1, 1, ["discussion", "solution", "solution"]))
+        issues.delete_status(self.closing, "chaoz")
+        after, took = bar()
+        self.assertEqual((after["marks"], after["gaps"]), ([], []))
+        self.assertEqual([(g["key"], g["start"], g["end"]) for g in after["segs"]], [("discussion", True, False), ("solution", False, True)])
+        self.assertIn(" – today · ", after["segs"][1]["title"])                             # Solution found from its first day to today
+        self.assertEqual(took, "open 30 d")
+
+    def test_the_thread_says_it_and_passes_over_the_status_it_had_already(self):
+        issues.delete_status(self.closing, "chaoz")
+        lines = issues.thread(self.i)["lines"]
+        self.assertEqual([(l["status"] and l["status"]["key"], l.get("verb"), l["gone"] and (l["gone"]["status"]["key"], l["gone"]["by"]), l["text"])
+                          for l in lines],
+                         [("solution", "set", None, ""), (None, None, ("completed", "chaoz"), "done, I think"), (None, None, None, "")])   # the reopening: no change to say
+
+    def test_the_export_s_thread_leaves_the_line_out_unless_it_has_a_comment(self):
+        rows = issues.search("all", "", "", "", "", "", "")["rows"]
+        self.assertEqual(len(issues.thread_rows(rows)), 4)
+        issues.delete_status(self.reopening, "chaoz")
+        self.assertEqual([r[4:] for r in issues.thread_rows(rows)], [["Needs discussion", ""], ["Solution found", ""], ["Completed", "done, I think"]])
+        issues.delete_status(self.closing, "chaoz")
+        self.assertEqual([r[4:] for r in issues.thread_rows(rows)], [["Needs discussion", ""], ["Solution found", ""], ["", "done, I think"]])
+
+
 class ThreadTest(TestCase):
     def test_the_lines_in_order_of_date_with_what_each_status_did(self):
         i = issues.open_issue(_fields(), "anselmo", day=TODAY - timedelta(days=30))
@@ -721,6 +784,85 @@ class PagesTest(TestCase):
         self.assertIn('<script id="gi-people-data" type="application/json">[["bo", "Bo Li"]]</script>', html)   # #274: HWDB's active people, as the Explorer has them
         self.assertIn('data-tab="preview"', html)                                            # the description's Write / Preview box
         self.assertIn('<textarea name="description"', html)
+
+    def test_a_new_issue_s_status_is_picked_on_the_form(self):
+        html = self.client.get("/hw/issues/new/").content.decode()
+        self.assertIn('<select id="gi-status" name="status"><option value="discussion" selected>Needs discussion</option><option value="investigation">', html)
+        self.assertIn('<option value="not_issue">Not an issue</option></select>', html)
+        for picked, opened in (("understood", "understood"), ("completed", "completed"), ("", "discussion"), ("nonsense", "discussion")):
+            self.client.post("/hw/issues/new/", {"title": f"as {picked or 'none'}", "consortium": HVS, "status": picked})
+            i = Issue.objects.get(title=f"as {picked or 'none'}")
+            self.assertEqual((i.status, [e.status for e in i.events.all()]), (opened, [opened]))
+        self.assertIn(' as <span class="gi-chip st-understood">Almost understood</span>', self._page(Issue.objects.get(title="as understood")))
+        # a form with something wrong keeps what was picked; an issue being edited has no status on its form
+        html = self.client.post("/hw/issues/new/", {"title": "", "consortium": HVS, "status": "solution"}).content.decode()
+        self.assertIn('<option value="solution" selected>Solution found</option>', html)
+        i = self._open()
+        self.assertNotIn('id="gi-status"', self.client.get(f"/hw/issues/{i.pk}/edit/").content.decode())
+        self.client.post(f"/hw/issues/{i.pk}/edit/", {"title": "T", "consortium": HVS, "status": "completed"})
+        self.assertEqual(Issue.objects.get(pk=i.pk).status, "discussion")
+
+    def test_a_status_is_deleted_from_its_line(self):
+        i = self._open(responsible="chaoz")
+        issues.set_status(i, "completed", "anselmo", day=TODAY - timedelta(days=3))
+        issues.set_status(i, "investigation", "anselmo")
+        first, closing, reopening = i.events.order_by("pk")
+        delete = lambda e: f'<form method="post" action="/hw/issues/{i.pk}/date/{e.pk}/" data-confirm="Delete this status from the issue’s history?">'
+        html = self._page(i)
+        self.assertIn(delete(closing), html)
+        self.assertIn(delete(reopening), html)
+        self.assertNotIn(delete(first), html)                                                # an issue keeps its first
+        r = self.client.post(f"/hw/issues/{i.pk}/date/{first.pk}/", {"delete": "1"}, follow=True)
+        self.assertIn("An issue keeps its first status.", r.content.decode())
+        r = self.client.post(f"/hw/issues/{i.pk}/date/{closing.pk}/", {"delete": "1"})
+        self.assertEqual(r["Location"], f"/hw/issues/{i.pk}/#e{closing.pk}")
+        html = self._page(i)
+        day = TODAY - timedelta(days=3)
+        self.assertIn(f'<span>The status <span class="gi-chip st-completed">Completed</span> of {day:%b} {day.day}, {day.year}, set by <b>anselmo</b>, '
+                      f'was deleted by <b>anselmo</b> on {TODAY:%b} {TODAY.day}, {TODAY.year}</span>', html)
+        self.assertNotIn("closed this as", html)
+        self.assertNotIn("reopened this as", html)
+        self.assertIn('set the status to <span class="gi-chip st-investigation">Under investigation</span>', html)
+        self.assertNotIn(delete(closing), html)
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/date/{closing.pk}/", {"delete": "1"}).status_code, 404)   # no status there now
+        # the responsible may; a login that is neither may not, and sees no control
+        self.client.force_login(self.other)
+        self.assertIn(delete(reopening), self._page(i))
+        i.responsible = ""
+        i.save()
+        self.assertNotIn(delete(reopening), self._page(i))
+        self.assertEqual(self.client.post(f"/hw/issues/{i.pk}/date/{reopening.pk}/", {"delete": "1"}).status_code, 403)
+        self.assertEqual(Issue.objects.get(pk=i.pk).status, "investigation")
+
+    def test_the_first_box_has_edit_before_its_edit_date(self):
+        # Chao 2026-12-21: where one used to GitHub looks for it; the one at the top of the page stays
+        i = self._open(responsible="chaoz")
+        edit, top = f'<a class="gi-link" href="/hw/issues/{i.pk}/edit/">Edit</a>', f'<a class="gi-btn" href="/hw/issues/{i.pk}/edit/">Edit</a>'
+        html = self._page(i)
+        self.assertIn(top, html)
+        self.assertRegex(html, re.escape(f'<span class="tag">Author</span><span class="gi-cact">{edit}') + r'\s*<details class="gi-redate"><summary class="gi-link">Edit date</summary>')
+        self.assertEqual(html.count(edit), 1)                                                # the first box alone
+        self.client.force_login(self.other)                                                  # the responsible: the date, not the fields
+        html = self._page(i)
+        self.assertRegex(html, r'<span class="tag">Author</span><span class="gi-cact">\s*<details class="gi-redate">')
+        self.assertNotIn(edit, html)
+        i.responsible = ""
+        i.save()
+        self.assertIn('<span class="tag">Author</span></div>', self._page(i))                # neither: no control
+
+    def test_a_text_has_the_buttons_that_write_its_markdown(self):
+        # Chao 2026-12-21: GitHub's buttons over the text; what they write is the browser's work (a spike outside the suite)
+        i = self._open(description="First.")
+        issues.add(i, "anselmo", text="mine")
+        kinds = ["heading", "bold", "italic", "quote", "code", "link", "bullets", "numbers"]
+        for address, boxes in (("/hw/issues/new/", 1), (f"/hw/issues/{i.pk}/", 2)):           # the description; the comment box and my comment's own
+            html = self.client.get(address).content.decode()
+            self.assertEqual(html.count('<div class="gi-tools" role="toolbar" aria-label="Formatting">'), boxes)
+            for kind in kinds:
+                self.assertEqual(html.count(f'<button type="button" data-md="{kind}" title="'), boxes, kind)
+            self.assertEqual(html.count('<button type="button" data-md="'), boxes * len(kinds))   # and no other: no task list, which the page would not draw
+            self.assertIn(".gi-ed textarea[hidden] { display: none; }", html)                  # Preview only shows
+            self.assertIn('ed.querySelector(".gi-tools").hidden = on;', html)
 
     def test_an_issue_keeps_a_consortium_no_longer_on_the_production_page_until_it_is_changed(self):
         i = self._open(consortium=CE)

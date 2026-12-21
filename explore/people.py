@@ -155,11 +155,6 @@ def roles_of(username) -> list[str] | None:
     return None if person is None else [r["name"] for r in person.roles]
 
 
-def administrator(username) -> bool:
-    """Whether the copy has the person as an active HWDB administrator."""
-    return bool(_bare(username)) and _active().filter(username=_bare(username), administrator=True).exists()
-
-
 def label(username, among: dict) -> str:
     """What the list to pick from offers and shows for a person: "Full
     Name (username)"."""
