@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 import os
+import sys
 import tempfile
 
 from decouple import config, Csv
@@ -237,6 +238,12 @@ AUTH_PASSWORD_VALIDATORS = [
         "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
     },
 ]
+
+# Under `manage.py test` alone: the default hasher is slow by design, and the
+# tests' create_user calls were four fifths of the suite's time. Set here, not
+# in the test runner, so the workers of --parallel have it too.
+if sys.argv[1:2] == ["test"]:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 
 # Internationalization
