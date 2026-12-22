@@ -39,6 +39,7 @@
   .pl-ed td.pl-ty .pl-dim { color: var(--faint); font-style: italic; }
   .pl-ed input[type=text], .pl-ed select { font: inherit; font-size: 13px; color: var(--ink); padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); }
   .pl-ed input[type=text] { width: 100%; min-width: 120px; }
+  @media (max-width: 700px) { .pl-ed { display: block; overflow-x: auto; } .pl-ed td.pl-ty { white-space: normal; min-width: 150px; } }
   .pl-ed td.pl-btns { text-align: right; }
   .pl-ed td.pl-btns .pl-grp { display: inline-block; white-space: nowrap; }   /* the arrows stay together; the text buttons may drop to a second line */
   .pl-ib { font: inherit; font-size: 12px; line-height: 1; padding: 3px 6px; border-radius: 6px; cursor: pointer; color: var(--dim); background: var(--page); border: 1px solid var(--rule); }

@@ -35,7 +35,7 @@ STEPS = [
      [], CARD.format(ID), ".eh-brand"),
     ("Practice", "Dev has a banner",
      "Every page of dev has this banner, and its address has “/hw/dev/”. What you write here does not touch the real records. “HWDBUnitTest” has types made for tests. Open its page.",
-     [("click", ".tr-row--system:has-text('FD1-HD HVS')", None)], ".eh-devbanner", page_of("HWDBUnitTest")),
+     [("click", ".tr-row--system:has-text('FD1-HD HVS') .tr-nm", None)], ".eh-devbanner", page_of("HWDBUnitTest")),
     ("Practice", "Types to practise on",
      "The other walkthroughs work on dev, many of them with types from this page. To practise, make items of your own and leave the others alone. Open “Test Type 001”.",
      [], None, CARD.format(PRACTICE)),

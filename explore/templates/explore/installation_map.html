@@ -18,7 +18,7 @@
   .im-modes { margin-left: auto; margin-bottom: 4px; }
   .im-modes .btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
   .im-main { display: grid; grid-template-columns: minmax(0,1fr) 350px; grid-template-rows: minmax(0,1fr); height: calc(100vh - 262px); min-height: 480px; border: 1px solid var(--rule); border-radius: var(--r-md); overflow: hidden; }
-  .im-left { display: grid; grid-template-rows: minmax(0,1fr) auto; min-height: 0; min-width: 0; }
+  .im-left { display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) auto; min-height: 0; min-width: 0; }
   #im-stage { position: relative; min-height: 260px; overflow: hidden; background: var(--bg); }
   #im-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
   .im-roof { position: absolute; top: 10px; right: 10px; } .im-roof[aria-pressed="true"] { background: var(--ink); color: var(--bg); }

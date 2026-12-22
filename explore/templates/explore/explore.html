@@ -41,7 +41,10 @@
   .panel-meta { display: grid; grid-template-columns: max-content 1fr max-content 1fr;
     gap: 6px 18px; margin-top: 16px; border: 1px solid var(--rule); background: var(--page);
     border-radius: var(--r-lg); padding: 16px 18px; }
-  @media (max-width: 700px) { .panel-meta { grid-template-columns: max-content 1fr; } }
+  .leaf-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .leaf-acts { display: flex; gap: 6px; justify-content: flex-end; align-items: center; white-space: nowrap; }
+  @media (max-width: 700px) { .panel-meta { grid-template-columns: max-content minmax(0,1fr); } .panel-meta dd { overflow-wrap: anywhere; }
+    .leaf-bar { flex-direction: column; gap: 8px; } .leaf-acts { flex-wrap: wrap; justify-content: flex-start; } }
   /* Per-period + cumulative chart pair — one column on small screens (#93). */
   .chart-pair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; }
   @media (max-width: 700px) { .chart-pair { grid-template-columns: minmax(0,1fr); } }
@@ -180,11 +183,11 @@
 
 {% if view.kind == 'leaf' %}
     {# ---- Component-type leaf: detail + plots. All leaves, incl. shipping types — boxes are regular components; box panes are appended below. ---- #}
-    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+    <div class="leaf-bar">
         <div class="page-subtitle">{{ leaf.system_name }} <span class="crumbs-sep">›</span> {{ leaf.subsystem_name }}</div>
         {% if not is_consortium %}{# a consortium type has no items to sync, plot or label (Chao 2026-10-08) #}
-        <div style="text-align: right; white-space: nowrap;">
-            <div style="display: flex; gap: 6px; justify-content: flex-end; align-items: center;">
+        <div>
+            <div class="leaf-acts">
                 <span class="cell-muted" style="font-size: 12px; margin-right: 6px;">{% if leaf.tests_synced_at %}synced {{ leaf.tests_synced_at|timesince }} ago{% else %}never synced{% endif %}<span id="sync-new-note" hidden></span></span>
                 <span class="btn-group">
                 <button class="btn btn-sm node-sync-btn" type="button" data-mode="incremental"

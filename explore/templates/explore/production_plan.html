@@ -26,12 +26,14 @@
   #pl-batch-pick { font: inherit; font-size: 13px; color: var(--ink); padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); max-width: 100%; }   /* the Batch key's picker, as the P6 selects */
   .pl-grid textarea { width: 100%; min-height: 80px; resize: vertical; }
   .pl-grid .pl-wide { grid-column: 1 / -1; }
+  @media (max-width: 700px) { .pl-grid { grid-template-columns: minmax(0,1fr); gap: 4px; } .pl-grid dd, .pl-grid input, .p6-field { margin-bottom: 8px; } .p6-bar select { max-width: 100%; } }
   .pl-actions { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
   .es-btn { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 8px; cursor: pointer; text-decoration: none; }
   .es-btn.primary { color: var(--accent-contrast, #fff); background: var(--accent-ink); border: 1px solid var(--accent-ink); }
   .es-btn.quiet { color: var(--dim); background: var(--page); border: 1px solid var(--rule); }
   .es-btn.quiet:hover { border-color: var(--rule-hard); color: var(--ink); }
   .pl-hist { border-collapse: collapse; font-size: 13px; width: 100%; }
+  @media (max-width: 900px) { .pl-hist { display: block; overflow-x: auto; } }
   .pl-hist th { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; text-align: left; padding: 2px 14px 4px 0; border-bottom: 1px solid var(--rule); }
   .pl-hist td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--rule); color: var(--ink); vertical-align: top; }
   .pl-hist td.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -39,7 +41,7 @@
   .pl-hist .pl-dim { color: var(--faint); }
   .pl-hist td.pl-cmt { max-width: 380px; overflow-wrap: anywhere; }
   .pl-hist td.pl-cmt > p { margin: 0; }
-  .pl-file { color: var(--faint); font-size: 12px; margin-top: 10px; }
+  .pl-file { color: var(--faint); font-size: 12px; margin-top: 10px; overflow-wrap: anywhere; }
   /* #206: the P6 pickers — a filter bar, then one select per date; the resolved activity under it; the month input as the fallback */
   .p6-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .p6-bar select, .p6-bar input { font: inherit; font-size: 13px; color: var(--ink); padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--paper, #fff); }

@@ -25,6 +25,7 @@
     border: 1px solid var(--cl-input-rule, var(--rule)); border-radius: var(--r-sm); padding: 3px 6px; max-width: 100%; }
   .su-scroll { max-height: 520px; overflow: auto; border: 1px solid var(--rule); border-radius: var(--r-sm); }
   .su-scroll .su-table { margin: 0; }
+  @media (max-width: 700px) { .es-card > .su-table { display: block; overflow-x: auto; } .es-card > .su-table select { max-width: 112px; } .es-card > .su-table .su-sample { max-width: 50px; } }
   .su-sample { color: var(--faint); font-family: var(--font-mono); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .su-summ { font-size: 13px; margin: 0 0 8px; padding-left: 18px; }
   .su-summ li { margin: 2px 0; }

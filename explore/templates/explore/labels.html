@@ -17,7 +17,7 @@
     border: 1px solid color-mix(in oklch, var(--bad, #a33) 35%, var(--rule)); overflow-wrap: anywhere; }
   .lb-cols { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 0 18px; align-items: start; }
   .lb-side { position: sticky; top: 12px; }
-  @media (max-width: 900px) { .lb-cols { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { .lb-cols { grid-template-columns: minmax(0, 1fr); } }
   details.lb-pick { font-size: 13px; margin: 8px 0 0; }
   details.lb-pick summary { color: var(--dim); cursor: pointer; }
   .lb-pick-bar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 8px 0 4px; }

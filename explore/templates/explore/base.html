@@ -99,7 +99,7 @@
       @media (max-width: 760px) {
         .eh-find { flex: 1 1 auto; min-width: 0; max-width: 230px; margin-left: auto; }
         .eh-find input { width: 100%; box-sizing: border-box; }
-        .eh-find-menu { width: min(360px, calc(100vw - 24px)); }
+        .eh-find-menu { position: fixed; top: auto; left: 12px; right: 12px; width: auto; margin-top: 6px; }   /* the window's width: the box is not at its edge */
         .ex-side-nav { display: flex; flex-direction: column; gap: 2px;
           margin: 0 8px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
         .ex-side-nav a { padding: 9px 10px; border-radius: var(--r-sm); font-size: 14px;
