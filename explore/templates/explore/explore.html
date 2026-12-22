@@ -283,8 +283,9 @@
         <div class="panel-title" style="font-size: 14px; margin-bottom: 8px;">Cable ends</div>
         {% if leaf.cable_ends %}
         {{ leaf.cable_ends|json_script:"cable-ends-data" }}
+        {# #237: under each END, the device types cables of this type are plugged into there and at which of the device's positions — the mirrored connections of the type's cables; nothing drawn until one is connected and synced. No line of text under the drawing (Chao 2026-12-22) #}
+        {% if end_types %}{{ end_types|json_script:"cable-plugs-data" }}{% endif %}
         <div id="cable-diagram" data-label="{{ leaf.part_type_id }}"></div>
-        <p class="cbl-hint">{{ leaf.cable_ends|length }} END{{ leaf.cable_ends|length|pluralize }} with each END’s connector count, from the HWDB type definition (mirrored on hierarchy refresh).</p>
         {% else %}
         <div class="explore-empty" style="padding: 24px 16px;">
             <p>This cable type’s ENDs aren’t mirrored yet.</p>

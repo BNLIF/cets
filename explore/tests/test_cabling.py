@@ -718,6 +718,20 @@ class CablingGuideTest(TestCase):
         H.objects.filter(part_type_id=WARM).delete()                                        # the mirror's word alone
         self.assertFalse(self._call("get", self.NAMES, {"cabling": 1}).json()["cabling_guide"])
 
+    def test_opened_from_a_cable_types_drawing_the_guide_marks_that_ends_positions(self):
+        # #237: ?cable=<type>&end=<END> — the positions that END of the type's mirrored cables is plugged into here
+        from explore.models import HwdbComponentEvent as C
+        C.objects.create(instance="dev", part_type_id=WARM, part_id=INSTALLED, cable_links=[
+            {"via": "FCP Flange:1", "part_id": FLANGE, "position": "ISH", "type_name": "Bias FT flange"},
+            {"via": "HVS PS:1", "part_id": SHIELD, "position": "CH01.2", "type_name": "CRP Shield (slot 4)"}])
+        resp = self._call("get", self.EDITOR, {"cable": WARM, "end": "FCP Flange"})
+        self.assertEqual(resp.context["editor"]["mark"], ["ISH"])
+        self.assertIn('Marked: where the <b>FCP Flange</b> end of Top CRP bias warm cable is plugged in.', resp.content.decode())
+        for query in ({}, {"cable": WARM, "end": "HVS PS"}, {"cable": BOARD, "end": "FCP Flange"}):   # not asked; an END that goes elsewhere; no cable type
+            resp = self._call("get", self.EDITOR, query)
+            self.assertEqual(resp.context["editor"]["mark"], [])
+            self.assertNotIn('id="cm-mark"', resp.content.decode())
+
     def test_the_lazy_answer_lists_the_types_roles(self):
         # Hajime 2026-12-04: the type page's Roles line — the roles the type lists, the account's own marked; one read with the guide's
         inner = self.api.get_component_type.side_effect
@@ -1402,3 +1416,41 @@ class CableDashboardTest(TestCase):
             self.client.post(PAGE, {"set_location": "1", "location": "FCP_202SW"})
         self.assertEqual([l["location"] for l in self.C.objects.get(part_id=INSTALLED).cable_links], ["FCP_202SW", ""])
         self.assertEqual(self.C.objects.get(part_id=FREE).cable_links[0]["location"], "FCP_202SW")
+
+    def test_a_cable_types_page_says_what_each_end_plugs_into(self):
+        """#237: END → the device types the type's mirrored cables are
+        connected to there, with the device's positions used — the mirror
+        alone; the type page hands it to the Cable ends drawing, and
+        nothing while nothing is known."""
+        from explore import navigation
+        top = H.objects.create(instance="dev", level=H.LEVEL_SYSTEM, project="Z", system_id=1, system_name="Sandbox", name="Sandbox")
+        sub = H.objects.create(instance="dev", level=H.LEVEL_SUBSYSTEM, project="Z", system_id=1, system_name="Sandbox", subsystem_id=3,
+                               subsystem_name="Test", name="Test", parent=top)
+        H.objects.filter(level=H.LEVEL_TYPE).update(parent=sub)
+        url = navigation.leaf_path_for("dev", WARM)
+        self.assertEqual(cabling.end_types("dev", self.leaf), [])
+        html = self.client.get(url).content.decode()
+        self.assertIn('id="cable-ends-data"', html)
+        self.assertNotIn('id="cable-plugs-data"', html)
+        self._mirror()
+        # a second cable of the type at another device type, and a connection that names no END
+        self.C.objects.create(instance="dev", part_type_id=WARM, part_id=f"{WARM}-00030", cable_links=[
+            {"via": "HVS PS:1", "part_id": FCT, "position": "P", "type_name": "FC termination"},
+            {"via": "", "part_id": FILTER, "position": "Q", "type_name": "Filter board"}])
+        ends = [
+            {"end": "FCP Flange", "types": [{"part_type_id": "Z00100300064", "name": "Bias FT flange", "positions": ["ISH", "OSH"]}]},
+            {"end": "HVS PS", "types": [   # named by the connection: the mirror has neither type
+                {"part_type_id": "Z00100300061", "name": "CRP Shield (slot 4)", "positions": ["CH01.2"]},
+                {"part_type_id": "Z00100300066", "name": "FC termination", "positions": ["P"]}]},
+            {"end": "", "types": [{"part_type_id": "Z00100300068", "name": "Filter board", "positions": ["Q"]}]}]
+        self.assertEqual(cabling.end_types("dev", self.leaf), ends)
+        with mock.patch("explore.views.mint_for", side_effect=AssertionError("no HWDB for the drawing")):
+            resp = self.client.get(url)
+        self.assertIn('id="cable-plugs-data"', resp.content.decode())
+        # a device type opens its Cabling Guide, told which cable END to mark the positions of
+        self.assertEqual(resp.context["end_types"][0]["types"][0]["url"],
+                         f"/hw/dev/cables/picture/Z00100300064/?cable={WARM}&end=FCP+Flange")
+        self.assertNotIn("cbl-hint", resp.content.decode())   # no line of text under the drawing (Chao 2026-12-22)
+        self.assertEqual([e["end"] for e in resp.context["end_types"]], ["FCP Flange", "HVS PS", ""])
+        # a device type's own page has none of it
+        self.assertNotIn("cable-plugs-data", self.client.get(navigation.leaf_path_for("dev", "Z00100300064")).content.decode())

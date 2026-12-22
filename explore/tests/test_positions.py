@@ -1419,7 +1419,7 @@ class RouteTest(TestCase):
     def test_a_child_is_where_its_parent_is(self):
         resp, api = self._get(f"/hw/dev/part/{CHILD}/", {CHILD: BOX1})
         self.assertEqual(resp.context["route"], {"cable": False, "lines": [{
-            "end": "", "typed": "", "up": "", "at": {"name": P1, "url": f"{PAGE}?pos={P1}", "map": ""},
+            "end": "", "position": "Slot 1", "typed": "", "up": "", "at": {"name": P1, "url": f"{PAGE}?pos={P1}", "map": ""},
             "chain": [{"part_id": BOX1, "type_name": "A type", "url": f"/hw/dev/part/{BOX1}/"}]}]})
         html = resp.content.decode()
         self.assertIn('id="pd-route-data"', html)
@@ -1463,11 +1463,17 @@ class RouteTest(TestCase):
         resp, api = self._get(f"/hw/dev/part/{CABLE1}/", api=api)
         route = resp.context["route"]
         self.assertTrue(route["cable"])
-        self.assertEqual([(ln["end"], ln["chain"][0]["part_id"], ln["at"] and ln["at"]["name"], ln["typed"], ln["up"]) for ln in route["lines"]],
-                         [("A:1", BOX1, P1, "", ""), ("B:1", CHILD, None, "Rack 3", f"/hw/dev/ancestors/{CHILD}/")])
-        self.assertIn("<h2>Detector Positions</h2>", resp.content.decode())
-        # a cable connected to nothing has no card
+        self.assertEqual([(ln["end"], ln["position"], ln["chain"][0]["part_id"], ln["at"] and ln["at"]["name"], ln["typed"], ln["up"])
+                          for ln in route["lines"]],
+                         [("A:1", "Flange 1", BOX1, P1, "", ""), ("B:1", "Port 2", CHILD, None, "Rack 3", f"/hw/dev/ancestors/{CHILD}/")])
+        # the Cable ends drawing is handed them (Chao 2026-12-22: one pane) — no card of their own, no line of text under it
+        html = resp.content.decode()
+        self.assertLess(html.index("<h2>Cable ends</h2>"), html.index('id="pd-route-data"'))
+        self.assertLess(html.index('id="pd-route-data"'), html.index('id="cable-diagram"'))
+        self.assertNotIn("<h2>Detector Positions</h2>", html)
+        self.assertNotIn("cbl-hint", html)
+        # a cable connected to nothing has none
         api.get_subcomponents.side_effect = lambda pid: {"data": []}
         resp, _ = self._get(f"/hw/dev/part/{CABLE1}/", api=api)
         self.assertIsNone(resp.context["route"])
-        self.assertNotIn("<h2>Detector Positions</h2>", resp.content.decode())
+        self.assertNotIn('id="pd-route-data"', resp.content.decode())

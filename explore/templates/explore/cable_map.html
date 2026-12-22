@@ -26,6 +26,9 @@
     cursor: grab; touch-action: none; }
   .cm-mk.sel { outline: 3px solid var(--accent); outline-offset: 1px; }
   .cm-mk.stale { border-style: dashed; border-color: var(--bad); color: var(--bad); }
+  /* #237: the positions a cable type's END is plugged into, when the page is opened from that type's drawing */
+  .cm-mk.hl, li.hl .cm-n { border-color: var(--accent-ink); box-shadow: 0 0 0 4px color-mix(in oklch, var(--accent) 45%, transparent); }
+  .cm-list li.hl { background: var(--accent-soft); }
   .cm-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: var(--r-md); background: var(--page); }
   .cm-list li { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 0; border-top: 1px solid var(--rule); }
   .cm-list li:first-child { border-top: 0; }
@@ -79,6 +82,7 @@
           <button type="button" class="es-btn quiet" id="cm-copy">Copy</button></p>
       </div>
       <div>
+        {% if mark %}<p class="cm-hint" id="cm-mark" style="margin: 0 0 6px;">Marked: where the <b>{{ mark.end|default:"unnamed" }}</b> end of {{ mark.cable }} is plugged in.</p>{% endif %}
         <p class="cm-hint" style="margin: 0 0 6px;">Pick a position, then tap the picture. Drag a marker to move it.</p>
         <ol class="cm-list" id="cm-list"></ol>
       </div>
@@ -100,7 +104,7 @@
     function render() {
       list.textContent = "";
       D.positions.concat(stale()).forEach(function (label) {
-        var n = D.positions.indexOf(label) + 1, gone = !n, li = el("li", (slots[label] ? "placed " : "") + (gone ? "stale " : "") + (label === sel ? "sel" : "")),
+        var n = D.positions.indexOf(label) + 1, gone = !n, li = el("li", (slots[label] ? "placed " : "") + (gone ? "stale " : "") + (D.mark.indexOf(label) >= 0 ? "hl " : "") + (label === sel ? "sel" : "")),
             b = el("button", "cm-pos"), del = el("button", "es-btn quiet cm-del", "✕");
         b.type = del.type = "button";
         b.setAttribute("data-label", label);
@@ -117,7 +121,7 @@
       });
       Array.prototype.slice.call(pic.querySelectorAll(".cm-mk")).forEach(function (m) { m.remove(); });
       Object.keys(slots).forEach(function (label) {
-        var n = D.positions.indexOf(label) + 1, m = el("button", "cm-mk" + (n ? "" : " stale") + (label === sel ? " sel" : ""), n || "!");
+        var n = D.positions.indexOf(label) + 1, m = el("button", "cm-mk" + (n ? "" : " stale") + (D.mark.indexOf(label) >= 0 ? " hl" : "") + (label === sel ? " sel" : ""), n || "!");
         m.type = "button";
         m.title = label;
         m.setAttribute("data-label", label);

@@ -38,6 +38,8 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 
 from django.core.paginator import Paginator
 
+from hwdb.api_client import natural_key
+
 from . import curation, labels, parts, production
 from .models import HierarchyNode, HwdbComponentEvent
 from .shipments import current_manifest
@@ -139,6 +141,36 @@ def takes_cables(inst: str, connectors: dict) -> bool:
     return HierarchyNode.for_instance(inst).filter(
         level=HierarchyNode.LEVEL_TYPE, category="cable",
         part_type_id__in=parts.child_types(connectors)).exists()
+
+
+def end_types(inst: str, leaf) -> list[dict]:
+    """What each END of a cable type plugs into (#237) — ``[{"end", "types":
+    [{"part_type_id", "name", "positions"}]}]``, off the mirrored
+    connections of the type's cables (``cable_links``, #230): no HWDB read,
+    and nothing known until one cable of the type is connected and synced.
+    ``leaf`` is the cable type's node; the ENDs come in its order, one the
+    type no longer names after them, connections that name no END (``end``
+    "") last. An END lists every device type its cables are connected to
+    at it, in id order, named as the mirror names the type, each with the
+    device's positions those cables use — the device side's own names, the
+    ones its Cabling Guide marks."""
+    found: dict[str, dict[str, dict]] = {}
+    for links in (HwdbComponentEvent.for_instance(inst).filter(part_type_id=leaf.part_type_id)
+                  .exclude(cable_links=None).values_list("cable_links", flat=True)):
+        for l in links or []:
+            dev = found.setdefault(_end_name(l.get("via")), {}).setdefault(
+                _type_id(l["part_id"]), {"name": l.get("type_name") or "", "positions": set()})
+            if l.get("position"):
+                dev["positions"].add(l["position"])
+    names = dict(HierarchyNode.for_instance(inst).filter(
+        level=HierarchyNode.LEVEL_TYPE, part_type_id__in={t for types in found.values() for t in types})
+        .values_list("part_type_id", "name"))
+    order = [e["name"] for e in leaf.cable_ends or []]
+    order += sorted(e for e in found if e and e not in order) + [""]
+    return [{"end": end, "types": [{"part_type_id": t, "name": names.get(t) or dev["name"] or t,
+                                    "positions": sorted(dev["positions"], key=natural_key)}
+                                   for t, dev in sorted(found[end].items())]}
+            for end in order if end in found]
 
 
 def _tray(inst: str, container, device) -> dict | None:

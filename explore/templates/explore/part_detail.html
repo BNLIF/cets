@@ -117,16 +117,14 @@
   .rt-line { flex-wrap: wrap; font-size: 12.5px; }
   .rt-line + .rt-line { margin-top: 7px; }
   .rt-u { min-width: 0; }   /* a chip and the mark that ties it to the one before: they wrap together */
-  .rt-it, .rt-me, .rt-at, .rt-typed { border: 1px solid var(--rule); border-radius: var(--r-sm); padding: 2px 7px; }
+  .rt-it, .rt-me, .rt-at { border: 1px solid var(--rule); border-radius: var(--r-sm); padding: 2px 7px; }
   .rt-me, .rt-at, .rt-it .mono { white-space: nowrap; }
   .rt-it { color: var(--accent-ink); text-decoration: none; }
   .rt-it small { color: var(--faint); font-size: 11px; margin-left: 4px; }
   .rt-me { color: var(--dim); background: var(--surface); }
   .rt-at { border-color: var(--accent-ink); color: var(--accent-ink); font-weight: 600; text-decoration: none; }
-  .rt-typed { border-style: dashed; color: var(--dim); }
   .rt-map { color: var(--accent-ink); font-size: 11px; margin-left: 5px; white-space: nowrap; }
-  .rt-sep, .rt-end, .rt-no { color: var(--faint); }
-  .rt-end, .rt-no { font-size: 11px; white-space: nowrap; }
+  .rt-sep { color: var(--faint); }
   .asm-conn { color: var(--faint); font-size: 11px; }
   .asm-row.is-child td { background: color-mix(in oklch, var(--surface) 55%, var(--page)); }
   .sd-banner { border: 1px solid color-mix(in oklch, var(--warn, #b8860b) 40%, var(--rule));
@@ -236,26 +234,17 @@
   {% endif %}
 
   {% if detail.is_cable %}
-  {# Full-width, above the two columns — the diagram is the "this is a cable" headline (#72). #}
+  {# Full-width, above the two columns — the diagram is the "this is a cable" headline (#72). Under each END, the items this cable is plugged into and where they are in the detector (#256; Chao 2026-12-22: one pane, the same picture as the type's): the script below hands the drawing that data #}
   <div class="sd-card">
     <h2>Cable ends</h2>
-    {% if detail.cable_ends %}
+    {% if detail.cable_ends or route %}
     {{ detail.cable_ends|json_script:"cable-ends-data" }}
     {{ detail.used_connectors|json_script:"cable-used-data" }}
+    {% if route %}{{ route|json_script:"pd-route-data" }}{% endif %}
     <div id="cable-diagram" data-label="{{ part_id }}"></div>
-    <p class="cbl-hint">{{ detail.cable_ends|length }} END{{ detail.cable_ends|length|pluralize }} from the type definition ({{ ptid }}). Filled dots are connectors in use by this item — what each plugs into is listed under Connections.</p>
     {% else %}
     <div class="sd-empty">The type definition lists no ENDs/connectors.</div>
     {% endif %}
-  </div>
-  {% endif %}
-
-  {% if route and detail.is_cable %}
-  {# #256: where each connected end of the cable is — drawn by the script below from this data #}
-  <div class="sd-card">
-    <h2>Detector Positions</h2>
-    {{ route|json_script:"pd-route-data" }}
-    <div id="pd-route"></div>
   </div>
   {% endif %}
 
@@ -729,50 +718,28 @@ window.pdUp = (function () {
     .catch(function () {});
 })();
 // The way to a Detector Position (#256). An item without one of its own follows the item it is inside: This item ›
-// parent › … › the first one at a position. A cable has a line per connection, from the END outwards to where the device
-// is — two connections share one line, the cable in the middle. What the page knew when it was drawn (the who-is-where
-// table's word for the parent, or the devices) is shown at once; what is above an item without a position is asked for
-// after — the Inside row's own question, for an item. A device no position is found for shows its typed Device location.
+// parent › … › the first one at a position, drawn into the Detector Position row. A cable has a line per connection,
+// from the device at an END up to where that device is: the Cable ends drawing shows them under its ENDs
+// (cable-diagram.js, which reads window.pdRoute and draws again when told). What the page knew when it was drawn (the
+// who-is-where table's word for the parent, or the devices) is shown at once; what is above an item without a position
+// is asked for after — the Inside row's own question, for an item.
 (function () {
   var box = document.getElementById("pd-route"), data = document.getElementById("pd-route-data");
-  if (!box || !data) return;
+  if (!data) return;
   var R = JSON.parse(data.textContent);
+  if (R.cable) window.pdRoute = R;
   function esc(s) { var d = document.createElement("div"); d.textContent = (s == null ? "" : s); return d.innerHTML.replace(/'/g, "&#39;"); }
-  function item(s) {
-    return "<a class='rt-it' href='" + esc(s.url) + "'><span class='mono'>" + esc(s.part_id) + "</span>" +
-      (s.type_name ? "<small>" + esc(s.type_name) + "</small>" : "") + "</a>";
-  }
-  function place(l) {
-    if (l.at) return "<a class='rt-at mono' href='" + esc(l.at.url) + "' title='Detector Position'>" + esc(l.at.name) + "</a>" +
-      (l.at.map ? "<a class='rt-map' href='" + esc(l.at.map) + "'>3D map</a>" : "");
-    if (l.up) return "<span class='rt-no'>…</span>";
-    if (l.typed) return "<span class='rt-typed' title='Device location, typed — no Detector Position'>" + esc(l.typed) + "</span>";
-    return "<span class='rt-no'>no position</span>";
-  }
-  function mark(m) { return "<span class='rt-sep'>" + m + "</span>"; }
-  // One line from the item outwards, as units that wrap whole: the END with its dash, then each item and the place, each
-  // behind its mark. back: the same from the place inwards (a cable's left half) — the units and what is in them turned.
-  function units(l, first, back) {
-    var sep = mark(back ? "‹" : "›"), out = [];
-    if (l.end) out.push(["<span class='rt-end'>" + esc(l.end) + "</span>", mark("—")]);
-    l.chain.forEach(function (s, i) { out.push(i || first ? [sep, item(s)] : [item(s)]); });
-    out.push([sep, place(l)]);
-    if (back) out = out.reverse().map(function (u) { return u.reverse(); });
-    return out.map(function (u) { return "<span class='rt-u'>" + u.join("") + "</span>"; });
-  }
-  function line(us) { return "<div class='rt-line'>" + us.join("") + "</div>"; }
-  function me(what) { return "<span class='rt-u'><span class='rt-me'>" + what + "</span></span>"; }
+  function unit(html) { return "<span class='rt-u'>" + html + "</span>"; }
   function draw() {
-    var L = R.lines;
-    if (!R.cable) {
-      if (!L[0].at) return;                       // nothing found: the row stays as it was
-      box.innerHTML = line([me("This item")].concat(units(L[0], true)));
-      box.closest("tr").hidden = false;
-    } else if (L.length === 2) {
-      box.innerHTML = line(units(L[0], false, true).concat([me("This cable")], units(L[1])));
-    } else {
-      box.innerHTML = L.map(function (l) { return line(units(l)); }).join("");
-    }
+    if (R.cable) { if (window.cblDraw) window.cblDraw(); return; }
+    var l = R.lines[0], sep = "<span class='rt-sep'>›</span>";
+    if (!l.at || !box) return;                    // nothing found: the row stays as it was
+    box.innerHTML = "<div class='rt-line'>" + unit("<span class='rt-me'>This item</span>") + l.chain.map(function (s) {
+      return unit(sep + "<a class='rt-it' href='" + esc(s.url) + "'><span class='mono'>" + esc(s.part_id) + "</span>" +
+        (s.type_name ? "<small>" + esc(s.type_name) + "</small>" : "") + "</a>");
+    }).join("") + unit(sep + "<a class='rt-at mono' href='" + esc(l.at.url) + "' title='Detector Position'>" + esc(l.at.name) + "</a>" +
+      (l.at.map ? "<a class='rt-map' href='" + esc(l.at.map) + "'>3D map</a>" : "")) + "</div>";
+    box.closest("tr").hidden = false;
   }
   draw();
   R.lines.forEach(function (l) {

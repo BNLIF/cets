@@ -258,6 +258,15 @@ def explore_view(request, trail=None):
     can_edit_type = can_edit_es and _is_architect(request, inst)
     # Positions page (type-level change): administrators edit, architects clone (Hajime 2026-09-22)
     can_edit_positions = can_edit_es and _may_patch_type(request, inst)
+    # #237: under each END of a cable type's drawing, what it plugs into, off the mirrored connections; a device
+    # type opens its Cabling Guide with the positions this END goes to marked, where there is a guide to open (a
+    # write instance), its own page otherwise
+    end_types = cabling.end_types(inst, leaf) if leaf and leaf.category == "cable" else []
+    for e in end_types:
+        for t in e["types"]:
+            t["url"] = (_rev(request, "explore:cable_map", args=[t["part_type_id"]])
+                        + "?" + urlencode({"cable": leaf.part_type_id, "end": e["end"]}) if can_edit_es
+                        else navigation.leaf_path_for(inst, t["part_type_id"]) or "")
     # #101: "Add to Shipments" — an override row on top of curation.yaml;
     # yaml-curated types can't be removed from the UI
     shipping_override = bool(leaf) and leaf.part_type_id in curation.shipping_overrides(inst)
@@ -390,6 +399,7 @@ def explore_view(request, trail=None):
             "can_create_box": can_create_box,
             "can_edit_es": can_edit_es,
             "can_edit_type": can_edit_type, "can_edit_positions": can_edit_positions,
+            "end_types": end_types,
             "phys_label": phys,                       # #146
             "date_setting": date_setting,
             "date_setting_path": list(date_setting.path) if date_setting else None,
@@ -3757,13 +3767,21 @@ def explore_cable_map_view(request, part_type_id):
         messages.error(request, f"Couldn’t read the type {part_type_id} — {_hwdb_error_detail(e)}")
         return redirect(back_url)
     leaf = HierarchyNode.for_instance(inst).filter(level=HierarchyNode.LEVEL_TYPE, part_type_id=part_type_id).first()
+    # #237, opened from a cable type's drawing (?cable=<type>&end=<END>): the positions that END of its cables is
+    # plugged into on this type, marked on the picture and in the list — the mirrored connections' word
+    cable = HierarchyNode.for_instance(inst).filter(level=HierarchyNode.LEVEL_TYPE, category="cable",
+                                                    part_type_id=request.GET.get("cable") or "").first()
+    mark = {"end": request.GET.get("end") or "", "cable": cable.name, "positions": [
+        p for e in cabling.end_types(inst, cable) if e["end"] == (request.GET.get("end") or "")
+        for t in e["types"] if t["part_type_id"] == part_type_id for p in t["positions"]]} if cable else None
     return render(request, "explore/cable_map.html", {
         "active_nav": "hardware",
         "part_type_id": part_type_id,
+        "mark": mark if mark and mark["positions"] else None,
         "type_name": (leaf.name if leaf else "") or (record.get("full_name") or "").split(".", 3)[-1] or part_type_id,
         "item": item, "back_url": back_url,
         "role_gate": _type_role_gate(request, inst, api, part_type_id, record),
-        "editor": {"positions": positions,
+        "editor": {"positions": positions, "mark": mark["positions"] if mark else [],
                    "map": cabling.read_map(api, part_type_id) or {"image_id": "", "slots": []},
                    "image": _rev(request, "explore:shipment_image", args=["IMGID000"]),
                    "upload": _rev(request, "explore:checklist_asset", args=[part_type_id])},
@@ -4618,8 +4636,9 @@ def _position_route(request, inst, detail, parent) -> dict | None:
 
     An item without a position of its own has one line, from its ``parent`` (``{"part_id", "type_name"}``); none when
     it has a position, no parent, or the parent is a shipping box, which is no place in the detector. A cable has a
-    line per connection: ``end`` its END : connector, the chain starting at the device there, ``typed`` the device's
-    typed Device location (#229) — shown for a device no position is found for."""
+    line per connection, for its Cable ends drawing: ``end`` its END : connector, ``position`` the device's position
+    it is at, the chain starting at the device there, ``typed`` the device's typed Device location (#229) — shown
+    for a device no position is found for."""
     if detail["is_cable"]:
         ends = [(c["slot"] or "", c["m"]) for c in detail["connections"] if c["m"] and c["m"].get("part_id")]
     elif (detail["detector_position"] or not parent
@@ -4631,7 +4650,8 @@ def _position_route(request, inst, detail, parent) -> dict | None:
         return None
     at = _positions_at(request, inst, [m["part_id"] for _, m in ends])
     return {"cable": detail["is_cable"], "lines": [
-        {"end": end, "at": at.get(m["part_id"]), "typed": m.get("device_location") or "",
+        {"end": end, "position": m.get("functional_position") or "",
+         "at": at.get(m["part_id"]), "typed": m.get("device_location") or "",
          "chain": [{"part_id": m["part_id"], "type_name": m.get("type_name") or "",
                     "url": _rev(request, "explore:part", args=[m["part_id"]])}],
          "up": "" if m["part_id"] in at else _rev(request, "explore:ancestors", args=[m["part_id"]])}
