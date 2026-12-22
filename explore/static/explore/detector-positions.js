@@ -244,7 +244,7 @@ function showPicked() {
 }
 
 /* ---------- the page ---------- */
-var fk = ALL[0], sel = {}, err = "", refocus = "", item = PID.test(D.item || "") ? D.item : "", pend = "", picking = false, busy = false;
+var fk = ALL[0], sel = {}, err = "", refocus = "", item = PID.test(D.item || "") ? D.item : "", picking = false, busy = false;
 function pidLink(pid) { return '<a class="mono" href="' + D.part_url.replace("X00000000000-00000", pid) + '">' + pid + "</a>"; }
 function famOf(type) {
   var i;
@@ -444,7 +444,7 @@ function dlgRows() {
 /* the dialog's button: Install writes to HWDB; for a type whose checklist installs it opens that checklist, and is no write */
 function unpend() {
   var b = $("dp-dlg-ok"), cl = (D.checklists || {})[$("dp-pid").value.trim().toUpperCase().slice(0, 12)];
-  pend = ""; b.textContent = cl ? "Open checklist" : "Install"; b.classList.toggle("btn-primary", !cl); tell("", "");
+  b.textContent = cl ? "Open checklist" : "Install"; b.classList.toggle("btn-primary", !cl); tell("", "");
 }
 function openDlg() {
   var d = $("dp-dlg");
@@ -452,7 +452,8 @@ function openDlg() {
   $("dp-dlg-rows").innerHTML = ""; $("dp-dlg-cap").textContent = FAM[fk].name + " · without a position"; $("dp-dlg-list").hidden = FAM[fk].many; unpend(); dlgRows();
   d.showModal(); $("dp-pid").focus();
 }
-function doInstall() {
+/* an item that is at a position already is moved only after the question (Chao 2026-12-22: nobody changes an installed item's position unasked) */
+function doInstall(move) {
   var f = FAM[fk], id = nameOf(fk, sel), pid = $("dp-pid").value.trim().toUpperCase(), ok = $("dp-dlg-ok");
   if (busy) return;
   if (!PID.test(pid)) return tell("bad", "Not a PID");
@@ -461,10 +462,11 @@ function doInstall() {
   var cl = (D.checklists || {})[pid.slice(0, 12)];
   if (cl) { location.href = D.checklist_url.replace("X00000000000-00000", pid).replace("NAME", encodeURIComponent(cl)) + "?pos=" + encodeURIComponent(id); return; }
   busy = true; ok.disabled = true; tell("", "Writing to HWDB…");
-  post({action: "install", part_id: pid, position: id, move: pend === pid ? "1" : ""}).then(function (j) {
+  post({action: "install", part_id: pid, position: id, move: move === true ? "1" : ""}).then(function (j) {
     busy = false; ok.disabled = false;
     if (j.held) take(j);
-    if (j.at) { pend = pid; ok.textContent = "Move here"; refresh(); return tell("warn", pid + " is at " + j.at); }
+    if (j.at) { refresh(); tell("warn", pid + " is at " + j.at);
+      return window.rmAsk({title: "Move this item?", at: j.at + " → " + id, what: pid, note: "It is installed at " + j.at + ". Its Detector Position changes in HWDB.", go: "Move"}, function () { doInstall(true); }); }
     if (!j.ok) { refresh(); return tell("bad", j.error || "Not saved"); }
     $("dp-dlg").close(); if (item === pid) item = "";
     refocus = '.dp-pc[data-id="' + id + '"]'; refresh(); toast((j.moved ? "Moved " : "Installed ") + pid);

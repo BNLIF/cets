@@ -4641,8 +4641,11 @@ def explore_part_view(request, part_id):
     # renders in ?edit=1 mode so the default render costs nothing extra.
     can_edit_item = inst in settings.HWDB_WRITE_INSTANCES
     editing = can_edit_item and request.GET.get("edit") == "1"
-    # #243: the Detector Positions page of the detector whose catalogue takes this item's type
-    detector = positions.detector_of(inst, ptid, generic=True)   # #245: or the one with positions any item may take
+    # #243: the Detector Positions page of the detector whose catalogue takes this item's type. The row is read-only
+    # (Chao 2026-12-22: "the item page should be read only for the detector position" — a few parent items get one at
+    # installation, nothing is set by hand here). An item of another type has the row only when it is at a position any
+    # item may take (#245).
+    detector = positions.detector_of(inst, ptid) or (positions.detector_of(inst, ptid, generic=True) if detail.get("detector_position") else "")
     positions_url = _rev(request, "explore:installation_positions", args=[detector]) if detector else ""
     # single-item twins of the sheet uploader (Chao 2026-09-25): ?test=1 posts one
     # test record from a JSON file or pasted JSON, ?attach=1 attaches files
@@ -7356,6 +7359,9 @@ def _checklist_submit(request, api, part_id, name, schema, prev_td,
         if name_at not in spot["free"]:
             who = positions.state(spot["cat"], inst, spot["detector"])["held"].get(name_at)
             return f"{lab}: {name_at} " + (f"is held by {who}" if who else "is not a position of this item’s type")
+        # an installed item is not moved without being asked (Chao 2026-12-22): the form's own question sets position_move
+        if spot["at"] and name_at != spot["at"] and request.POST.get("position_move") != "1":
+            return f"{lab}: this item is installed at {spot['at']} — moving it to {name_at} has to be confirmed"
         data[pf[0]][pf[1]["label"]] = name_at
     # #103: the Item card — one PATCH for the changed standard fields, a
     # location post only when the institution changed (iPad order: item,
@@ -7675,6 +7681,7 @@ def explore_checklist_view(request, part_id, name):
         spot = _checklist_position(request, inst, part_id)
         want = (request.GET.get("pos") or "").replace(" ", "").upper()
         pf[1].update(free=spot["free"] if spot else [], positions_url=spot["url"] if spot else "", no_family=not spot,
+                     at=spot["at"] if spot else "",
                      want=want if spot else "", value=(want or spot["at"]) if spot else pf[1].get("value", ""))
     for _t, f in checklistforms.leaf_fields(bound):
         if (f["type"] == "table" and f.get("link")) or f["type"] in ("qr", "link") \

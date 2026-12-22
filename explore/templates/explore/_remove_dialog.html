@@ -1,4 +1,4 @@
-{# The Remove question as the cable page asks it (cables.html, cc-rm-one): a dialog that names what goes, a line on what stays or follows, Cancel holding the focus, Remove in red. window.rmAsk({title, at, what, note}, yes) opens it; yes runs on Remove. The Detector Positions page's Remove and the catalogue editor's Remove family (#244). #}
+{# The Remove question as the cable page asks it (cables.html, cc-rm-one): a dialog that names what goes, a line on what stays or follows, Cancel holding the focus, Remove in red. window.rmAsk({title, at, what, note, go}, yes) opens it; yes runs on Remove (go: another word for the button — "Move"). The Detector Positions page's Remove and the catalogue editor's Remove family (#244). #}
 <style>
   .rm-dlg { border: 1px solid var(--rule-hard); border-radius: var(--r-lg); background: var(--page); color: var(--body); padding: 0; width: min(420px, 94vw); }
   .rm-dlg::backdrop { background: rgba(0, 0, 0, .45); }
@@ -27,6 +27,7 @@
   var d = document.getElementById("rm-dlg"), yes = null;
   window.rmAsk = function (o, fn) {
     ["h", "at", "what", "note"].forEach(function (k) { document.getElementById("rm-" + k).textContent = o[k === "h" ? "title" : k] || ""; });
+    document.getElementById("rm-go").textContent = o.go || "Remove";
     yes = fn; d.showModal();
   };
   d.addEventListener("click", function (e) {

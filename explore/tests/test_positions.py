@@ -484,8 +484,12 @@ class ItemsPageTest(TestCase):
             html2 = self.client.get(f"/hw/dev/part/{BOX2}/").content.decode()
             html3 = self.client.get(f"/hw/dev/part/{OTHER_T}-00001/").content.decode()
         self.assertIn(f'href="{PAGE}?pos={P1}">{P1}</a>', html)
-        self.assertIn(f'href="{PAGE}?item={BOX1}">Change</a>', html)
-        self.assertIn(f'href="{PAGE}?item={BOX2}">Set</a>', html2)
+        # read-only: the position, or a dash for an item of the family's type that has none — nothing is set from an item's page
+        self.assertIn('<td class="k">Detector Position</td>', html2)
+        for h in (html, html2):
+            self.assertNotIn("?item=", h)
+            self.assertNotIn(">Change</a>", h)
+            self.assertNotIn(">Set</a>", h)
         self.assertNotIn("Detector Position", html3)                              # a type no family takes
 
 
@@ -685,6 +689,7 @@ class PlanTest(TestCase):
         self.assertEqual(html.count("<option value=\"CEB_"), 1919)
         self.assertNotIn('<option value="CRP_', html)                               # a family of another type
         self.assertIn('name="f0-0" value="" class="cl-dpos"', html)
+        self.assertNotIn('name="position_move"', html)                                   # not installed yet: nothing to ask
         self.assertIn(f'href="{PAGE}?item={BOX1}" target="_blank"', html)
         self.assertIn("also saved to the item&#8217;s Specifications as &#8220;Detector Position&#8221;", html)
         # sent by the positions page; and where the item is, whatever its last record said
@@ -714,8 +719,16 @@ class PlanTest(TestCase):
         self.assertEqual((row.detector, row.position, row.part_id, row.set_by), (DET, P1, BOX1, "w"))
         self.assertEqual(api.post_test.call_args[0][1]["test_data"]["DATA"], {"Where": {"Position": P1, "Note": "bolted"}})
         self.assertEqual(ActivityEvent.objects.get(kind=ActivityEvent.KIND_SPEC).summary, f"{BOX1} installed at {P1}")
-        # again at another position: a move; left blank: the item stays where it is
-        self._go(api, FORM, {"f0-0": P2})
+        # again at another position: a move, which the form asks about first — without the answer nothing is written
+        html = self._go(api, FORM).content.decode()
+        self.assertIn(f'value="{P1}" class="cl-dpos"', html)
+        self.assertIn(f'data-at="{P1}"><input type="hidden" name="position_move" value="">', html)
+        resp = self._go(api, FORM, {"f0-0": P2})
+        self.assertEqual([str(m) for m in resp.wsgi_request._messages][-1],
+                         f"“Position”: this item is installed at {P1} — moving it to {P2} has to be confirmed")
+        self.assertEqual((api.specs[BOX1][positions.KEY], api.post_test.call_count), (P1, 1))
+        # the same position again is no move; left blank: the item stays where it is
+        self._go(api, FORM, {"f0-0": P2, "position_move": "1"})
         self.assertEqual((api.specs[BOX1][positions.KEY], DetectorPositionItem.objects.get().position), (P2, P2))
         self.assertTrue(ActivityEvent.objects.filter(summary=f"{BOX1} moved from {P1} to {P2}").exists())
         self._go(api, FORM, {"f0-1": "looked at again"})
@@ -1322,10 +1335,17 @@ class GenericPageTest(TestCase):
             self._go(self._api(), get=f"?labels={G1}&pid={CABLE2}")   # one of them, named
             self.assertEqual([d["part_id"] for _l, d in pdf.call_args[1]["pairs"]], [CABLE2])
 
-    def test_an_item_of_any_type_has_the_way_from_its_page_and_its_checklist(self):
-        api = self._api({CABLE1: {}})
+    def test_an_item_of_any_type_has_no_row_on_its_page_and_the_way_in_its_checklist(self):
+        # no Detector Position row on the page of an item whose type no family takes — nothing is set by hand there
+        api = self._api({CABLE1: {}, CABLE2: {positions.KEY: G1}, BOX1: {}})
         html = self._go(api, url=f"/hw/dev/part/{CABLE1}/").content.decode()
-        self.assertIn(f'href="{PAGE}?item={CABLE1}"', html)
+        self.assertNotIn("Detector Position</td>", html)
+        self.assertNotIn(f"?item={CABLE1}", html)
+        # one that is at a voxel shows it, with the way to it and its label
+        html = self._go(api, url=f"/hw/dev/part/{CABLE2}/").content.decode()
+        self.assertIn(f'<a class="mono" href="{PAGE}?pos={G1}">{G1}</a>', html)
+        self.assertIn('id="pd-pos-print"', html)
+        self.assertNotIn(f"?item={CABLE2}", html)
         with self.subTest("checklist field"):
             from explore import views
             req = mock.Mock(resolver_match=None)

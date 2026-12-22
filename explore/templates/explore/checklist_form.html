@@ -350,7 +350,12 @@
   document.addEventListener("submit", function (e) {
     if (document.documentElement.classList.contains("cl-offline")) { e.preventDefault(); return; }   // #152: submitting is online-only
     var b = e.submitter;
-    if (b && b.classList.contains("es-btn") && !b.name && !confirm("Submit to HWDB for " + CL_PID + "?")) e.preventDefault();
+    if (!(b && b.classList.contains("es-btn") && !b.name)) return;
+    // an item that is installed is not moved without being asked: the question names where it is and where it would go
+    var p = document.querySelector("input.cl-dpos[data-at]"), to = p ? p.value.replace(/\s/g, "").toUpperCase() : "", at = p ? p.getAttribute("data-at") : "";
+    var move = !!to && to !== at;
+    if (!confirm(move ? CL_PID + " is installed at " + at + ".\nMove it to " + to + " and submit to HWDB?" : "Submit to HWDB for " + CL_PID + "?")) { e.preventDefault(); return; }
+    if (p) p.form.elements.position_move.value = move ? "1" : "";
   });
 
   // (#152: the service worker, the offline probe and banner live in _checklist_offline.html)
