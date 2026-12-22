@@ -490,7 +490,7 @@ class ItemsPageTest(TestCase):
             self.assertNotIn("?item=", h)
             self.assertNotIn(">Change</a>", h)
             self.assertNotIn(">Set</a>", h)
-        self.assertNotIn("Detector Position", html3)                              # a type no family takes
+        self.assertNotIn('<td class="k">Detector Position</td>', html3)                              # a type no family takes
 
 
 class MapKeyTest(TestCase):
@@ -1389,3 +1389,85 @@ class GenericPageTest(TestCase):
         post = {"action": "family", "key": "SST", **_post(_form(raw, "SST", many="1"))}
         pv = self._go(api, post, url=EDIT).context["preview"]
         self.assertEqual((pv["parts"], json.loads(pv["raw"])["families"]["SST"]["many"]), (["SST"], True))
+
+
+# ---- the way to a position (#256) -----------------------------------------------
+
+CHILD, MID, SHIP = f"{OTHER_T}-00001", f"{OTHER_T}-00002", "D08100900001-00001"
+
+
+class RouteTest(TestCase):
+    """An item without a Detector Position follows the item it is inside
+    (Chao 2026-12-22); a cable's ends are where its devices are. The page
+    is given what the who-is-where table knows and the address to ask for
+    the rest — its first render reads nothing for it."""
+
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_user("w", "w@w.io", "pw"))
+        positions.cache("dev", DET, _generic(), "img1")
+        positions.place("dev", DET, BOX1, P1)
+
+    def _get(self, url, up=None, api=None):
+        api, up = api or _items_api(), up or {}
+        api.get_container.side_effect = lambda p: {"data": [] if p not in up else [
+            {"operation": "mount", "created": "2026-07-01", "functional_position": "Slot 1",
+             "container": {"part_id": up[p], "component_type": {"name": "A type"}}}]}
+        m1, m2 = _mocked(api)
+        with m1, m2, mock.patch("explore.views.curation.is_shipping_type", side_effect=lambda inst, t: SHIP.startswith(t)):
+            return self.client.get(url), api
+
+    def test_a_child_is_where_its_parent_is(self):
+        resp, api = self._get(f"/hw/dev/part/{CHILD}/", {CHILD: BOX1})
+        self.assertEqual(resp.context["route"], {"cable": False, "lines": [{
+            "end": "", "typed": "", "up": "", "at": {"name": P1, "url": f"{PAGE}?pos={P1}", "map": ""},
+            "chain": [{"part_id": BOX1, "type_name": "A type", "url": f"/hw/dev/part/{BOX1}/"}]}]})
+        html = resp.content.decode()
+        self.assertIn('id="pd-route-data"', html)
+        self.assertIn('<tr hidden><td class="k">Detector Position</td>', html)   # shown by the script, a position being found
+        self.assertEqual([c.args[0] for c in api.get_container.call_args_list], [CHILD])   # the page's own read, no other
+        # a position the map draws has the way to it
+        positions.place("dev", DET, BOX1, G1)
+        at = self._get(f"/hw/dev/part/{CHILD}/", {CHILD: BOX1})[0].context["route"]["lines"][0]["at"]
+        self.assertEqual(at["map"], f"/hw/dev/installation/{DET}/map/?pos={G1}")
+
+    def test_a_parent_without_one_is_asked_about_after_the_page(self):
+        up = {CHILD: MID, MID: BOX1, BOX1: SHIP}
+        line = self._get(f"/hw/dev/part/{CHILD}/", up)[0].context["route"]["lines"][0]
+        self.assertEqual((line["at"], line["up"]), (None, f"/hw/dev/ancestors/{MID}/"))
+        chain = self._get(line["up"], up)[0].json()["ancestors"]
+        self.assertEqual([(c["part_id"], c["at"] and c["at"]["name"], c["stop"]) for c in chain],
+                         [(BOX1, P1, False), (SHIP, None, True)])   # a shipping box is no place in the detector
+
+    def test_no_way_for_an_item_with_a_position_without_a_parent_or_in_a_box(self):
+        resp, _ = self._get(f"/hw/dev/part/{BOX1}/", {BOX1: BOX2}, _items_api({BOX1: {positions.KEY: P1}}))
+        self.assertIsNone(resp.context["route"])
+        self.assertNotIn('id="pd-route', resp.content.decode())
+        resp, _ = self._get(f"/hw/dev/part/{CHILD}/")
+        self.assertIsNone(resp.context["route"])
+        self.assertNotIn('<td class="k">Detector Position</td>', resp.content.decode())
+        self.assertIsNone(self._get(f"/hw/dev/part/{CHILD}/", {CHILD: SHIP})[0].context["route"])
+        # an item of a family's type has its row, a dash until a position is found above it
+        html = self._get(f"/hw/dev/part/{BOX2}/", {BOX2: MID})[0].content.decode()
+        self.assertIn('<tr><td class="k">Detector Position</td>', html)
+        self.assertIn('<div id="pd-route">&mdash;</div>', html)
+
+    def test_a_cable_has_a_line_per_connection(self):
+        from explore import cabling
+        api = _items_api({CHILD: {cabling.LOCATION_KEY: "Rack 3"}})
+        records = api.get_component.side_effect
+        api.get_component.side_effect = lambda pid: {"data": {**records(pid)["data"], "category": "cable" if pid == CABLE1 else "generic"}}
+        api.get_component_type.return_value = {"data": {"connectors": {"A:1": None, "B:1": None, "B:2": None}}}
+        api.get_subcomponents.side_effect = lambda pid: {"data": [] if pid != CABLE1 else [
+            {"part_id": f"{BOX1}.Flange 1", "operation": "mount", "type_name": "CE box", "cable_connector": "A:1"},
+            {"part_id": f"{CHILD}.Port 2", "operation": "mount", "type_name": "A device", "cable_connector": "B:1"}]}
+        resp, api = self._get(f"/hw/dev/part/{CABLE1}/", api=api)
+        route = resp.context["route"]
+        self.assertTrue(route["cable"])
+        self.assertEqual([(ln["end"], ln["chain"][0]["part_id"], ln["at"] and ln["at"]["name"], ln["typed"], ln["up"]) for ln in route["lines"]],
+                         [("A:1", BOX1, P1, "", ""), ("B:1", CHILD, None, "Rack 3", f"/hw/dev/ancestors/{CHILD}/")])
+        self.assertIn("<h2>Detector Positions</h2>", resp.content.decode())
+        # a cable connected to nothing has no card
+        api.get_subcomponents.side_effect = lambda pid: {"data": []}
+        resp, _ = self._get(f"/hw/dev/part/{CABLE1}/", api=api)
+        self.assertIsNone(resp.context["route"])
+        self.assertNotIn("<h2>Detector Positions</h2>", resp.content.decode())

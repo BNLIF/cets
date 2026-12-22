@@ -4593,6 +4593,51 @@ def explore_test_data_view(request, part_id, test_type_id):
     return HttpResponse(body, content_type="text/plain; charset=utf-8")
 
 
+def _positions_at(request, inst, part_ids) -> dict:
+    """#256: ``{part id: {"name", "url", "map"}}`` for those of ``part_ids`` at a Detector Position by the who-is-where
+    table's word — no HWDB call. ``url`` opens the Detector Positions page at the position; ``map`` the 3D map, for a
+    family the map draws ("" otherwise)."""
+    out, cats = {}, {}
+    for pid, (detector, name) in positions.where(inst, part_ids).items():
+        if detector not in cats:
+            cats[detector] = positions.cached(inst, detector)
+        key, _, err = positions.parse(cats[detector], name) if cats[detector] else ("", {}, "no catalogue")
+        q = "?" + urlencode({"pos": name})
+        out[pid] = {"name": name, "url": _rev(request, "explore:installation_positions", args=[detector]) + q,
+                    "map": _rev(request, "explore:installation_map", args=[detector]) + q
+                           if not err and key in installation.MAP_FAMILIES else ""}
+    return out
+
+
+def _position_route(request, inst, detail, parent) -> dict | None:
+    """#256: the way from an item to a Detector Position, for its page to draw — Chao 2026-12-22: "the daught items'
+    detector position follow their parent". ``lines``, each walking outwards from the item: ``chain`` the items passed
+    (nearest first), ``at`` the position reached (``_positions_at``), ``up`` the address that says what is above the
+    last of the chain — asked for by the page after it is up, where the table has no position for it. Nothing is read
+    here.
+
+    An item without a position of its own has one line, from its ``parent`` (``{"part_id", "type_name"}``); none when
+    it has a position, no parent, or the parent is a shipping box, which is no place in the detector. A cable has a
+    line per connection: ``end`` its END : connector, the chain starting at the device there, ``typed`` the device's
+    typed Device location (#229) — shown for a device no position is found for."""
+    if detail["is_cable"]:
+        ends = [(c["slot"] or "", c["m"]) for c in detail["connections"] if c["m"] and c["m"].get("part_id")]
+    elif (detail["detector_position"] or not parent
+          or curation.is_shipping_type(inst, parent["part_id"].rsplit("-", 1)[0])):
+        return None
+    else:
+        ends = [("", parent)]
+    if not ends:
+        return None
+    at = _positions_at(request, inst, [m["part_id"] for _, m in ends])
+    return {"cable": detail["is_cable"], "lines": [
+        {"end": end, "at": at.get(m["part_id"]), "typed": m.get("device_location") or "",
+         "chain": [{"part_id": m["part_id"], "type_name": m.get("type_name") or "",
+                    "url": _rev(request, "explore:part", args=[m["part_id"]])}],
+         "up": "" if m["part_id"] in at else _rev(request, "explore:ancestors", args=[m["part_id"]])}
+        for end, m in ends]}
+
+
 @login_not_required
 @fnal_login_required
 def explore_part_view(request, part_id):
@@ -4797,6 +4842,8 @@ def explore_part_view(request, part_id):
             part_id=part_id, part_type_id=ptid),
         "detail": detail,
         "positions_url": positions_url,
+        "route": _position_route(request, inst, detail, detail["container"]
+                                 or ({"part_id": mirror_parent} if mirror_parent else None)),   # #256
         "label_url": positions_url, **_label_sheets(),   # #250: the position's label
         "is_shipping": is_shipping,
         "other_attachments": other_attachments,
@@ -11019,7 +11066,9 @@ def explore_ancestors_view(request, part_id):
     2026-12-01) — the part page asks for those above its item's parent after
     it has rendered, so the chain costs the page no time: one ``/container``
     read per level (``parts.ancestors``). A cable type, by the mirror's word,
-    ends the chain. FNAL-gated."""
+    ends the chain. Each says the Detector Position it is at (``at``) and
+    whether a walk up to a position ends at it (``stop``) — the item page's
+    way to a position (#256). FNAL-gated."""
     try:
         bearer = mint_for(request)
     except FnalLinkRequired:
@@ -11036,8 +11085,14 @@ def explore_ancestors_view(request, part_id):
     except Exception:
         logger.exception("explore_ancestors_view(%s) crashed", part_id)
         return JsonResponse({"error": "fetch_failed"}, status=502)
+    # #256: which of them is at a Detector Position (the who-is-where table's word, no read), and where a walk up to
+    # one ends: at a cable, and at a shipping box — neither is a place in the detector
+    at = _positions_at(request, inst, [c["part_id"] for c in chain])
     for c in chain:
+        ptid = c["part_id"].rsplit("-", 1)[0]
         c["url"] = _rev(request, "explore:part", args=[c["part_id"]])
+        c["at"] = at.get(c["part_id"])
+        c["stop"] = ptid in cables or curation.is_shipping_type(inst, ptid)
     return JsonResponse({"ancestors": chain})
 
 

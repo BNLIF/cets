@@ -641,6 +641,15 @@ def position_of(comp: dict) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def where(inst: str, part_ids) -> dict[str, tuple[str, str]]:
+    """``{part id: (detector, position)}`` for those of ``part_ids`` the
+    who-is-where table has (#256) — the table's word, no HWDB call: what
+    was placed in the Explorer or read by a refresh."""
+    return {pid: (detector, name) for pid, detector, name in
+            DetectorPositionItem.for_instance(inst).filter(part_id__in=list(part_ids))
+            .order_by("-detector").values_list("part_id", "detector", "position")}
+
+
 def held(api, part_type_id: str) -> list[tuple[str, str]]:
     """``[(part id, position)]`` — the type's items whose Specs name a
     position, off its live listing, a page of 500 a call. Raises what the

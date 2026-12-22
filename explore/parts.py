@@ -224,7 +224,8 @@ def assembly_children(api, parent_pid: str) -> list[dict]:
     The manifest (``/subcomponents``) gives id / type / position; the per-child
     component record adds ``status``. The fetch is best-effort and capped
     (``_STATUS_FETCH_CAP``) — a child whose record fails or is skipped just
-    renders with no status (``None``).
+    renders with no status (``None``). The same record's typed Device
+    location (#229) is kept as ``device_location`` ("" for none).
 
     ``leaf`` (Anselmo 2026-12-01: a dot, not a triangle, on an item with no
     subcomponents): a child whose TYPE defines none can never hold any, so
@@ -232,16 +233,19 @@ def assembly_children(api, parent_pid: str) -> list[dict]:
     read per distinct child type, none per item. A child whose type does
     define some may still hold none; that is only known by reading it, so
     its row stays expandable. A type that cannot be read counts as unknown."""
+    from .cabling import location_of   # cabling imports this module
     kids = current_manifest(_safe_data("subcomponents", lambda: api.get_subcomponents(parent_pid)))
     for i, k in enumerate(kids):
-        status = None
+        status, typed = None, ""
         if k.get("part_id") and i < _STATUS_FETCH_CAP:
             try:
-                status = normalize_status(
-                    (api.get_component(k["part_id"]).get("data") or {}).get("status"))
+                record = api.get_component(k["part_id"]).get("data") or {}
+                status = normalize_status(record.get("status"))
+                typed = location_of(record)
             except Exception as e:
                 logger.warning("assembly: status for %s failed: %s", k["part_id"], e)
         k["status"] = status
+        k["device_location"] = typed   # #256: the record is read for the status; its typed Device location (#229) comes with it
     types = fetch_map(api, lambda c, t: c.get_component_type(t).get("data"),
                       [k["part_id"].rsplit("-", 1)[0] for k in kids if k.get("part_id") and not k.get("connection")])
     for k in kids:
