@@ -2,7 +2,7 @@
 {% block title %}Subcomponent tree · {{ part_type_id }} · HWDB Explorer{% endblock %}
 
 {% block content %}
-{# Anselmo 2026-12-01: what a component type is made of, to the bottom — a row per group of subcomponents taking the same type, under it that type's own groups. Context: rows = views._type_tree_rows(...). The fold is the status table's. #}
+{# Anselmo 2026-12-01: what a component type is made of, to the bottom — a row per group of subcomponents taking the same type, under it that type's own groups. Context: rows = views._type_tree_rows(...). The fold is the status table's. #255: a cable row opens to what its ENDs plug into, a level a click — the rows are _type_tree_rows.html's #}
 <style>
   .es-page { padding: 22px 30px 56px; max-width: 1280px; }
   .es-crumbs { font-size: 13px; color: var(--dim); margin-bottom: 14px; }
@@ -21,6 +21,10 @@
   .rs-table td.cl-const.tt-names { font-size: 12.5px; line-height: 1.5; min-width: 220px; white-space: normal; }   /* the shared sheet, included below, has td.cl-const nowrap */
   .rs-table td.tt-names summary { cursor: pointer; }
   .rs-table .ps-none { color: var(--faint); }
+  /* #255: past a cable — a ▸ whose rows are still to be fetched, and the mark of a device type an END plugs into */
+  .rs-table .ps-tog.tt-load::before { content: "\25B8"; }
+  .rs-table .ps-tog.tt-load.rs-busy::before { content: "\00B7\00B7\00B7"; letter-spacing: -1px; }
+  .rs-table .tt-arrow { color: var(--faint); margin-right: 4px; }
 </style>
 {% include "explore/_checklist_style.html" %}
 
@@ -39,18 +43,31 @@
   <div class="tbl-scroll"><table class="cl-table cl-gridlines ps-table rs-table" data-table="tt:{{ part_type_id }}">
     <thead><tr><th>Component type</th><th>Type ID</th><th title="How many its parent holds">Each</th><th title="How many one {{ type_name }} holds">Total</th><th>Subcomponent names</th></tr></thead>
     <tbody>
-    {% for r in rows %}<tr data-level="{{ r.level }}" data-t="{{ r.key }}">
-      <th scope="row" class="cl-rowlab"{% if r.level %} style="padding-left:{% widthratio r.level 1 18 %}px;"{% endif %}>{% if r.has_children %}<button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button>{% else %}<span class="ps-tog ps-tog-none"></span>{% endif %}{% if r.alt %}<span class="tt-or">or</span>{% endif %}{% if r.url %}<a href="{{ r.url }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% if r.note and r.level %}<span class="tt-note">{{ r.note }}</span>{% endif %}</th>
-      <td class="cl-const mono">{{ r.tid }}</td>
-      {% if not r.level %}<td class="cl-const" colspan="3"></td>
-      {% elif r.alt %}<td class="cl-const ps-none" colspan="3">the same {{ r.n }}</td>
-      {% else %}<td class="cl-const tt-num">× {{ r.n }}</td>
-      <td class="cl-const tt-num">{{ r.total }}</td>
-      <td class="cl-const tt-names">{% if r.names|length > 8 %}<details><summary>{{ r.names.0 }} … {{ r.names|last }}</summary>{{ r.names|join:" · " }}</details>{% else %}{{ r.names|join:" · " }}{% endif %}</td>{% endif %}
-    </tr>{% endfor %}
+    {% include "explore/_type_tree_rows.html" %}
     </tbody>
   </table></div>
   {% include "explore/_production_tree_script.html" %}
+  <script>
+  // #255: a ▸ past a cable fetches its rows once and puts them under its row; from then on it folds them like any other
+  (function () {
+    var tbl = document.querySelector("table[data-table='tt:{{ part_type_id }}']");
+    tbl.addEventListener("click", function (e) {
+      var b = e.target.closest(".tt-load"); if (!b || b.classList.contains("rs-busy")) return;
+      var tr = b.closest("tr");
+      b.classList.add("rs-busy");
+      fetch("?" + b.dataset.load + "=" + encodeURIComponent(tr.dataset.tid) + "&level=" + (+tr.dataset.level + 1) +
+            "&path=" + encodeURIComponent(tr.dataset.path) + "&key=" + encodeURIComponent(tr.dataset.t), {headers: {"X-Requested-With": "fetch"}})
+        .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+        .then(function (html) {
+          var tmp = document.createElement("tbody"); tmp.innerHTML = html.trim();
+          if (!tmp.children.length) { var s = document.createElement("span"); s.className = "ps-tog ps-tog-none"; b.replaceWith(s); return; }
+          tr.after.apply(tr, Array.prototype.slice.call(tmp.children));
+          b.classList.remove("tt-load", "rs-busy"); b.setAttribute("aria-expanded", "true"); b.title = "Fold its rows";
+        })
+        .catch(function () { b.classList.remove("rs-busy"); b.title = "Could not be read — try again"; });
+    });
+  })();
+  </script>
   {% endif %}
 </div>
 {% endblock %}

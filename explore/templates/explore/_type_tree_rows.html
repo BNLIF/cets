@@ -1,0 +1,12 @@
+{# One row of a type's subcomponent tree and those a ▸ fetches (#255). Context: rows = views._type_tree_rows(...) or _type_tree_plugs(...). A row is a group of subcomponents taking a type; past a cable, an END of the cable (kind end) and a device type it plugs into (kind plug, ↔) — connections, so no counts. A ▸ still to be fetched is a tt-load button: what to ask for (plugs / node), with the row's type, branch and key. #}
+{% for r in rows %}<tr data-level="{{ r.level }}" data-t="{{ r.key }}"{% if r.plugs or r.load %} data-tid="{{ r.tid }}" data-path="{{ r.path }}"{% endif %}>
+  <th scope="row" class="cl-rowlab"{% if r.level %} style="padding-left:{% widthratio r.level 1 18 %}px;"{% endif %}>{% if r.has_children %}<button type="button" class="ps-tog" aria-expanded="true" title="Fold its rows"></button>{% elif r.plugs %}<button type="button" class="ps-tog tt-load" data-load="plugs" title="What its ENDs are plugged into — from this type’s connected cables"></button>{% elif r.load %}<button type="button" class="ps-tog tt-load" data-load="node" title="Its subcomponents"></button>{% else %}<span class="ps-tog ps-tog-none"></span>{% endif %}{% if r.alt %}<span class="tt-or">or</span>{% endif %}{% if r.kind == "plug" %}<span class="tt-arrow" aria-hidden="true">&#8596;</span>{% endif %}{% if r.url %}<a href="{{ r.url }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% if r.note and r.level %}<span class="tt-note">{{ r.note }}{% if r.note == "cable" and not r.plugs %} · no connection known{% endif %}</span>{% endif %}</th>
+  <td class="cl-const mono">{{ r.tid }}</td>
+  {% if not r.level or r.kind == "end" %}<td class="cl-const" colspan="3"></td>
+  {% elif r.kind == "plug" %}<td class="cl-const" colspan="2"></td>
+  <td class="cl-const tt-names">{% if r.names %}at {{ r.names|join:" · " }}{% endif %}</td>
+  {% elif r.alt %}<td class="cl-const ps-none" colspan="3">the same {{ r.n }}</td>
+  {% else %}<td class="cl-const tt-num">× {{ r.n }}</td>
+  <td class="cl-const tt-num">{{ r.total }}</td>
+  <td class="cl-const tt-names">{% if r.names|length > 8 %}<details><summary>{{ r.names.0 }} … {{ r.names|last }}</summary>{{ r.names|join:" · " }}</details>{% else %}{{ r.names|join:" · " }}{% endif %}</td>{% endif %}
+</tr>{% endfor %}

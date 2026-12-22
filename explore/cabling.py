@@ -173,6 +173,13 @@ def end_types(inst: str, leaf) -> list[dict]:
             for end in order if end in found]
 
 
+def connected_types(inst: str, type_ids) -> set[str]:
+    """Those of the cable types with a connection in the mirror — the ones
+    ``end_types`` has something to say about. One query, no HWDB read."""
+    return {t for t, links in (HwdbComponentEvent.for_instance(inst).filter(part_type_id__in=list(type_ids))
+                               .exclude(cable_links=None).values_list("part_type_id", "cable_links")) if links}
+
+
 def _tray(inst: str, container, device) -> dict | None:
     """A cable's bundle / tray from its current container; not the device
     itself, and not a shipping box — a cable still recorded in the box it

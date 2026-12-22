@@ -125,3 +125,79 @@ class TypeTreeViewTest(TestCase):
         with m1, m2:
             resp = self.client.get(f"/hw/dev/type/{GONE}/subcomponents/")
         self.assertEqual(resp.status_code, 302)
+
+
+class PastACableTest(TestCase):
+    """#255 (Hajime 2026-12-04): the tree goes on past a cable — its row
+    opens to what its ENDs plug into (the mirrored connections), a device
+    type there opens to its own subcomponents, and a type already on the
+    branch ends it. A level a click; the first load reads what it did."""
+
+    setUp, _rows = TypeTreeViewTest.setUp, TypeTreeViewTest._rows
+
+    def _connect(self):
+        from explore.models import HwdbComponentEvent as C
+        H.objects.create(instance="dev", level=H.LEVEL_TYPE, system_id=1, system_name="Sys", subsystem_id=1,
+                         subsystem_name="Sub", name="Bias cable", part_type_id=CABLE, category="cable",
+                         cable_ends=[{"name": "END1", "connectors": 1}, {"name": "END2", "connectors": 1}])
+        for n, far in enumerate((BOX, ALT), 1):
+            C.objects.create(instance="dev", part_type_id=CABLE, part_id=f"{CABLE}-0000{n}", cable_links=[
+                {"via": "END1:1", "part_id": f"{CRU}-00001", "position": "Cable A", "type_name": "CRU"},
+                {"via": "END2:1", "part_id": f"{far}-0000{n}", "position": f"Port {n}", "type_name": "far"}])
+
+    def _more(self, query, api=None):
+        api = api or _api()
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            return self.client.get(PAGE, query), api
+
+    def test_a_cable_row_opens_only_with_a_connection_known(self):
+        resp, _ = self._rows()
+        cable = next(r for r in resp.context["rows"] if r["tid"] == CABLE)
+        self.assertFalse(cable["plugs"])
+        self.assertIn("cable · no connection known", resp.content.decode())
+        self.assertNotIn('data-load="plugs"', resp.content.decode())
+        self._connect()
+        resp, api = self._rows()
+        cable = next(r for r in resp.context["rows"] if r["tid"] == CABLE)
+        self.assertEqual((cable["plugs"], cable["path"], cable["has_children"]), (True, CRU, False))
+        self.assertIn(f'data-tid="{CABLE}" data-path="{CRU}"', resp.content.decode())
+        self.assertIn('data-load="plugs"', resp.content.decode())
+        self.assertEqual(len(api.get_component_type.call_args_list), 8)   # the first load reads what it did: a record per type
+
+    def test_its_ends_and_the_device_types_they_plug_into(self):
+        self._connect()
+        resp, api = self._more({"plugs": CABLE, "level": 2, "path": CRU, "key": "k"})
+        api.get_component_type.assert_not_called()                         # the mirror alone
+        rows = resp.context["rows"]
+        self.assertEqual([(r["level"], r["kind"], r["name"], r["tid"], r["note"], r.get("load"), r.get("alt")) for r in rows], [
+            (2, "end", "END1", "", "END · plugs into", None, None),
+            (3, "plug", "Charge readout unit", CRU, "this type again", False, False),   # the type the branch came from
+            (2, "end", "END2", "", "END · plugs into one of", None, None),
+            (3, "plug", "far", BOX, "", True, False),
+            (3, "plug", "far", ALT, "", True, True)])
+        self.assertEqual((rows[3]["names"], rows[3]["path"], rows[3]["key"]), (["Port 1"], f"{CRU},{CABLE}", f"k/end:END2/{BOX}"))
+        html = resp.content.decode()
+        self.assertNotIn("<html", html)                                   # rows alone
+        self.assertEqual(html.count('data-load="node"'), 2)
+        self.assertIn("at Port 1", html)
+        self.assertNotIn("×", html)                                       # connections: no counts
+
+    def test_a_device_type_past_the_cable_opens_to_its_own_subcomponents(self):
+        resp, api = self._more({"node": BOX, "level": 4, "path": f"{CRU},{CABLE}", "key": "k"})
+        rows = {(r["level"], r["tid"]): r for r in resp.context["rows"]}
+        self.assertEqual(min(r["level"] for r in resp.context["rows"]), 4)   # the rows below the type alone
+        femb = rows[(4, FEMB)]
+        self.assertEqual((femb["n"], femb["total"], femb["key"]), (1, "", f"k/{FEMB}/FEMB"))   # how many its parent holds; no total past a cable
+        self.assertEqual((rows[(5, ASIC)]["n"], rows[(5, ASIC)]["total"]), (10, ""))
+        self.assertEqual(rows[(6, FEMB)]["note"], "this type again")
+        self.assertNotIn(CRU, [c.args[0] for c in api.get_component_type.call_args_list])   # only what is under the type
+        # the repeat holds across the cable: a type of the branch above it is not followed again
+        resp, _ = self._more({"node": BOX, "level": 4, "path": f"{CRU},{CABLE},{FEMB}", "key": "k"})
+        self.assertEqual(next(r for r in resp.context["rows"] if r["tid"] == FEMB)["note"], "this type again")
+
+    def test_what_cannot_be_fetched(self):
+        self.assertEqual(self._more({"node": "nope"})[0].status_code, 400)
+        self.assertEqual(self._more({"node": GONE, "level": 2})[0].status_code, 502)        # its record could not be read
+        self.assertEqual(self._more({"plugs": CABLE, "level": 2})[0].context["rows"], [])   # nothing connected
+        self.assertEqual(self._more({"node": ASIC, "level": 2})[0].context["rows"], [])     # a type without subcomponents

@@ -3157,7 +3157,7 @@ def explore_part_tree_view(request, part_id):
 _TYPE_TREE_TYPES, _TYPE_TREE_DEPTH = 200, 12
 
 
-def _type_tree_rows(request, api, inst, root: str) -> list[dict] | None:
+def _type_tree_rows(request, api, inst, root: str, under: dict | None = None) -> list[dict] | None:
     """The rows of a type's subcomponent tree: the type, then under it one
     row per group of subcomponents taking the same type (``n`` of them, their
     names listed), each followed by that type's own groups, to the bottom.
@@ -3166,7 +3166,16 @@ def _type_tree_rows(request, api, inst, root: str) -> list[dict] | None:
     types (#210) is a row per type, those after the first ``alt``. One type
     record read per distinct type, a level at a time; a cable type is a leaf
     (its connectors name what it plugs into, not what it is made of), and so
-    is a type already on its own branch. None when the root cannot be read."""
+    is a type already on its own branch. None when the root cannot be read.
+
+    #255 (Hajime 2026-12-04: "could we not stop tracing at a cable, but stops
+    whenever it sees a repeated type?"): a cable row whose type has a
+    connection in the mirror ``plugs`` — its ▸ fetches ``_type_tree_plugs``;
+    it carries its branch (``path``) for that. ``under`` is the other fetch,
+    of a device type's row past a cable — ``{"level", "path", "key"}``: the
+    rows below ``root`` alone, from that level, with the branch so far, and
+    no ``total``: one item of the page's type does not hold what a cable
+    leads to."""
     records: dict = {}
     frontier = [root]
     for _ in range(_TYPE_TREE_DEPTH + 1):
@@ -3190,9 +3199,10 @@ def _type_tree_rows(request, api, inst, root: str) -> list[dict] | None:
         rec = records.get(tid) or {}
         return rec.get("category") != "cable" and bool(rec.get("connectors"))
 
-    rows = [{"level": 0, "key": root, "tid": root, "name": name_of(root), "url": f"{home}?node={root}",
-             "has_children": holds(root),
-             "note": "a cable type — its connectors are on its own page" if records[root].get("category") == "cable" else ""}]
+    rows = [] if under else [
+        {"level": 0, "key": root, "tid": root, "name": name_of(root), "url": f"{home}?node={root}",
+         "has_children": holds(root),
+         "note": "a cable type — its connectors are on its own page" if records[root].get("category") == "cable" else ""}]
 
     def walk(tid, level, total, path, key):
         for g in parts.subcomponent_groups(records[tid].get("connectors")):
@@ -3207,13 +3217,40 @@ def _type_tree_rows(request, api, inst, root: str) -> list[dict] | None:
                 deeper = not note and holds(t)
                 rows.append({"level": level, "key": f"{key}/{t}/{g['names'][0]}", "tid": t,
                              "name": name_of(t) if t else "—", "url": f"{home}?node={t}" if t else "",
-                             "n": n, "total": total * n, "names": g["names"], "alt": i > 0,
-                             "has_children": deeper, "note": note})
+                             "n": n, "total": "" if total is None else total * n, "names": g["names"], "alt": i > 0,
+                             "has_children": deeper, "note": note, "path": ",".join(sorted(path))})
                 if deeper:
-                    walk(t, level + 1, total * n, path | {t}, rows[-1]["key"])
+                    walk(t, level + 1, None if total is None else total * n, path | {t}, rows[-1]["key"])
 
     if holds(root):
-        walk(root, 1, 1, {root}, root)
+        if under:
+            walk(root, under["level"], None, under["path"] | {root}, under["key"])
+        else:
+            walk(root, 1, 1, {root}, root)
+    linked = cabling.connected_types(inst, {r["tid"] for r in rows if r["note"] == "cable"})
+    for r in rows:
+        r["plugs"] = r["note"] == "cable" and r["tid"] in linked
+    return rows
+
+
+def _type_tree_plugs(request, inst, cable: str, level: int, path: set, key: str) -> list[dict]:
+    """#255: the rows under a cable type's row — what its ENDs plug into, off the mirrored connections of its cables
+    (``cabling.end_types``; no HWDB read): a row per END, under it a row per device type cables of the type are
+    connected to there, those after the first ``alt``, the device's positions used as its names. A device type opens
+    to its own subcomponents (``load``) unless it is on the branch already — "this type again", as everywhere in the
+    tree, so a cable leads back to the type it came from and no further. Connections: no counts."""
+    leaf = HierarchyNode.for_instance(inst).filter(level=HierarchyNode.LEVEL_TYPE, part_type_id=cable).first()
+    home, rows = _rev(request, "explore:home"), []
+    for e in cabling.end_types(inst, leaf) if leaf else []:
+        end_key = f"{key}/end:{e['end']}"
+        rows.append({"level": level, "key": end_key, "kind": "end", "tid": "", "name": e["end"] or "No END named", "url": "",
+                     "has_children": True, "note": "END · plugs into" + (" one of" if len(e["types"]) > 1 else "")})
+        for i, t in enumerate(e["types"]):
+            tid = t["part_type_id"]
+            rows.append({"level": level + 1, "key": f"{end_key}/{tid}", "kind": "plug", "tid": tid, "name": t["name"],
+                         "url": f"{home}?node={tid}", "names": t["positions"], "alt": i > 0,
+                         "note": "this type again" if tid in path else "", "load": tid not in path,
+                         "path": ",".join(sorted(path | {cable}))})
     return rows
 
 
@@ -3224,7 +3261,11 @@ def explore_type_tree_view(request, part_type_id):
     its subcomponents, theirs, and so on — for any type and for everyone
     (the Subcomponents page lists one level and is the administrators'
     editor; Linked parts is one item's). The types' definitions only, no
-    items read: see ``_type_tree_rows``."""
+    items read: see ``_type_tree_rows``. #255: past a cable a level a click,
+    as rows alone — ``?plugs=<cable type>`` what its ENDs plug into (the
+    mirror), ``?node=<type>`` a device type's own subcomponents (its
+    records read then); with ``level``, ``path`` (the branch's types) and
+    ``key`` (the row's)."""
     inst = instance_of(request)
     try:
         bearer = mint_for(request)
@@ -3236,6 +3277,21 @@ def explore_type_tree_view(request, part_type_id):
         messages.error(request, FNAL_UNAVAILABLE)
         return redirect(_rev(request, "explore:home"))
     api = FnalDbApiClient(settings.HWDB_PROFILES[inst]["api"], bearer)
+    more = (request.GET.get("plugs") or request.GET.get("node") or "").strip().upper()
+    if more:
+        try:
+            level = max(1, min(int(request.GET.get("level") or 1), 60))
+        except ValueError:
+            level = 1
+        path = {t for t in (request.GET.get("path") or "").upper().split(",") if _PTID_RX.match(t)}
+        key = (request.GET.get("key") or "")[:1500]
+        if not _PTID_RX.match(more):
+            return HttpResponseBadRequest("not a type id")
+        rows = (_type_tree_plugs(request, inst, more, level, path, key) if request.GET.get("plugs")
+                else _type_tree_rows(request, api, inst, more, {"level": level, "path": path, "key": key}))
+        if rows is None:
+            return HttpResponse(status=502)
+        return render(request, "explore/_type_tree_rows.html", {"rows": rows})
     rows = _type_tree_rows(request, api, inst, part_type_id)
     if rows is None:
         messages.error(request, f"Couldn’t read {part_type_id} from HWDB.")
