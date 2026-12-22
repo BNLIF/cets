@@ -1,0 +1,29 @@
+{% extends 'explore/base.html' %}
+{% load static %}
+{% block title %}{{ walk.title }} · Walkthroughs{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{% static 'explore/walkthrough.css' %}">
+<div class="wk" id="wk-page">
+  <div class="wk-head">
+    <div class="wk-crumbs"><a href="{% url 'explore:walkthroughs' %}">Walkthroughs</a><span>›</span><h1>{{ walk.title }}</h1></div>
+    <nav id="wk-chapters" aria-label="Parts"></nav>
+  </div>
+  <section class="wk-say" id="wk-say" aria-live="polite"><h2 id="wk-title"></h2><p id="wk-text"></p></section>
+  <section class="wk-stage" id="wk-stage" aria-label="Picture of the page">
+    <div class="wk-win" id="wk-win" tabindex="0"><div class="wk-sheet" id="wk-sheet">
+      <img id="wk-pic" alt=""><div id="wk-mark" hidden></div><button id="wk-hot" type="button" hidden></button>
+    </div></div>
+    <div id="wk-ring"></div>
+    <svg id="wk-cur" viewBox="0 0 26 32" aria-hidden="true" hidden><path d="M3 2v23l6-5 4 9 4-2-4-9h8z" fill="#1c1812" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>
+    <button id="wk-more" type="button" hidden>Show where to click</button>
+  </section>
+  <div class="wk-foot">
+    <button id="wk-back" type="button">Back</button><button id="wk-next" type="button">Next</button>
+    <button id="wk-play" type="button">Play</button><button id="wk-all" type="button">Play all</button>
+    <span id="wk-n"></span><small>Example data. Nothing here is written to HWDB.</small>
+  </div>
+</div>
+{{ walk|json_script:"walk" }}
+<script src="{% static 'explore/walkthrough.js' %}"></script>
+{% endblock %}

@@ -1,0 +1,61 @@
+/* The walkthroughs' player: the step's words beside or above the picture of the page, the buttons under it. */
+.wk [hidden] { display: none !important; }
+.wk { --top: 60px; box-sizing: border-box; height: calc(100dvh - var(--top)); min-height: 420px; padding: 14px 22px; display: grid; gap: 10px 26px;
+  grid-template: auto minmax(0, 1fr) auto / 280px minmax(0, 1fr); }
+.wk * { box-sizing: border-box; min-width: 0; }
+.wk-head, .wk-foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; }
+.wk-head { justify-content: space-between; }
+.wk-crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 13px; color: var(--faint); }
+.wk-crumbs a { color: var(--accent-ink); text-decoration: none; }
+.wk-crumbs a:hover { text-decoration: underline; }
+.wk-crumbs h1 { font-size: 16px; margin: 0; color: var(--ink); }
+.wk-head nav { display: flex; gap: 4px; }
+.wk-head nav button { font: inherit; font-size: 13.5px; border: 0; background: none; padding: 6px 12px; border-radius: var(--r-sm); color: var(--dim); cursor: pointer; }
+.wk-head nav button:hover { background: var(--surface); }
+.wk-head nav button[aria-current] { background: var(--surface); color: var(--ink); font-weight: 600; }
+.wk-say h2 { font-size: 26px; line-height: 1.15; margin: 10px 0 12px; color: var(--ink); text-wrap: balance; }
+.wk-say p { margin: 0; font-size: 15.5px; line-height: 1.5; color: var(--body); max-width: 68ch; }
+.wk-stage { position: relative; overflow: hidden; border: 1px solid var(--rule-hard); border-radius: var(--r-lg); background: var(--page); box-shadow: 0 8px 26px rgba(59, 42, 16, .14); }
+.wk-win { height: 100%; overflow: auto; overscroll-behavior: contain; }
+.wk-sheet { position: relative; margin: auto; }
+.wk-sheet img { display: block; width: 100%; height: auto; }
+#wk-mark, #wk-hot { position: absolute; border-radius: 8px; }
+#wk-mark { border: 2px dashed var(--accent); pointer-events: none; }
+#wk-hot { padding: 0; border: 3px solid var(--accent); background: rgba(245, 154, 68, .2); cursor: pointer; animation: wk-beat 1.4s infinite; }
+#wk-hot.miss { animation: wk-miss .35s 2; }
+.wk-stage.play #wk-hot { animation: none; }
+@keyframes wk-beat { 0% { box-shadow: 0 0 0 0 rgba(217, 105, 26, .6); } 80%, 100% { box-shadow: 0 0 0 16px rgba(217, 105, 26, 0); } }
+@keyframes wk-miss { 50% { transform: scale(1.18); background: rgba(245, 154, 68, .6); } }
+#wk-cur { position: absolute; left: 0; top: 0; width: 30px; height: 37px; pointer-events: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .4)); }
+#wk-ring { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; border: 4px solid #d9691a; pointer-events: none; opacity: 0; }
+#wk-more { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  padding: 10px 20px; border: 1px solid var(--dim); border-radius: 999px; background: var(--page); color: var(--ink); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
+/* quiet, all of them: the accent fill is for writes to HWDB */
+.wk-foot { gap: 8px 10px; }
+.wk-foot button { font: inherit; font-size: 14px; min-height: 38px; padding: 0 16px; cursor: pointer; border: 1px solid var(--rule-hard); border-radius: var(--r-sm); background: var(--page); color: var(--ink); }
+.wk-foot button:hover { background: var(--surface); }
+.wk-foot button:disabled { opacity: .45; cursor: default; }
+.wk #wk-play { min-width: 148px; border-color: var(--dim); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+#wk-play b { padding: 2px 9px; border-radius: var(--r-sm); background: var(--surface-2); font-size: 13px; font-weight: 600; }
+#wk-n { font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.wk-foot small { margin-left: auto; font-size: 12.5px; color: var(--dim); }
+.wk button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 1000px) {
+  .wk { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .wk-say { min-height: 84px; }
+  .wk-say h2 { font-size: 21px; margin: 0 0 4px; }
+}
+@media (max-width: 600px) {
+  .wk { padding: 8px 12px; gap: 8px; }
+  .wk-head nav { width: 100%; justify-content: space-between; }
+  .wk-say { min-height: 118px; }
+  .wk-say h2 { font-size: 19px; }
+  .wk-say p { font-size: 14.5px; line-height: 1.4; }
+  .wk-foot { gap: 6px; }
+  .wk-foot button { padding: 0 11px; }
+  .wk #wk-play { min-width: 138px; gap: 6px; }
+  #wk-play b { padding: 2px 7px; }
+  .wk-foot small { width: 100%; margin: 0; }
+}
+@media (pointer: coarse) { .wk-foot button, .wk-head nav button { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { #wk-hot, #wk-hot.miss { animation: none; } }

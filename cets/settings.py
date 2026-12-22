@@ -281,6 +281,10 @@ OPS_USERS = config("CETS_OPS_USERS", default="", cast=Csv())
 # Empty = nobody is limited.
 PLANS_ONLY_USERS = config("CETS_PLANS_ONLY_USERS", default="", cast=Csv())
 
+# The walkthroughs' recordings (#276): a folder a topic, made by walkthroughs/recorder.py
+# and copied to the server by tools/push_walkthroughs.sh; not in the repository.
+WALKTHROUGH_DIR = config("CETS_WALKTHROUGH_DIR", default=str(BASE_DIR / "tmp" / "walkthroughs"))
+
 # Warnings and errors from every logger go to one rotating file the ops page
 # tails (#194) — gunicorn's own stderr lands in the journal, which the deploy
 # account cannot read on twister. The directory is deployment-specific

@@ -276,7 +276,8 @@ class PagesTest(TestCase):
             html = self.client.get("/hw/issues/").content.decode()
             self.assertRegex(html, r'<button class="eh-nav-item eh-more-btn" type="button" popovertarget="eh-more">More<i></i></button>\s*'
                                    r'<div class="eh-acct eh-more" id="eh-more" popover>\s*<a href="/hw/activities/">Activities</a>\s*'
-                                   r'<a href="/hw/people/">People</a>\s*<hr>\s*<a href="/hw/docs/">Docs</a>\s*</div>')
+                                   r'<a href="/hw/people/">People</a>\s*<hr>\s*<a href="/hw/docs/">Docs</a>\s*'
+                                   r'<a href="/hw/walkthroughs/">Walkthroughs</a>\s*</div>')
             self.assertNotIn('class="eh-nav-item" href="/hw/activities/"', html)            # no longer items of their own
             self.assertEqual(html.count('<a href="/hw/people/">People</a>'), 2)             # More's and the small screens' drawer's: not the account menu's
         self.assertIn('<a href="/hw/dev/people/">People</a>', self.client.get("/hw/dev/issues/").content.decode())

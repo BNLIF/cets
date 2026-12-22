@@ -1,0 +1,40 @@
+{% extends 'explore/base.html' %}
+{% block title %}Walkthroughs · HWDB Explorer{% endblock %}
+
+{% block content %}
+<style>
+  .wl-page { padding: 26px 30px 56px; max-width: 820px; }
+  .wl-page h1 { font-size: 1.5rem; color: var(--ink); margin: 0; letter-spacing: -0.01em; }
+  .wl-page h2 { font-size: 12px; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; margin: 22px 0 8px; }
+  .wl-list { border: 1px solid var(--rule); border-radius: var(--r-lg); background: var(--page); }
+  .wl-row { padding: 12px 15px; border-top: 1px solid var(--rule); }
+  .wl-row:first-child { border-top: 0; }
+  .wl-row > a { font-weight: 600; color: var(--ink); text-decoration: none; }
+  .wl-row > a:hover { text-decoration: underline; }
+  .wl-row p { margin: 2px 0 0; font-size: 13px; color: var(--dim); }
+  .wl-ch { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .wl-ch a { font-size: 12.5px; padding: 3px 11px; border: 1px solid var(--rule); border-radius: 999px;
+    color: var(--accent-ink); text-decoration: none; }
+  .wl-ch a:hover { border-color: var(--rule-hard); background: var(--surface); }
+  @media (max-width: 760px) { .wl-page { padding: 20px 16px 40px; } }
+  @media (pointer: coarse) { .wl-ch a { padding: 9px 14px; } }
+</style>
+
+<div class="wl-page">
+  <h1>Walkthroughs</h1>
+  {% for g in groups %}
+  <h2>{{ g.area }}</h2>
+  <div class="wl-list">
+    {% for t in g.topics %}
+    <div class="wl-row">
+      <a href="{% url 'explore:walkthrough' slug=t.slug %}">{{ t.title }}</a>
+      <p>{{ t.summary }} {{ t.n }} steps.</p>
+      {% if t.chapters %}<div class="wl-ch">{% for c in t.chapters %}<a href="{% url 'explore:walkthrough' slug=t.slug %}#step-{{ c.step }}">{{ c.name }}</a>{% endfor %}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% empty %}
+  <p style="color:var(--dim);">None recorded yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}

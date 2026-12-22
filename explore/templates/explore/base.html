@@ -203,13 +203,14 @@
             <a class="eh-nav-item{% if active_nav == 'shipments' %} active{% endif %}" href="{% url 'explore:shipments' %}">Shipments</a>
             <a class="eh-nav-item{% if active_nav == 'cables' %} active{% endif %}" href="{% url 'explore:cable_dashboard' %}">Cables</a>
             <a class="eh-nav-item{% if active_nav == 'plots' %} active{% endif %}" href="{% url 'explore:plots' %}">Plots</a>
-            {# More (Chao 2026-12-21): Activities, Docs and People under one item of the menu — a popover under it, as the account's is; the item is the current one while a page of the three is shown. The drawer of small screens lists the three as it lists the rest. #}
-            <button class="eh-nav-item eh-more-btn{% if active_nav == 'activities' or active_nav == 'docs' or active_nav == 'people' %} active{% endif %}" type="button" popovertarget="eh-more">More<i></i></button>
+            {# More (Chao 2026-12-21): Activities, Docs, Walkthroughs (#276) and People under one item of the menu — a popover under it, as the account's is; the item is the current one while a page of the four is shown. The drawer of small screens lists the four as it lists the rest. #}
+            <button class="eh-nav-item eh-more-btn{% if active_nav == 'activities' or active_nav == 'docs' or active_nav == 'people' or active_nav == 'walkthroughs' %} active{% endif %}" type="button" popovertarget="eh-more">More<i></i></button>
             <div class="eh-acct eh-more" id="eh-more" popover>
                 <a href="{% url 'explore:activities' %}"{% if active_nav == 'activities' %} aria-current="page"{% endif %}>Activities</a>
                 <a href="{% url 'explore:people' %}"{% if active_nav == 'people' %} aria-current="page"{% endif %}>People</a>
                 <hr>
                 <a href="{% url 'explore:docs' %}"{% if active_nav == 'docs' %} aria-current="page"{% endif %}>Docs</a>
+                <a href="{% url 'explore:walkthroughs' %}"{% if active_nav == 'walkthroughs' %} aria-current="page"{% endif %}>Walkthroughs</a>
             </div>
             {% if is_ops_user %}<a class="eh-nav-item{% if active_nav == 'ops' %} active{% endif %}" href="{% url 'explore:ops' %}">Ops</a>{% endif %}
         </nav>
@@ -271,6 +272,7 @@
                     <a{% if active_nav == 'plots' %} class="active"{% endif %} href="{% url 'explore:plots' %}">Plots</a>
                     <a{% if active_nav == 'activities' %} class="active"{% endif %} href="{% url 'explore:activities' %}">Activities</a>
                     <a{% if active_nav == 'docs' %} class="active"{% endif %} href="{% url 'explore:docs' %}">Docs</a>
+                    <a{% if active_nav == 'walkthroughs' %} class="active"{% endif %} href="{% url 'explore:walkthroughs' %}">Walkthroughs</a>
                     <a{% if active_nav == 'people' %} class="active"{% endif %} href="{% url 'explore:people' %}">People</a>
                     {% if is_ops_user %}<a{% if active_nav == 'ops' %} class="active"{% endif %} href="{% url 'explore:ops' %}">Ops</a>{% endif %}
                 </nav>

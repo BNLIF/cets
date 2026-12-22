@@ -22,7 +22,7 @@ from django.core.paginator import Paginator
 from django.db.models import Count, F, OuterRef, Q, Subquery
 from django.middleware.csrf import get_token
 from django.http import (
-    Http404, HttpResponse, HttpResponseBadRequest, HttpResponseForbidden,
+    FileResponse, Http404, HttpResponse, HttpResponseBadRequest, HttpResponseForbidden,
     JsonResponse,
     StreamingHttpResponse,
 )
@@ -41,7 +41,7 @@ from hwdb.fnal.bearer import FnalLinkRequired, FnalUnavailable, mint_for, verify
 
 from . import (activity, cabling, charts, checklistforms, checklists, curation, events, issues, p6, people,
                execsummary, installation, itemsedit, labels, navigation, ops, parts, plotting, positions, production,
-               scanning, sheetupload, shipdocs, spechistory, watches)
+               scanning, sheetupload, shipdocs, spechistory, walkthroughs, watches)
 from .auth import fnal_login_required, provision_and_login
 from .templatetags.checklist import clmd_block
 from .events import physics_date_field, refresh_component_row, sync_test_events
@@ -11206,6 +11206,40 @@ def explore_ops_sync_errors_view(request):
     now = timezone.now()
     return render(request, "explore/ops_sync_errors.html", {
         "active_nav": "ops", "now": now, "rows": ops.sync_errors(now)})
+
+
+@login_not_required
+@fnal_login_required
+def explore_walkthroughs_view(request):
+    """#276 (Chao 2026-12-22): the playable training's topics, by area —
+    whatever is recorded in ``settings.WALKTHROUGH_DIR``."""
+    return render(request, "explore/walkthroughs.html", {
+        "active_nav": "walkthroughs", "groups": walkthroughs.listing()})
+
+
+@login_not_required
+@fnal_login_required
+def explore_walkthrough_view(request, slug):
+    """One topic's player."""
+    walk = walkthroughs.load(slug)
+    if walk is None:
+        raise Http404("No such walkthrough.")
+    walk["base"] = _rev(request, "explore:walkthrough", args=[slug])
+    return render(request, "explore/walkthrough.html", {"active_nav": "walkthroughs", "walk": walk})
+
+
+@login_not_required
+@fnal_login_required
+def explore_walkthrough_picture_view(request, slug, size, step):
+    """A step's picture. A view and not a static file: those are served
+    without a login (Chao: "only for legit users"). The player's address
+    carries the recording's time, so a browser may keep it."""
+    path = walkthroughs.picture(slug, size, step)
+    if path is None:
+        raise Http404("No such picture.")
+    resp = FileResponse(path.open("rb"), content_type="image/jpeg")
+    resp["Cache-Control"] = "private, max-age=604800"
+    return resp
 
 
 def explore_docs_view(request):
