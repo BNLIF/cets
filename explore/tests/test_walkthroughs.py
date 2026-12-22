@@ -12,7 +12,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 
 
-def record(root, slug, area="Shipping", chapters=("Pack", "Pack", "Ship"), title="Ship a box"):
+def record(root, slug, area="Shipping", chapters=("Pack", "Pack", "Ship"), title="Ship a box", order=50):
     d = Path(root) / slug
     for size in ("laptop", "phone"):
         (d / size).mkdir(parents=True)
@@ -20,7 +20,7 @@ def record(root, slug, area="Shipping", chapters=("Pack", "Pack", "Ship"), title
             (d / size / f"{i}.jpg").write_bytes(b"\xff\xd8" + size.encode())
     frames = [{"mark": None, "hot": [1, 2, 3, 4], "w": 10, "h": 10} for _ in chapters]
     (d / "steps.json").write_text(json.dumps({
-        "title": title, "area": area, "summary": "A box.", "recorded": "2026-12-22T10:00:00+00:00",
+        "title": title, "area": area, "order": order, "summary": "A box.", "recorded": "2026-12-22T10:00:00+00:00",
         "steps": [{"chapter": c, "title": f"Step of {c}", "say": "</script><b>x</b>"} for c in chapters],
         "laptop": frames, "phone": frames}))
 
@@ -53,6 +53,12 @@ class WalkthroughsTest(TestCase):
         self.assertNotIn("find-an-item/#", html)                                        # one part alone: no parts shown
         self.assertNotIn("Half recorded", html)
         self.assertNotIn("Checklists</h2>", html)                                       # an area with nothing recorded
+
+    def test_an_area_keeps_its_topics_order(self):
+        record(self.root, "a", title="Second", order=2)
+        record(self.root, "b", title="First", order=1)
+        html = self.page("/hw/walkthroughs/")
+        self.assertLess(html.index("First"), html.index("Second"))
 
     def test_nothing_recorded(self):
         self.assertIn("None recorded yet.", self.page("/hw/walkthroughs/"))
@@ -87,3 +93,23 @@ class WalkthroughsTest(TestCase):
         menu = html[html.index('id="eh-more"'):]
         self.assertLess(menu.index(">Docs</a>"), menu.index('href="/hw/walkthroughs/" aria-current="page">Walkthroughs</a>'))
         self.assertIn('<a class="active" href="/hw/walkthroughs/">Walkthroughs</a>', html)      # the small screens' drawer
+
+
+class SnapshotNamesTest(TestCase):
+    """The examples fetched from HWDB keep no real person (walkthroughs/snapshot.py)."""
+
+    def test_people_are_replaced_and_the_hardware_is_not(self):
+        from walkthroughs.snapshot import PEOPLE, anonymous
+        got = {"replies": {
+            "components/X-1": {"data": {"creator": {"name": "Pat Realname", "username": "patr"}, "comments": "ask Pat Realname, pat@lab.gov"}},
+            "component-types/X": {"data": {"full_name": "D.Sys.Sub.Other Person", "part_type_id": "X", "comments": "by Other  Person"}},
+            "components/X-1/images": {"data": [{"image_name": "Sheet_patr_1.pdf", "creator": {"name": "Pat Realname"}}]},
+            "roles": {"data": [{"id": 1, "name": "tester", "users": [{"full_name": "Third Human", "username": "third"}]}]},
+        }, "files": {"7": '{"signees": [{"name": "Lead (Other Person)"}]}'}}
+        out = anonymous(got, [("patr", "Pat Realname"), ("op", "Other Person"), ("third", "Third Human")])
+        text = json.dumps({k: v for k, v in out["replies"].items() if k != "component-types/X"}) + json.dumps(out["files"])
+        for real in ("Realname", "patr", "lab.gov", "Human", "Other Person"):
+            self.assertNotIn(real, text)
+        self.assertIn(out["replies"]["components/X-1"]["data"]["creator"]["name"], PEOPLE)
+        self.assertEqual(out["replies"]["component-types/X"]["data"]["full_name"], "D.Sys.Sub.Other Person")     # a type's name
+        self.assertNotIn("users", out["replies"]["roles"]["data"][0])

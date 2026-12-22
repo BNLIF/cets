@@ -1,19 +1,17 @@
 """Pack, ship and receive a box: the SURF route, a domestic shipment."""
-from django.utils import timezone
-
-from explore.models import HierarchyNode as H
-from explore.models import HwdbComponentEvent, ShipmentItem
-from walkthroughs.fake_hwdb import PASSED, Hwdb
+from walkthroughs.dev import Dev, items, mirror, tree
 from walkthroughs.steps import attach, day, fill, tick
 
 TITLE = "Pack, ship and receive a box"
 AREA = "Shipping"
+ORDER = 1
 SUMMARY = "From an empty box to its arrival at SURF, with the three checklists."
 
-BOX_T, FEMB_T = "D00599800007", "D08100400001"
-BOX = f"{BOX_T}-00128"
-FEMBS = [f"{FEMB_T}-{n:05d}" for n in range(211, 217)]
-SURF = "186"          # the stand-in's id of the receiving institution
+BOX_T = "D00599800007"          # Test Type 007
+BOX = f"{BOX_T}-90001"
+GOES_IN = {"My Sub Comp 1": "D00599800003-90001", "My Sub Comp 2": "D00599800002-90001",
+           "My Sub Comp 3": "D00599800003-90002", "My Sub Comp 4": "D00599800008-90001"}
+SURF = "157"
 START = f"/hw/dev/part/{BOX}/"
 
 GO = "button[value=advance]"
@@ -27,13 +25,13 @@ def OPEN(checklist):
 # (chapter, title, what to say, fields done before the picture, what is marked, what is clicked)
 STEPS = [
     ("Pack", "Open the box and add items",
-     "This is the box’s own page. It has four positions and all are empty. Choose “Add items…”.",
+     "This is practice on HWDB’s dev, with a box and items made for it. When you try it, make your own box of “Test Type 007”. The page of the box shows its positions, all empty. Choose “Add items…”.",
      [], None, "a:has-text('Add items…')"),
-    ("Pack", "Tick what goes in the box",
-     "Only items that HWDB allows to be linked are listed. Tick four FEMBs, then add them. You can also scan their labels with your phone, lower on this page.",
-     [("check", f"[id='c-{p}']", None) for p in FEMBS[:4]], ".pk-scroll", ".pk-group:has(.pk-scroll) .pk-submit"),
+    ("Pack", "Say what goes in the box",
+     "Tick items in the lists, or type or scan their PIDs here, as we do. Only an item with a status that allows linking is accepted. Each one goes to a free position that takes its type.",
+     [("fill", "#pk-manual-input", ", ".join(GOES_IN.values()))], ".pk-manual", ".pk-group:has(#pk-manual-input) .pk-submit"),
     ("Pack", "Check the contents",
-     "All four positions are filled, and HWDB has been updated. A wrong item can be taken out with Unlink. Go back to the box’s page.",
+     "Four positions are filled, and HWDB has been updated. A position may stay empty. A wrong item can be taken out with “Unlink”. Go back to the box’s page.",
      [], ".pk-contents", ".pk-crumbs a:nth-of-type(2)"),
     ("Prepare", "Start the pre-shipping checklist",
      "Three checklists follow a box: pre-shipping before it leaves, shipping on the day, receiving on arrival. Open the first.",
@@ -42,8 +40,8 @@ STEPS = [
      "This box goes to SURF. On this route the FD Logistics team approves the shipment before it leaves. A box going elsewhere takes the non-SURF route.",
      [("check", "[name=route][value=confirm_surf]", None)], "label:has([value=confirm_surf])", BEGIN),
     ("Prepare", "Confirm the box is ready",
-     "A box for SURF needs a passing status, both QA/QC flags and a signed executive summary. Compare the box with its contents in HWDB, then tick.",
-     tick("confirm_list"), ".ps-gate:has-text('Executive summary')", GO),
+     "A box for SURF needs a passing status, both QA/QC flags and a signed executive summary. This type also has a packing checklist of its own, “Shipping_Checklist”, already filled here. Compare the box with its contents in HWDB, then tick both.",
+     tick("checklist_done") + tick("confirm_list"), ".ps-gate:has-text('Shipping_Checklist')", GO),
     ("Prepare", "Name the QA representative",
      "Someone who knows the items being shipped and can answer for their test results.",
      fill(qa_rep_name="Robin Example", qa_rep_email="robin@example.org"), ".ps-grid", GO),
@@ -52,7 +50,7 @@ STEPS = [
      fill(approver_name="Jo Example", approver_email="jo@example.org"), ".ps-grid", GO),
     ("Prepare", "Describe the shipment",
      "Where it starts, how big and heavy it is, and what is inside. The destination is already filled in. Choosing International would ask for customs details too.",
-     fill(shipment_city="Upton, NY", shipment_country="USA", dimension="60 × 40 × 40", weight="18", consortium="TPC Electronics", description="Four FEMBs in antistatic bags")
+     fill(shipment_city="Upton, NY", shipment_country="USA", dimension="60 × 40 × 40", weight="18", consortium="Example Consortium", description="Four test components in antistatic bags")
      + [("check", "[name=materials_for][value=VD]", None)], ".ps-grid", GO),
     ("Prepare", "Add the carrier",
      "The freight forwarder, how the box travels, and when it should arrive, in Central Time.",
@@ -123,24 +121,20 @@ STEPS = [
 
 
 def setup():
-    """The mirror's rows the pages read, and the stand-in for HWDB."""
-    for t, n in ((BOX_T, "FEMB shipping box"), (FEMB_T, "FEMB")):
-        H.objects.create(instance="dev", level=H.LEVEL_TYPE, system_id=5, system_name="Training", subsystem_id=998,
-                         subsystem_name="Examples", name=n, part_type_id=t, full_name=n,
-                         tests_synced_at=timezone.now(), shipments_synced_at=timezone.now())
-    for p in FEMBS:
-        HwdbComponentEvent.objects.create(instance="dev", part_type_id=FEMB_T, part_id=p, status=PASSED["name"],
-                                          status_id=PASSED["id"], qaqc_uploaded=True, certified_qaqc=True, enabled=True)
-    ShipmentItem.objects.create(instance="dev", part_type_id=BOX_T, part_id=BOX, location_id=128,
-                                location_name="Brookhaven National Laboratory")
-    hwdb = Hwdb({BOX_T: "FEMB shipping box", FEMB_T: "FEMB"}, [BOX, *FEMBS],
-                positions={BOX: {f"FEMB {n}": FEMB_T for n in range(1, 5)}})
-    hwdb.add_image(BOX, f"ExecutiveSummary_{BOX}_example.pdf", by="Robin Example")     # SURF's gate asks for one
-    return hwdb
+    dev = Dev()
+    tree()
+    dev.own(BOX_T, serial="PRACTICE-BOX-{}")
+    for t, n in (("D00599800003", 2), ("D00599800002", 1), ("D00599800008", 1)):
+        dev.own(t, n, serial="PRACTICE-{}")
+        items(t)
+    dev.attach(BOX, f"ExecutiveSummary_{BOX}_practice.pdf", b"%PDF-1.4 example", by="Robin Example")      # SURF's gate asks for one
+    dev.tested(BOX, "Shipping_Checklist", {"DATA": {}}, when=day(-1))
+    mirror(dev)
+    return dev
 
 
-def check(test, hwdb):
-    """What the recording must have done in HWDB: the box emptied, its items at SURF."""
-    test.assertEqual(set(hwdb.contents[BOX].values()), {None})
-    for p in [BOX, *FEMBS[:4]]:
-        test.assertEqual(str(hwdb.locations[p][0]["location"]["id"]), SURF)
+def check(test, dev):
+    """The box emptied, its items at SURF."""
+    test.assertEqual(dev.item(BOX)["subcomponents"], [])
+    for p in [BOX, *GOES_IN.values()]:
+        test.assertEqual(str(dev.item(p)["locations"][0]["location"]["id"]), SURF)

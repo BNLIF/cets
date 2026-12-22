@@ -41,7 +41,7 @@ def picture(slug: str, size: str, step: int) -> Path | None:
 
 
 def listing() -> list[dict]:
-    """``[{area, topics: [{slug, title, summary, n, chapters: [{name, step}]}]}]``, the areas in their order."""
+    """``[{area, topics: [{slug, order, title, summary, n, chapters: [{name, step}]}]}]``, the areas in their order."""
     groups: dict[str, list] = {a: [] for a in AREAS}
     folders = sorted(_dir().iterdir()) if _dir().is_dir() else []
     for d in folders:
@@ -52,6 +52,6 @@ def listing() -> list[dict]:
         for i, s in enumerate(walk["steps"], 1):
             chapters.setdefault(s["chapter"], i)
         groups.setdefault(walk["area"], []).append({
-            "slug": d.name, "title": walk["title"], "summary": walk["summary"], "n": len(walk["steps"]),
+            "slug": d.name, "order": walk.get("order", 50), "title": walk["title"], "summary": walk["summary"], "n": len(walk["steps"]),
             "chapters": [{"name": c, "step": i} for c, i in chapters.items()] if len(chapters) > 1 else []})
-    return [{"area": a, "topics": t} for a, t in groups.items() if t]
+    return [{"area": a, "topics": sorted(t, key=lambda x: x["order"])} for a, t in groups.items() if t]

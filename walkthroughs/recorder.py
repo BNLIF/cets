@@ -13,11 +13,14 @@ import json
 import os
 import pathlib
 import pkgutil
+import re
 import shutil
+import threading
 from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles.handlers import StaticFilesHandler
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import override_settings
 from django.utils import timezone
@@ -31,8 +34,23 @@ PLACE = ("e => { const r = e.getBoundingClientRect();"
          " return [r.x + scrollX, r.y + scrollY, r.width, r.height].map(Math.round) }")
 
 
+class _OneAtATime(StaticFilesHandler):
+    """The test server's threads share one in-memory database connection; two requests at once kill it."""
+    lock = threading.Lock()
+
+    def __call__(self, environ, start_response):
+        with self.lock:
+            return super().__call__(environ, start_response)
+
+
+def _no_network(self, method, url, *a, **k):
+    raise RuntimeError(f"a recording must not call out: {method} {url}")
+
+
 class _Recording:
     """One topic at both sizes; the class below each topic's name is this one with its module."""
+
+    static_handler = _OneAtATime
 
     @classmethod
     def setUpClass(cls):
@@ -49,13 +67,15 @@ class _Recording:
         if set(cls.frames) == set(SIZES):       # both sizes came through: replace the topic whole
             t = cls.topic
             (cls.new / "steps.json").write_text(json.dumps({
-                "title": t.TITLE, "area": t.AREA, "summary": t.SUMMARY, "recorded": timezone.now().isoformat(timespec="seconds"),
+                "title": t.TITLE, "area": t.AREA, "summary": t.SUMMARY,
+                "order": getattr(t, "ORDER", 50), "recorded": timezone.now().isoformat(timespec="seconds"),
                 "steps": [{"chapter": c, "title": n, "say": s} for c, n, s, *_ in t.STEPS], **cls.frames},
                 ensure_ascii=False, indent=1))
             shutil.rmtree(cls.root / cls.slug, ignore_errors=True)
             cls.new.rename(cls.root / cls.slug)
             print(f"\nrecorded {cls.root / cls.slug}")
-        shutil.rmtree(cls.new, ignore_errors=True)
+        else:                                   # one size alone, or a failure: to look at, and gone at the next run
+            print(f"\nnot complete, left in {cls.new}")
 
     def test_laptop(self):
         self.record("laptop")
@@ -70,9 +90,15 @@ class _Recording:
         out.mkdir(parents=True)
         self.client.force_login(get_user_model().objects.create_user("trainee", "sam@example.org", "pw"))
         hwdb = self.topic.setup()
+        api = getattr(hwdb, "api", hwdb)
+        self.names(hwdb)
         frames, errors = [], []
         with mock.patch("explore.views.mint_for", return_value="b"), \
-             mock.patch("explore.views.FnalDbApiClient", return_value=hwdb.api), sync_playwright() as pw:
+             mock.patch("explore.views.FnalDbApiClient", return_value=api), \
+             mock.patch("explore.events.FnalDbApiClient", return_value=api), \
+             mock.patch("explore.hierarchy.FnalDbApiClient", return_value=api), \
+             mock.patch("explore.shipments.FnalDbApiClient", return_value=api), \
+             mock.patch("requests.sessions.Session.request", _no_network), sync_playwright() as pw:
             browser = pw.chromium.launch()
             ctx = browser.new_context(reduced_motion="reduce", **SIZES[size])
             ctx.add_cookies([{"name": "sessionid", "value": self.client.cookies["sessionid"].value, "url": self.live_server_url}])
@@ -80,20 +106,29 @@ class _Recording:
             page = ctx.new_page()
             page.set_default_timeout(8000)
             page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("dialog", lambda d: d.accept())                 # "are you sure": yes
             page.route("**/scan/feed/**", lambda r: r.abort())      # a poller; the test server has one database connection
             page.goto(self.live_server_url + self.topic.START, wait_until="networkidle")
-            for i, (_chapter, title, _say, do, mark, hot) in enumerate(self.topic.STEPS, 1):
+            for i, (_chapter, title, _say, do, mark, hot, *instead) in enumerate(self.topic.STEPS, 1):
+                do, mark, hot = (v[size] if isinstance(v, dict) else v for v in (do, mark, hot))
                 with self.subTest(step=i, title=title):
-                    self.fill(page, do)
+                    self.act(page, do)
                     page.evaluate("document.activeElement && document.activeElement.blur(); scrollTo(0, 0)")
                     frame = {"mark": self.place(page, mark), "hot": self.place(page, hot)}
-                    page.screenshot(path=str(out / f"{i}.jpg"), full_page=True, type="jpeg", quality=80)
+                    # over an open dialog's backdrop only the window: the backdrop is no taller than that
+                    dialog = page.locator("dialog[open]").count() > 0
+                    page.screenshot(path=str(out / f"{i}.jpg"), full_page=not dialog, type="jpeg", quality=80)
                     # wider than the window where the page overflows it
                     frame["w"], frame["h"] = page.evaluate(
-                        "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]")
+                        "d => d ? [innerWidth, innerHeight] : [document.documentElement.scrollWidth, document.documentElement.scrollHeight]", dialog)
                     frames.append(frame)
+                    if instead:
+                        self.act(page, instead[0])
+                    elif hot:
+                        el = page.locator(hot).first
+                        el.evaluate("e => { const a = e.closest('a[target]'); if (a) a.removeAttribute('target') }")     # stay in this tab
+                        el.click()
                     if hot:
-                        page.locator(hot).first.click()
                         page.wait_for_load_state("networkidle")
                         page.wait_for_timeout(250)
                     continue
@@ -104,12 +139,27 @@ class _Recording:
         self.topic.check(self, hwdb)
         self.frames[size] = frames
 
-    @staticmethod
-    def fill(page, do):
+    def names(self, hwdb):
+        """Every PID and type id a caption names is real, or one of the reader's own."""
+        if not hasattr(hwdb, "made"):
+            return
+        for _c, title, say, *_ in self.topic.STEPS:
+            for word in re.findall(r"\b[A-Z]\d{11}(?:-\d{5})?\b", f"{title} {say}"):
+                if word not in hwdb.made:
+                    hwdb.record(word) if "-" in word else hwdb.type(word)
+
+    def act(self, page, do):
         for kind, selector, value in do:
+            if kind == "go":
+                page.goto(self.live_server_url + value, wait_until="networkidle")
+                continue
             el = page.locator(selector).first
             if kind == "fill":
                 el.fill(value)
+            elif kind == "click":
+                el.click()
+            elif kind == "press":
+                el.press(value)
             elif kind == "check":
                 el.check()
             elif kind == "select":
