@@ -292,7 +292,7 @@
     var plan = planOf(host), k = 0, linked = {};   // a planned item already in place fills its cell as linked
     if (!plan) return;
     try { linked = JSON.parse(host.getAttribute("data-plan-linked") || "{}") || {}; } catch (e) {}
-    var pids = Object.keys(plan).sort().map(function (p) { return plan[p]; });
+    var pids = Object.keys(plan).sort(function (a, b) { return a.localeCompare(b, "en", {numeric: true}); }).map(function (p) { return plan[p]; });
     var inputs = host.closest(".cl-field").querySelectorAll("input.cl-pidcell, .cl-map-list input");
     var have = Array.prototype.map.call(inputs, function (i) { return i.value.trim().toUpperCase(); });   // revived / typed already
     inputs.forEach(function (inp) {

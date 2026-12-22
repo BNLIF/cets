@@ -121,6 +121,11 @@ def _plain_ids(body) -> None:
                     row[k] = m.group(1) + (m.group(2) or "")
 
 
+def natural_key(text) -> list:
+    """Sort key reading runs of digits as numbers: FEMB 2 before FEMB 10."""
+    return [int(p) if p.isdecimal() else p for p in re.split(r"(\d+)", str(text))]
+
+
 class FnalDbApiClient:
     # #172: with ``memo=True`` these GETs are answered once per client —
     # a checklist page with four supercell tables and lists asked for the
@@ -295,9 +300,13 @@ class FnalDbApiClient:
         """Subcomponents attached to a component (its manifest / contents).
 
         Maps functional position to the contained part. Used to show what a
-        shipping box holds (ADR-0013).
+        shipping box holds (ADR-0013). In ``natural_key`` order of position.
         """
-        return self._make_request("GET", f"components/{part_id}/subcomponents")
+        body = self._make_request("GET", f"components/{part_id}/subcomponents")
+        rows = body.get("data") if isinstance(body, dict) else None
+        if isinstance(rows, list) and all(r.get("functional_position") for r in rows):   # a cable's own rows have none: left as sent
+            body["data"] = sorted(rows, key=lambda r: natural_key(r["functional_position"]))
+        return body
 
     def get_component_status(self, part_id):
         """Per-item status flags (``GET components/{pid}/status``): a dict
@@ -342,10 +351,15 @@ class FnalDbApiClient:
         (a legacy misnomer that lists the type's components). The list holds
         the latest version alone; with ``history=True`` every version, oldest
         first, each with its ``version``, ``created`` and ``creator`` (#260,
-        dev 2026-12-08).
+        dev 2026-12-08). ``connectors`` comes in ``natural_key`` order:
+        HWDB sends text order, FEMB 10 before FEMB 2.
         """
-        return self._make_request("GET", f"component-types/{part_type_id}",
+        body = self._make_request("GET", f"component-types/{part_type_id}",
                                   params={"history": "true"} if history else None)
+        data = body.get("data") if isinstance(body, dict) else None
+        if isinstance(data, dict) and isinstance(data.get("connectors"), dict):
+            data["connectors"] = dict(sorted(data["connectors"].items(), key=lambda kv: natural_key(kv[0])))
+        return body
 
     def patch_component_type(self, part_type_id, payload):
         """Update a component-type definition (issue #69). Following the

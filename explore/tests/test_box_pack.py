@@ -384,6 +384,20 @@ class PackPostTest(TestCase):
         row = HwdbComponentEvent.for_instance("dev").get(part_id=IN_BOX)
         self.assertEqual(row.parent_part_id, BOX)
 
+    def test_positions_fill_in_number_order(self):
+        # HWDB sends the names in text order, FEMB 10 before FEMB 2
+        api = _api()
+        api.get_component_type.return_value["data"]["connectors"] = {
+            "FEMB 1": CHILD_TYPE, "FEMB 10": CHILD_TYPE, "FEMB 2": CHILD_TYPE}
+        api.get_subcomponents.return_value["data"][0]["functional_position"] = "FEMB 1"
+        m1, m2 = _mocked(api)
+        with m1, m2:
+            html = self.client.get(PACK).content.decode()
+            self.client.post(PACK, {"pid": [GOOD]})
+        self.assertLess(html.index('<span class="pk-pos">FEMB 2</span>'), html.index('<span class="pk-pos">FEMB 10</span>'))
+        self.assertEqual(api.patch_subcomponents.call_args.args[1]["subcomponents"],
+                         {"FEMB 1": IN_BOX, "FEMB 2": GOOD, "FEMB 10": None})
+
     def test_already_in_use_rejection_reads_cleanly(self):
         import requests as _rq
         resp = mock.Mock()

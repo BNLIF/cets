@@ -19,7 +19,7 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from hwdb.api_client import FnalDbApiClient
+from hwdb.api_client import FnalDbApiClient, natural_key
 
 from . import positions
 from .shipments import (
@@ -211,7 +211,7 @@ def planned_rows(data_blob, manifest: list[dict]) -> list[dict]:
         if not (isinstance(v, dict) and v
                 and all(isinstance(p, str) and _PLAN_PID.fullmatch(p.strip()) for p in v.values())):
             continue
-        for pos, pid in sorted(v.items(), key=lambda kv: str(kv[0])):
+        for pos, pid in sorted(v.items(), key=lambda kv: natural_key(kv[0])):
             if pid.strip().upper() not in linked:
                 out.append({"part_id": pid.strip().upper(), "functional_position": str(pos), "key": key})
     return out
@@ -493,11 +493,6 @@ def child_types(connectors: dict | None) -> set[str]:
     return {t for v in (connectors or {}).values() for t in accepted_types(v)}
 
 
-def _natural(text: str) -> list:
-    """Sort key reading runs of digits as numbers: FEMB2 before FEMB10."""
-    return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", text)]
-
-
 def subcomponent_groups(connectors: dict | None) -> list[dict]:
     """A type's subcomponents grouped by what they accept — ``[{"types":
     [type ids], "names": [subcomponent names]}, …]``: twelve subcomponents
@@ -507,8 +502,8 @@ def subcomponent_groups(connectors: dict | None) -> list[dict]:
     groups: dict[tuple, list[str]] = {}
     for name, value in (connectors or {}).items():
         groups.setdefault(tuple(accepted_types(value)), []).append(str(name))
-    out = [{"types": list(types), "names": sorted(names, key=_natural)} for types, names in groups.items()]
-    return sorted(out, key=lambda g: _natural(g["names"][0]))
+    out = [{"types": list(types), "names": sorted(names, key=natural_key)} for types, names in groups.items()]
+    return sorted(out, key=lambda g: natural_key(g["names"][0]))
 
 
 def current_container(rows) -> dict | None:

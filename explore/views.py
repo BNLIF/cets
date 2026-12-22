@@ -34,7 +34,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_POST, require_http_methods
 
 from core.queries import chart_config
-from hwdb.api_client import FnalDbApiClient, is_coordinator, plans_only
+from hwdb.api_client import FnalDbApiClient, is_coordinator, natural_key, plans_only
 from hwdb.fnal import flow
 from hwdb.fnal import session as fnal_session
 from hwdb.fnal.bearer import FnalLinkRequired, FnalUnavailable, mint_for, verify_link
@@ -3834,7 +3834,7 @@ def explore_type_positions_view(request, part_type_id):
         logger.warning("positions for %s failed: %s", part_type_id, e)
         return JsonResponse({"positions": []})
     return JsonResponse({"positions": [{"position": p, "child_type_id": ", ".join(parts.accepted_types(c))}
-                                       for p, c in sorted(connectors.items(), key=lambda kv: str(kv[0]))]})
+                                       for p, c in sorted(connectors.items(), key=lambda kv: natural_key(kv[0]))]})
 
 
 def explore_type_locations_view(request, part_type_id):
@@ -5267,7 +5267,7 @@ def _packing_context(api, instance, part_type_id, manifest) -> dict | None:
                  part_type_id__in=parts.child_types(connectors))}
     occupied = {m["functional_position"]: m["part_id"] for m in manifest}
     positions = []
-    for pos, v in sorted(connectors.items()):
+    for pos, v in sorted(connectors.items(), key=lambda kv: natural_key(kv[0])):
         types = parts.accepted_types(v)
         positions.append({"position": pos, "child_type_id": ", ".join(types),
                           "child_type_name": ", ".join(names.get(t, t) for t in types),
@@ -5308,7 +5308,7 @@ def _pack_groups(instance, connectors, manifest, show_all=False) -> list[dict]:
             "type_url": navigation.leaf_path_for(instance, ctid),
             # Shippers reference sub-components by Functional Position name
             # (#74) — show the free ones this group's picks will land in.
-            "positions": sorted(free_pos, key=str),
+            "positions": sorted(free_pos, key=natural_key),
             "n_free": len(free_pos), "total": rows.count(),
             "candidates": [_candidate_row(r) for r in rows[:_PACK_CANDIDATE_CAP]],
         })
@@ -5399,7 +5399,7 @@ def _pack_body_context(instance, part_id, ptid, connectors, current,
                       part_type_id__in=parts.child_types(connectors))
               .values_list("part_type_id", "name", "category")}
     contents = []
-    for pos in sorted(current, key=str):
+    for pos in sorted(current, key=natural_key):
         types = parts.accepted_types(connectors.get(pos))
         pid, conn = held[pos]
         contents.append({"position": pos, "types": types,
@@ -5515,7 +5515,7 @@ def _scan_link(api, inst, box_pid, pid) -> tuple[bool, str]:
     ctid = pid.rsplit("-", 1)[0]
     if ctid not in parts.child_types(connectors):
         return False, f"this {noun} has no positions for {ctid} items."
-    free = [pos for pos in sorted(current, key=str)
+    free = [pos for pos in sorted(current, key=natural_key)
             if current[pos] is None and ctid in parts.accepted_types(connectors.get(pos))]
     if not free:
         return False, f"no free position left for {ctid} items."
@@ -5800,7 +5800,7 @@ def explore_box_pack_view(request, part_id):
         return _fail()
     # Free slots per child type, in stable position order.
     free_by_type: dict[str, list] = {}
-    for pos in sorted(current, key=str):
+    for pos in sorted(current, key=natural_key):
         if current[pos] is None:
             for t in parts.accepted_types(connectors.get(pos)):
                 free_by_type.setdefault(t, []).append(pos)
@@ -6494,9 +6494,9 @@ def explore_box_type_view(request, part_type_id):
             ({"name": pos, "child": ", ".join(types),
               "kept": not re.fullmatch(name_pattern, pos),   # an older name the rule would refuse: no pattern on its box
               "child_name": ", ".join(n for n in (child_names.get(t, "") for t in types) if n)}
-             for pos, types in accepts.items()), key=lambda p: p["name"]),
+             for pos, types in accepts.items()), key=lambda p: natural_key(p["name"])),
         "child_options": [{"id": c, "name": child_names.get(c, "")} for c in child_ids],
-        "position_names": sorted(connectors),
+        "position_names": sorted(connectors, key=natural_key),
         "name_pattern": name_pattern, "name_rule": name_rule,
         "leaf_path": navigation.leaf_path_for(inst, part_type_id) if leaf else None,
         "can_edit": can_edit, "can_clone": can_clone,
@@ -6780,7 +6780,7 @@ def _checklist_link(api, inst, part_id, pid: str, position: str) -> str | None:
                     f"{current[position]} — unlink it first.")
         pos = position
     else:
-        free = [p for p in sorted(current, key=str)
+        free = [p for p in sorted(current, key=natural_key)
                 if current[p] is None and ctid in parts.accepted_types(connectors.get(p))]
         if not free:
             return f"no free position for {ctid} items."
@@ -6829,7 +6829,7 @@ def _checklist_link_map(api, inst, part_id, slots: dict) -> str | None:
                         f"{current[label]} — unlink it first.")
             pos = label
         else:
-            free = [p for p in sorted(current, key=str)
+            free = [p for p in sorted(current, key=natural_key)
                     if current[p] is None and ctid in parts.accepted_types(connectors.get(p))]
             if not free:
                 return f"slot “{label}”: no free position for {ctid} items."
@@ -6983,7 +6983,7 @@ def _plan_positions(api, target: str, slots: dict) -> tuple[dict | None, str | N
                 return None, f"slot “{label}”: position already holds {current[label]}."
             pos = label
         else:
-            free = [p for p in sorted(current, key=str)
+            free = [p for p in sorted(current, key=natural_key)
                     if current[p] is None and p not in plan and ctid in parts.accepted_types(connectors.get(p))]
             if not free:
                 return None, f"no free position for {ctid} items."
@@ -7047,7 +7047,7 @@ def _table_link_check(api, inst, target: str, values: list[str], type_id: str = 
                     note = (f"position {where[pid]} already holds {current.get(where[pid])}" if where[pid] in current
                             else f"planned for “{where[pid]}”, which this type has no position of")
             else:
-                free = [p for p in sorted(current, key=str)
+                free = [p for p in sorted(current, key=natural_key)
                         if current[p] is None and ctid in parts.accepted_types(connectors.get(p))]
                 if not free:
                     note = f"no free position for {ctid} items"
@@ -7075,7 +7075,7 @@ def _map_positions(api, inst, part_id) -> list[dict]:
                  level=HierarchyNode.LEVEL_TYPE,
                  part_type_id__in=parts.child_types(connectors))}
     out = []
-    for p, v in sorted(connectors.items(), key=lambda kv: str(kv[0])):
+    for p, v in sorted(connectors.items(), key=lambda kv: natural_key(kv[0])):
         types = parts.accepted_types(v)   # #210: several → comma-joined, the page's pick lists take that
         out.append({"position": p, "child_type_id": ",".join(types),
                     "child_type_name": ", ".join(names.get(t, t) for t in types),
@@ -8602,7 +8602,7 @@ def _child_types(inst, connectors: dict, remembered: dict) -> list[dict]:
                  .filter(level=HierarchyNode.LEVEL_TYPE, part_type_id__in=parts.child_types(connectors))
                  .values_list("part_type_id", "name"))
     out: dict[str, dict] = {}
-    for pos, v in sorted(connectors.items(), key=lambda kv: str(kv[0])):
+    for pos, v in sorted(connectors.items(), key=lambda kv: natural_key(kv[0])):
         types = parts.accepted_types(v)
         if not types:
             continue
@@ -11776,7 +11776,7 @@ def explore_sheet_upload_view(request, part_type_id, job_id=None):
         options += [(f"spec:{k}", f"Specs: {k}") for k in template]
         options += [(f"pos:{p}", f"Position {p} ({', '.join(t)})" if t else f"Position {p}")
                     for p, t in sorted(((p, parts.accepted_types(v)) for p, v in connectors.items()),
-                                       key=lambda kv: str(kv[0]))]
+                                       key=lambda kv: natural_key(kv[0]))]
     known = {o[0] for o in options}
     for a in job.mapping.values():
         if a and a not in known:

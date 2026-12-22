@@ -401,3 +401,26 @@ class ProductionGuardTest(TestCase):
             self.assertEqual([plans_only(u) for u in ("lead", "fnal:lead", "other", "fnal:other", "chaoz", "", None)],
                              [True, True, True, True, False, False, False])
         self.assertFalse(plans_only("lead"))                                    # nobody named
+
+
+class PositionOrderTest(TestCase):
+    """HWDB sends positions in text order; the client hands them on with
+    their numbers read as numbers."""
+
+    def _get(self, method, data):
+        api = FnalDbApiClient("https://hwdb.test/api", "bearer")
+        with mock.patch.object(api, "_make_request", return_value={"status": "OK", "data": data}):
+            return getattr(api, method)("D00599800008")["data"]
+
+    def test_a_types_positions(self):
+        data = self._get("get_component_type", {"connectors": {"sub 1": "A", "sub 10": "B", "sub 2": "C"}})
+        self.assertEqual(list(data["connectors"].items()), [("sub 1", "A"), ("sub 2", "C"), ("sub 10", "B")])
+        self.assertEqual(self._get("get_component_type", {"connectors": None}), {"connectors": None})
+
+    def test_an_items_contents(self):
+        rows = [{"part_id": p, "functional_position": f} for p, f in (("a", "FEMB 1"), ("b", "FEMB 10"), ("c", "FEMB 2"))]
+        self.assertEqual([r["part_id"] for r in self._get("get_subcomponents", rows)], ["a", "c", "b"])
+
+    def test_a_cables_own_rows_stay_as_sent(self):
+        rows = [{"part_id": "x.Port 10", "cable_connector": "Near:1"}, {"part_id": "y.Port 2", "cable_connector": "Far:1"}]
+        self.assertEqual(self._get("get_subcomponents", rows), rows)
