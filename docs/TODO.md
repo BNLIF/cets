@@ -36,4 +36,4 @@ major design direction is settled.
 - **Persistent log for management commands.** Today they write to
   stdout/stderr only; runs leave no record of what changed.
 - **SQLite → PostgreSQL.** Only required when ingestion goes parallel.
-  3 gunicorn workers + management commands can serialize for now.
+  The web workers + management commands can serialize for now.

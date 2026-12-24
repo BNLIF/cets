@@ -145,9 +145,9 @@ FNAL link needed).
 This is the part most people get wrong when they first read it, so in detail:
 
 - The FNAL **vault token** is stored **in the Django session, not on the User**
-  (ADR-0001). Reason: `cets` has historically used a shared `guest` login used
+  (ADR-0001). Reason: `cets` has historically used a shared login used
   by several people with *different* FNAL identities. A per-User token row would
-  let concurrent guests mint bearers as each other. Session scope makes each
+  let its concurrent users mint bearers as each other. Session scope makes each
   browser session hold its own token.
 - It is **AES-GCM encrypted at rest** with a key HKDF-derived from
   `settings.SECRET_KEY` (`hwdb/fnal/crypto.py`). Session data is otherwise
@@ -376,10 +376,9 @@ everything else is local.
 - **Add a system/family to the Explorer:** edit `explore/curation.yaml`, then
   `sync_hierarchy`.
 
-- **Deploy** (shared with the rest of `cets`, see the deployment note):
-  `git pull && migrate && collectstatic && systemctl restart cets.service`.
-  Because the mirror is disposable, a table change just needs a re-sync
-  afterwards — no data migration.
+- **Deploy** (shared with the rest of `cets`): because the mirror is
+  disposable, a table change just needs a re-sync afterwards — no data
+  migration.
 
 - **Recent FNAL logins** (Explorer users are Django users named `fnal:<credkey>`;
   `login()` stamps `last_login`):

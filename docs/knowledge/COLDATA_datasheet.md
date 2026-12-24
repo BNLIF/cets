@@ -1,6 +1,6 @@
 # COLDATA_P3_P4/E4 (Final) Datasheet
 
-> Source: /Users/chaozhang/Library/CloudStorage/OneDrive-BrookhavenNationalLaboratory/Work/CE/CE Knowledge Database/datasheets/COLDATA_datasheet.pdf
+> Source: COLDATA_datasheet.pdf
 > Converted: 2026-06-04 (full-text extraction)
 
 Authors: Jim Hoff, Xiaoran Wang, David Christian, Scott Holm

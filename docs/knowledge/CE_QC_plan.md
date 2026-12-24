@@ -1,6 +1,6 @@
 # DUNE FD1-HD TPC Electronics and FD2-VD Bottom Drift Electronics (BDE) Quality Control Plan
 
-> Source: /Users/chaozhang/Library/CloudStorage/OneDrive-BrookhavenNationalLaboratory/Work/CE/CE Knowledge Database/QC procedures/CE_QC_plan.pdf
+> Source: CE_QC_plan.pdf
 > Converted: 2026-06-04 (full-text extraction)
 
 Long-Baseline Neutrino Facility (LBNF) / Deep Underground Neutrino Experiment (DUNE) - US

@@ -7,7 +7,7 @@ Where the evidence lives when diagnosing a FEMB QC failure. Used by the `/ce-dia
 | | QC report root | QC raw-data root | Database |
 |---|---|---|---|
 | Laptop (dev) | `tmp/femb/` (full mirror, contains `bnl/`) | `tmp/FEMB_QC/Data/` (sshfs mount — **slow**, copy files locally before decoding) | `db.sqlite3` at repo root |
-| Twister (production) | `/home/chao/mnt/femb/FEMB_QC` (SMB mount, fast) | `/home/chao/mnt/femb/FEMB_QC/Data` | `db.sqlite3` in the server's cets clone |
+| Twister (production) | `FEMB_QC_DIR` in `.env` (SMB mount, fast) | `Data/` under the QC report root | `db.sqlite3` in the server's cets clone |
 
 `FembTest.report_filename` is relative and `bnl/`-prefixed — resolve it against the QC report root (`FEMB_QC_DIR` in `.env`).
 

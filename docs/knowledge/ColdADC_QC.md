@@ -1,6 +1,6 @@
 # Quality Control of ColdADC chips for DUNE FD1-HD and FD2-VD Bottom Drift Time Projection Chamber (TPC) Readout Electronics
 
-> Source: /Users/chaozhang/Library/CloudStorage/OneDrive-BrookhavenNationalLaboratory/Work/CE/CE Knowledge Database/QC procedures/ColdADC_QC.pdf
+> Source: ColdADC_QC.pdf
 > Converted: 2026-06-04 (full-text extraction)
 
 Long Baseline Neutrino Facility, DUNE & CERN Neutrino Platform

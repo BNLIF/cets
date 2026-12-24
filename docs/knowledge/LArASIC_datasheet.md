@@ -1,6 +1,6 @@
 # LArASIC P5 Datasheet
 
-> Source: /Users/chaozhang/Library/CloudStorage/OneDrive-BrookhavenNationalLaboratory/Work/CE/CE Knowledge Database/datasheets/LArASIC_datasheet.pdf
+> Source: LArASIC_datasheet.pdf
 > Converted: 2026-06-04 (full-text extraction)
 
 Authors:

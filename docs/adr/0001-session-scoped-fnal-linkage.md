@@ -7,7 +7,7 @@
 ## Context
 
 To talk to the DUNE HWDB on a user's behalf we need that user's Fermilab
-credentials. cets runs with a **shared `guest` Django login** used by several
+credentials. cets runs with a **shared Django login** used by several
 people who each have a *different* FNAL identity. So FNAL identity cannot hang
 off the Django `User`.
 
@@ -29,7 +29,7 @@ requests. Django sessions are DB-backed, stored as **plaintext** in the
 
 ## Consequences
 
-- Two concurrent guests can never mint bearers as each other — a per-`User` row
+- Two people on the shared login can never mint bearers as each other — a per-`User` row
   would have allowed exactly that.
 - A DB dump alone does not yield usable FNAL credentials; the decrypt key is
   held outside the DB.

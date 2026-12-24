@@ -78,8 +78,8 @@ without drilling into raw reports.
                           Browser (HTMX + Alpine.js + Bootstrap)
                                         │
                        ┌────────────────┴────────────────┐
-                       │      Django (gunicorn/systemd)   │
-                       │      Apache reverse proxy /cets  │
+                       │      Django web application      │
+                       │      behind a reverse proxy      │
                        └────────────────┬────────────────┘
                                         │
         ┌───────────────┬───────────────┼───────────────────────┐

@@ -6,12 +6,12 @@
 #
 # No migrate and no restart: the standby's database is the serving host's
 # nightly copy, already migrated there, and its service is off. A host
-# whose service runs is deployed the usual way (README), so this refuses.
+# whose service runs is deployed the usual way, so this refuses.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 if systemctl is-active --quiet cets.service; then
-    echo "cets.service is running on this host: deploy it the usual way (README)" >&2
+    echo "cets.service is running on this host: deploy it the usual way" >&2
     exit 1
 fi
 

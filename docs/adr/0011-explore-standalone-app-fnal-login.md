@@ -15,10 +15,10 @@ proper site is the follow-on, and is allowed to move code and change auth.
 ## Context
 
 ADR-0010 shipped the explorer as an additive view inside the CE-centric `hwdb`
-app, gated by the project-wide Django login (a shared `guest` account) with the
+app, gated by the project-wide Django login (a shared account) with the
 FNAL link as a separate, optional layer used only to mint bearers. DUNE
 management wants the explorer to read as its own product for the whole detector,
-and wants access gated by FNAL identity rather than the shared `guest` password.
+and wants access gated by FNAL identity rather than a shared password.
 The `~/Code/dunecat` hub already validates the shape we want — OIDC device-flow
 completion provisions a user keyed on a stable identity (`oidc_sub`) — but on a
 bespoke FastAPI/Vue stack with raw-sqlite session tables. cets is Django +
@@ -27,8 +27,7 @@ server-rendered templates + htmx, and already owns the same vault device flow in
 
 ## Decision
 
-- **New app `explore`, top-level `/explore/`.** Same project/deployment (one
-  gunicorn service — see deployment memory), own `base.html`, nav, and branding.
+- **New app `explore`, top-level `/explore/`.** Same project/deployment, own `base.html`, nav, and branding.
   Permanent redirects from `/hwdb/explore/*`. Server-rendered + htmx, **not** a
   Vue/Vite SPA.
 - **FNAL device flow is the sole login.** On completion of an explore-started
@@ -52,7 +51,7 @@ server-rendered templates + htmx, and already owns the same vault device flow in
   validator, so no hand-created account can collide with the namespace.
 - **One shared device flow, two intents.** The flow carries a `login_user` flag
   set at *start*: explore-started flows auto-login; the CE "Link FNAL" flow
-  (CETS zone) stays link-only and **byte-for-byte unchanged** — a `guest`
+  (CETS zone) stays link-only and **byte-for-byte unchanged** — a shared-login user
   linking FNAL to upload is never swapped into a `credkey` user. The shared
   `fnal/flow.py`/`bearer.py`/`crypto.py` primitives are untouched; only the
   start/complete views differ per app.
@@ -92,7 +91,7 @@ server-rendered templates + htmx, and already owns the same vault device flow in
 - The project-wide "any login sees everything" assumption is gone: there are now
   two authorization zones. A future third zone must be classified deliberately
   (the guard denies CETS by default), not silently exposed.
-- A re-sync is needed on the twister deploy after the table move (hierarchy is
+- A re-sync is needed on the production deploy after the table move (hierarchy is
   seconds; visited leaves re-pull lazily).
 - Two login surfaces coexist (password for CETS, FNAL for explore) driven off
   one global `LOGIN_URL`; the explore guard issues its own redirect rather than

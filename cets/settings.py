@@ -208,8 +208,8 @@ DATABASES = {
     )
 }
 
-# SQLite tuning (#182). The file itself is switched to WAL once, by hand
-# (README, "SQLite journal"); these pragmas are per connection. Under WAL
+# SQLite tuning (#182). The file itself is switched to WAL once, by hand;
+# these pragmas are per connection. Under WAL
 # synchronous=NORMAL is still durable at half the fsync cost of FULL; the
 # 256 MB page cache keeps a type's value rows warm across requests; IMMEDIATE
 # takes the write lock at BEGIN, so writers queue instead of racing readers
@@ -290,8 +290,8 @@ WALKTHROUGH_DIR = config("CETS_WALKTHROUGH_DIR", default=str(BASE_DIR / "tmp" / 
 # account cannot read on twister. The directory is deployment-specific
 # (``tmp/`` under the checkout by default). The file must be writable by the
 # service user: gunicorn runs as
-# www-data under a tree owned by chao, so the deploy ritual pre-creates it
-# (README). An unwritable location falls back to the console instead of
+# www-data under a tree owned by chao, so the deploy ritual pre-creates it.
+# An unwritable location falls back to the console instead of
 # failing startup. Timestamps are UTC like everything else the app shows.
 LOG_DIR = Path(config("CETS_LOG_DIR", default=str(BASE_DIR / "tmp")))
 LOG_FILE = LOG_DIR / "cets.log"

@@ -1,6 +1,6 @@
 # COLDADC_P2 (Final) Datasheet
 
-> Source: /Users/chaozhang/Library/CloudStorage/OneDrive-BrookhavenNationalLaboratory/Work/CE/CE Knowledge Database/datasheets/ColdADC_datasheet.pdf
+> Source: ColdADC_datasheet.pdf
 > Converted: 2026-06-04 (full-text extraction)
 
 Authors: David Christian, Carl Grace
